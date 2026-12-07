@@ -1083,6 +1083,7 @@ namespace FFmpegForge
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Color Studio (preview / LUT export)…", null, (s, e) => OpenLiteColorStudio());
             m.Items.Add("Subtitle tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
@@ -1109,6 +1110,18 @@ namespace FFmpegForge
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Remove from list", null, (s, e) => RemoveSelected());
             return m;
+        }
+
+        GradeSettings[] liteGrades = { new GradeSettings { Name = "A" }, new GradeSettings { Name = "B" }, new GradeSettings { Name = "C" }, new GradeSettings { Name = "D" } };
+        int liteGradeCurrent;
+        void OpenLiteColorStudio()
+        {
+            if (!ReadyForLiteTool()) return;
+            var j = SelectedJob();
+            if (j == null || j.Kind != MediaKind.Video) { Log("Color Studio: select a video first.", Theme.Accent1); return; }
+            if (!j.Probed) Runner.Probe(j);
+            using (var f = new ColorStudioForm(j, liteGrades, liteGradeCurrent))
+                if (f.ShowDialog(this) == DialogResult.OK) { liteGrades = f.Versions; liteGradeCurrent = f.Current; }
         }
 
         bool ReadyForLiteTool()
