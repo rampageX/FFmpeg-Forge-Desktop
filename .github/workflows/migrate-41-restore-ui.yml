@@ -1,0 +1,110 @@
+name: Forge Lite 4.1 migration - restoration preview
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-restore-ui.py', '.github/workflows/migrate-41-restore-ui.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-restore-ui
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-restore-ui.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Restoration UI and actual FFmpeg preview
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          [System.Windows.Forms.Application]::EnableVisualStyles()
+          [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+          $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path 'dist/FFmpegForge.exe').Path)
+          $t = $asm.GetType('FFmpegForge.RestorationStudioForm',$true)
+          $rt = $asm.GetType('FFmpegForge.RestoreSettings',$true)
+          $r = [Activator]::CreateInstance($rt)
+          $r.Enabled = $true
+          $f = [Activator]::CreateInstance($t,[object[]]@('', $r))
+          try { $f.Show(); [System.Windows.Forms.Application]::DoEvents(); $f.Close() } finally { $f.Dispose() }
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'Upstream FFmpeg test binary missing' }
+          $runner = $asm.GetType('FFmpegForge.Runner',$true)
+          $runner.GetField('FFmpeg').SetValue($null,$ff.FullName)
+          $inputFile = Join-Path $env:RUNNER_TEMP 'restore (preview) & test.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25' -t 2 -c:v ffv1 -y $inputFile
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic input generation failed' }
+          $job = [Activator]::CreateInstance($asm.GetType('FFmpegForge.Job',$true))
+          $job.Path = $inputFile; $job.Width = 320; $job.Height = 240; $job.Duration = 2
+          $core = $asm.GetType('FFmpegForge.Restoration',$true)
+          $core.GetMethod('ApplyPreset').Invoke($null,@($r,'dvd')) | Out-Null
+          $r.Enabled = $true
+          $graph = $t.GetMethod('PreviewGraph').Invoke($null,@($job,$r))
+          if ($graph -notmatch 'deblock=' -or $graph -notmatch 'hqdn3d=') { throw "Unexpected graph: $graph" }
+          foreach ($mode in @('dvd','dust')) {
+            if ($mode -eq 'dust') {
+              $r = [Activator]::CreateInstance($rt)
+              $r.Enabled = $true; $r.Dust = $true
+            }
+            $bm = $t.GetMethod('RenderFrame').Invoke($null,@($job,$r,[double]1))
+            try {
+              if ($bm.Width -ne 320 -or $bm.Height -ne 240) { throw "Unexpected $mode preview dimensions" }
+            } finally { $bm.Dispose() }
+          }
+          Write-Host 'PASS: restoration form and real DVD/temporal spot previews'
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage5-restore-ui
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/ForgeToolkit.Helpers.cs src/EditorBase.cs src/RestorationStudioForm.cs src/MainForm.cs
+          git commit -m "feat: import Restoration Studio preview and reusable editor foundation"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
