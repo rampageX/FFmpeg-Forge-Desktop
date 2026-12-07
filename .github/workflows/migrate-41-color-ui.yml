@@ -1,0 +1,99 @@
+name: Forge Lite 4.1 migration - Color Studio preview
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-color-ui.py', '.github/workflows/migrate-41-color-ui.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-color-ui
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-color-ui.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Color Studio form construction and grade cloning
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          [System.Windows.Forms.Application]::EnableVisualStyles()
+          [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+          $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path 'dist/FFmpegForge.exe').Path)
+          $jt = $asm.GetType('FFmpegForge.Job',$true)
+          $job = [Activator]::CreateInstance($jt)
+          $job.Path = 'test.mkv'; $job.Width = 1920; $job.Height = 1080
+          $gt = $asm.GetType('FFmpegForge.GradeSettings',$true)
+          $grades = [Array]::CreateInstance($gt,4)
+          for ($i=0; $i -lt 4; $i++) { $grades.SetValue([Activator]::CreateInstance($gt),$i) }
+          $grades[0].Contrast = 1.2
+          $ctor = $asm.GetType('FFmpegForge.ColorStudioForm',$true).GetConstructors()[0]
+          $args = New-Object object[] 3
+          $args[0] = $job; $args[1] = $grades; $args[2] = [int]0
+          $f = $ctor.Invoke($args)
+          try {
+            if ($f.Versions.Length -ne 4) { throw 'Grade count incorrect' }
+            $f.Versions[0].Contrast = 1.4
+            if ($grades[0].Contrast -ne 1.2) { throw 'Original grade mutated' }
+            $f.Show()
+            [System.Windows.Forms.Application]::DoEvents()
+            $f.Close()
+          } finally { $f.Dispose() }
+          Write-Host 'PASS: Color Studio constructor, A-D clone isolation and form close'
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage3-color-ui
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/ColorStudioForm.cs src/MainForm.cs
+          git commit -m "feat: import Color Studio preview UI and LUT export"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
