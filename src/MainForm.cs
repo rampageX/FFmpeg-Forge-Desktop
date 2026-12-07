@@ -1083,6 +1083,13 @@ namespace FFmpegForge
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Restoration Studio (preview)…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var j = SelectedJob();
+                using (var f = new RestorationStudioForm(j != null && j.Kind == MediaKind.Video ? j.Path : null, liteRestore.Clone()))
+                    if (f.ShowDialog(this) == DialogResult.OK) liteRestore = f.Result.Clone();
+            });
             m.Items.Add("Color Studio (preview / LUT export)…", null, (s, e) => OpenLiteColorStudio());
             m.Items.Add("HDR10+ / Dolby Vision tools…", null, (s, e) =>
             {
@@ -1118,6 +1125,7 @@ namespace FFmpegForge
             return m;
         }
 
+        RestoreSettings liteRestore = new RestoreSettings();
         GradeSettings[] liteGrades = { new GradeSettings { Name = "A" }, new GradeSettings { Name = "B" }, new GradeSettings { Name = "C" }, new GradeSettings { Name = "D" } };
         int liteGradeCurrent;
         void OpenLiteColorStudio()
