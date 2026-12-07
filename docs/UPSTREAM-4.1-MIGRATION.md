@@ -1,12 +1,35 @@
 # Forge Lite 3.0.0 — upstream 4.1 migration (preflight)
  
-Status: scope and source audit only; no processing code merged or validated yet.
+Status: five isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
  
 - Lite base: `4a585bd2c56bbb5115373767d30a829a03cd3fa0` (v2.3.5).
 - Owner-provided Source.zip SHA256: `8b3d4aa8329c7eba51f2f54477d1c4aafe481a0248586c326a1099c2b0663a1e`.
 - 73 C# files, 34,017 lines. C# manifest SHA256 (ordinal filename order, UTF-8 lines filename + TAB + lowercase SHA256 of original file bytes + LF): `0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a`.
 - Official upstream portable 4.1 RAR SHA256 from release asset metadata: `dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf`.
 - Git tag 4.1 does not contain the actual new studio modules. Do not merge that tag as the source of truth.
+
+## Verified migration ledger (2026-12-08)
+
+All runs below completed successfully on the isolated migration branch. These are internal candidates, not releases.
+
+| Batch | Windows CI | Validated scope |
+|---|---|---|
+| 1 | [47845256491](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47845256491) | Subtitle tools, lossless tools, channel routing |
+| 2 | [47846123267](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47846123267) | Restoration, color and loudness core compilation and filter generation |
+| 3 | [47847589992](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47847589992) | Color Studio construction, A-D clone isolation; preview/LUT export entry |
+| 4 | [47848395358](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47848395358) | HDR tools construction and raw HEVC rewrite guard |
+| 5 | [47851419817](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47851419817) | Restoration UI and actual FFmpeg DVD/temporal spot previews |
+
+All five runs also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
+
+### Outstanding gates
+
+- Color Studio: production grade, metadata and high-bit-depth encoding integration.
+- Restoration: production filter chain, two-pass stabilization, HDR/high-bit-depth preview, full comparison UI verification.
+- HDR tools: actual metadata operations require external utilities and functional fixtures; container rewriting remains disabled pending packet timestamp and track preservation.
+- Loudness: production still uses existing single-pass normalization. Before enabling measured two-pass mode, match the actual selected stream, trim and preceding audio filters, handle cancellation and failed measurements, and verify output loudness. FFmpeg linear mode can fall back to dynamic mode when constraints cannot be met; do not promise unconditional linear correction.
+- Audio Lab, conventional AutoPilot, Pipeline, Toolbox and remaining workflow/UI integration are pending.
+- No owner acceptance or release yet.
 
 ## Scope
 
