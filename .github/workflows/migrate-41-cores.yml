@@ -1,0 +1,100 @@
+name: Forge Lite 4.1 migration - processing cores
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-cores.py', '.github/workflows/migrate-41-cores.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-processing-cores
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-cores.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Core settings and filter generation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path 'dist/FFmpegForge.exe').Path)
+          $job = [Activator]::CreateInstance($asm.GetType('FFmpegForge.Job',$true))
+          $job.Width = 720; $job.Height = 576
+          $conv = [Activator]::CreateInstance($asm.GetType('FFmpegForge.ConvSettings',$true))
+          $restoreType = $asm.GetType('FFmpegForge.RestoreSettings',$true)
+          $restore = [Activator]::CreateInstance($restoreType)
+          $restore.Enabled = $true
+          $r = $asm.GetType('FFmpegForge.Restoration',$true)
+          $r.GetMethod('ApplyPreset').Invoke($null,@($restore,'dvd')) | Out-Null
+          $conv.Restore = $restore
+          $chain = $r.GetMethod('PreChain').Invoke($null,@($job,$conv,$null))
+          if ($chain -notmatch 'deblock=' -or $chain -notmatch 'hqdn3d=' -or $chain -notmatch 'deband=') { throw "Unexpected DVD chain: $chain" }
+          foreach ($name in @('AnyAi','Faces','Colorize','Interp','FaceModel')) {
+            if ($restoreType.GetMember($name).Count -ne 0) { throw "AI member leaked: $name" }
+          }
+          if ($asm.GetType('FFmpegForge.RifeEngine',$false)) { throw 'RIFE leaked' }
+          $gtype = $asm.GetType('FFmpegForge.GradeSettings',$true)
+          $grade = [Activator]::CreateInstance($gtype)
+          $grade.Enabled = $true; $grade.Contrast = 1.25
+          $parsed = $gtype.GetMethod('Parse').Invoke($null,@($grade.Serialize()))
+          if ([Math]::Abs($parsed.Contrast - 1.25) -gt 0.0001 -or -not $parsed.Enabled) { throw 'Grade roundtrip failed' }
+          $args = [object[]]@($grade,$job,$null,$null)
+          $chain = $asm.GetType('FFmpegForge.ColorGrade',$true).GetMethod('Chain').Invoke($null,$args)
+          if ($args[3] -or $chain -notmatch 'lutrgb=' -or $chain -notmatch 'gbrp16le') { throw "Unexpected grade chain: $chain" }
+          if ($asm.GetManifestResourceNames() -notcontains 'forge_ocio.py') { throw 'OCIO resource missing' }
+          Write-Host 'PASS: restoration presets, AI exclusion, grade roundtrip and filter generation'
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage2-cores
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/Restoration.cs src/ColorStudio.cs src/Loudness.cs src/Engine.cs tools/forge_ocio.py build.bat
+          git commit -m "feat: import isolated non-AI restoration, color and loudness cores"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
