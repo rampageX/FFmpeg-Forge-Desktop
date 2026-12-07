@@ -44,6 +44,7 @@ namespace FFmpegForge
 
     public class ConvSettings
     {
+        public RestoreSettings Restore; // staged core; not active in production graph yet
         public OutFormat Format;
         // video
         public string VCodec = "auto";
