@@ -1084,6 +1084,12 @@ namespace FFmpegForge
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Color Studio (preview / LUT export)…", null, (s, e) => OpenLiteColorStudio());
+            m.Items.Add("HDR10+ / Dolby Vision tools…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var j = SelectedJob();
+                using (var f = new HdrToolsForm(j != null && j.Kind == MediaKind.Video ? j.Path : null)) f.ShowDialog(this);
+            });
             m.Items.Add("Subtitle tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
