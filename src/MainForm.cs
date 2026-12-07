@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -1083,8 +1083,40 @@ namespace FFmpegForge
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Subtitle tools…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var j = SelectedJob();
+                using (var f = new SubtitleToolsForm(j != null && j.Kind == MediaKind.Video ? j.Path : null)) f.ShowDialog(this);
+            });
+            m.Items.Add("Lossless cut / merge / crop…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var paths = list.SelectedItems.Cast<ListViewItem>().Select(x => x.Tag as Job).Where(j => j != null).Select(j => j.Path).ToArray();
+                using (var f = new LosslessForm(paths)) f.ShowDialog(this);
+            });
+            m.Items.Add("Audio channel routing…", null, (s, e) =>
+            {
+                if (running) return;
+                var j = SelectedJob();
+                using (var f = new RoutingForm(j != null ? j.AudioChannels : 2))
+                    if (f.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(f.Expr))
+                    {
+                        filters.Add(new FilterEntry { Kind = 'A', Expr = f.Expr });
+                        RefreshFilterList(filters.Count - 1);
+                    }
+            });
+            m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Remove from list", null, (s, e) => RemoveSelected());
             return m;
+        }
+
+        bool ReadyForLiteTool()
+        {
+            if (running) return false;
+            if (File.Exists(Runner.FFmpeg) && File.Exists(Runner.FFprobe)) return true;
+            MessageBox.Show(this, "Choose a working FFmpeg and FFprobe location first.", "FFmpeg Forge Lite", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
         }
 
         class DarkColors : ProfessionalColorTable
