@@ -1,0 +1,149 @@
+name: Forge Lite 4.1 migration - Audio Lab
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-audio-lab.py', '.github/workflows/migrate-41-audio-lab.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-audio-lab
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-audio-lab.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Audio Lab UI and actual audio processing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          [System.Windows.Forms.Application]::EnableVisualStyles()
+          [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+          $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path 'dist/FFmpegForge.exe').Path)
+          $t = $asm.GetType('FFmpegForge.AudioLab',$true)
+          $st = $asm.GetType('FFmpegForge.AudioLabSettings',$true)
+          $bt = $asm.GetType('FFmpegForge.EqBand',$true)
+          $s = [Activator]::CreateInstance($st)
+          foreach ($name in @('RnnModel','AudioSr','AiUpmix','NeedsPrePass','Dereverb')) {
+            if ($st.GetMember($name).Count -ne 0) { throw "Unexpected settings member: $name" }
+          }
+          foreach ($name in @('Classify','UpmixPan','Prepare')) {
+            if ($t.GetMember($name).Count -ne 0) { throw "Unexpected AI route: $name" }
+          }
+          $s.Enabled = $true; $s.EqOn = $true; $s.Denoise = 1; $s.Declip = $true; $s.Declick = $true; $s.Vinyl = $true
+          $s.ParseEq('0,1000,3,1;1,120,2,0.7;0,NaN,0,1;9,1000,0,1')
+          if ($s.Eq.Count -ne 2) { throw 'Invalid EQ parameter handling failed' }
+          $clone = $s.Clone()
+          $clone.Eq[0].G = 10
+          if ($s.Eq[0].G -ne 3) { throw 'EQ clone mutated original' }
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'Upstream FFmpeg test binary missing' }
+          $probe = Join-Path $ff.DirectoryName 'ffprobe.exe'
+          if (-not (Test-Path $probe)) { throw 'FFprobe test binary missing' }
+          $runner = $asm.GetType('FFmpegForge.Runner',$true)
+          $runner.GetField('FFmpeg').SetValue($null,$ff.FullName)
+          $runner.GetField('FFprobe').SetValue($null,$probe)
+          $in = Join-Path $env:RUNNER_TEMP 'Audio (Lab) & test.wav'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=2' -ac 2 -c:a pcm_f32le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic input failed' }
+          $job = [Activator]::CreateInstance($asm.GetType('FFmpegForge.Job',$true))
+          $job.Path = $in; $job.HasAudio = $true; $job.AudioChannels = 2; $job.Duration = 2
+          $ctor = $asm.GetType('FFmpegForge.AudioLabForm',$true).GetConstructors()[0]
+          $args = New-Object object[] 2
+          $args[0] = $job; $args[1] = $s.Eq
+          $f = $ctor.Invoke($args)
+          try {
+            if ($f.Bands.Count -ne 2) { throw 'EQ UI band count mismatch' }
+            $f.Bands[0].G = 8
+            if ($s.Eq[0].G -ne 3) { throw 'UI band clone mutated original' }
+            $f.Show(); [System.Windows.Forms.Application]::DoEvents(); $f.Close()
+          } finally { $f.Dispose() }
+          $pcm = $t.GetMethod('Pcm').Invoke($null,@($in,[double]0,[double]2,[int]48000,[int]1))
+          if ($pcm.Length -ne 96000) { throw "Unexpected PCM length: $($pcm.Length)" }
+          $args = New-Object object[] 3
+          $args[0] = $pcm; $args[1] = [int]48000; $args[2] = [int]120
+          $spectrum = $t.GetMethod('Spectrum').Invoke($null,$args)
+          $peak = 0
+          for ($i=1; $i -lt $spectrum.Length; $i++) { if ($spectrum[$i] -gt $spectrum[$peak]) { $peak = $i } }
+          $hz = 20 * [Math]::Pow(1000,($peak+0.5)/120)
+          if ($hz -lt 900 -or $hz -gt 1100) { throw "Incorrect spectrum peak: $hz" }
+          foreach ($k in 0,1,2,3) {
+            $s.Mbc = $k
+            $out = Join-Path $env:RUNNER_TEMP "Audio output $k.wav"
+            $cmd = $t.GetMethod('ExportArgs').Invoke($null,@($in,$out,$s))
+            $err = $null
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $ff.FullName
+            $psi.Arguments = '-hide_banner -nostdin -n -loglevel error ' + $cmd
+            $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($psi)
+            try {
+              if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Audio export timed out' }
+              if ($p.ExitCode -ne 0) { throw "Audio export failed for preset $k ($($p.ExitCode))" }
+            } finally { $p.Dispose() }
+            $meta = (& $probe -v error -select_streams a:0 -show_entries stream=sample_rate,channels,codec_name,duration -of json $out | Out-String | ConvertFrom-Json).streams[0]
+            if ($meta.codec_name -ne 'pcm_f32le' -or $meta.channels -ne 2 -or $meta.sample_rate -ne '48000' -or [Math]::Abs([double]$meta.duration-2) -gt 0.1) { throw "Unexpected output metadata: $($meta | ConvertTo-Json)" }
+          }
+          $png = Join-Path $env:RUNNER_TEMP 'spectrogram.png'
+          & $ff.FullName -hide_banner -nostdin -n -loglevel error -i $in -filter_complex '[0:a:0]showspectrumpic=s=4096x720:legend=0:mode=combined:color=intensity:scale=log:fscale=log:start=20:stop=20000:gain=2[sp]' -map '[sp]' -frames:v 1 $png
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $png)) { throw 'Actual spectrogram generation failed' }
+          $im = [System.Drawing.Image]::FromFile($png)
+          try { if ($im.Width -ne 4096 -or $im.Height -ne 720) { throw 'Unexpected spectrogram size' } } finally { $im.Dispose() }
+          Write-Host 'PASS: Audio Lab UI, EQ validation/cloning, PCM/FFT, four actual WAV exports, actual spectrogram'
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage6-audio-lab
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/AudioLab.cs src/AudioLabForm.cs src/MainForm.cs
+          git commit -m "feat: import conventional Audio Lab analysis and standalone WAV export"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
