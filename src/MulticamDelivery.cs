@@ -24,7 +24,7 @@ namespace FFmpegForge
             int rc=c.Ff("-xerror -protocol_whitelist file "+args,dur,out err);
             Toolkit.CheckCancel(c.Cancel);Need(rc==0,"Multicam render failed: "+err);
         }
-        static long AudioSamples(string path,int channels,Func<bool> cancel){
+        internal static long AudioSamples(string path,int channels,Func<bool> cancel){
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams a:0 -show_frames -show_entries frame=best_effort_timestamp_time,nb_samples,channels,sample_fmt -of compact=p=0:nk=0 "+Fx.Q(path)){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             long total=0;
