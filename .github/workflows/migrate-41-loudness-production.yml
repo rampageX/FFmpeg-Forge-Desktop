@@ -1,0 +1,140 @@
+name: Forge Lite 4.1 migration - measured loudness
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-loudness-production.py', '.github/workflows/migrate-41-loudness-production.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-loudness-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-loudness-production.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual measured linear loudness with trimmed Audio Lab prefix
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Loudness (stage18) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (48k).wav'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=6' -af 'volume=0.3:enable=lt(t\,2)' -ac 2 -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Source fixture failed' }
+          $peak = Join-Path $root 'High crest.wav'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'aevalsrc=if(lt(mod(t\,1)\,0.001)\,0.9\,0.001*sin(2*PI*1000*t)):s=48000:d=4' -c:a pcm_s16le -y $peak
+          if ($LASTEXITCODE -ne 0) { throw 'High crest fixture failed' }
+          $silent = Join-Path $root 'Silence.wav'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'anullsrc=r=48000:cl=mono' -t 3 -c:a pcm_s16le -y $silent
+          if ($LASTEXITCODE -ne 0) { throw 'Silence fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          class LoudnessSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static void Reject(Action action,string why){try{action();}catch(InvalidOperationException){return;}throw new Exception("Not rejected: "+why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="wav"&&f.ACodec=="pcm24"),ACodec="pcm24"};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var cmd=CommandBuilder.Build(j,s,o,out d,out e);Check(cmd!=null,e);return cmd;}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var cmd=CommandBuilder.Build(j,s,o,out d,out e);Check(cmd!=null,e);int ec=Runner.Run(Runner.FFmpeg,cmd,d,p=>{},Console.WriteLine,()=>false,out e);Check(ec==0&&File.Exists(o),"Actual export failed: "+e);}
+              static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"Source & (48k).wav");var j=Fx.Info(input);
+                  Check(j.Probed&&j.AudioRate==48000,"Fixture audio");
+                  var s=S();string path=Path.Combine(dir,"normalized.wav"),plain=Build(j,s,path);
+                  s.LoudnessTarget=1;Reject(()=>Build(j,s,path),"Unmeasured command");
+                  s.LoudnessTarget=-1;Check(Build(j,s,path)==plain,"Disabled baseline changed");
+                  s.LoudnessTarget=1;s.TrimStart=2;s.TrimEnd=5;s.VolumePct=80;
+                  s.AudioLab=new AudioLabSettings{Enabled=true,EqOn=true};s.AudioLab.Eq.Add(new EqBand{F=1000,G=-3,Q=1});
+                  var r=LoudnessProduction.Prepare(j,s,()=>false,null);
+                  Check(Math.Abs(s.LoudnessGain-(-23-r.I))<0.00001,"Incorrect linear gain");
+                  string cmd=Build(j,s,path);
+                  Check(cmd.Contains("equalizer=")&&cmd.Contains("volume="+Fx.F(s.LoudnessGain)+"dB:precision=double")&&!cmd.Contains("loudnorm="),"Measured prefix/gain route");
+                  Run(j,s,path);
+                  var actual=LoudnessProduction.Verify(path,1,()=>false,null);
+                  Check(Math.Abs(actual.I+23)<=0.5&&actual.Peak<=-1+0.01,"Verified target");
+                  Check(Math.Abs(Fx.Info(path).Duration-3)<0.01,"Trim duration");
+                  var second=S();second.LoudnessTarget=2;
+                  second.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="flac"&&f.ACodec=="flac");second.ACodec="flac";
+                  LoudnessProduction.Prepare(j,second,()=>false,null);
+                  string flac=Path.Combine(dir,"normalized.flac");Run(j,second,flac);
+                  LoudnessProduction.Verify(flac,2,()=>false,null);
+                  var p=S();p.LoudnessTarget=0;
+                  Reject(()=>LoudnessProduction.Prepare(Fx.Info(Path.Combine(dir,"High crest.wav")),p,()=>false,null),"Infeasible true peak");
+                  Check(double.IsNaN(p.LoudnessGain),"Failed measurement retained gain");
+                  Reject(()=>LoudnessProduction.Prepare(Fx.Info(Path.Combine(dir,"Silence.wav")),p,()=>false,null),"Silent audio");
+                  p.Normalize=true;Reject(()=>LoudnessProduction.Prepare(j,p,()=>false,null),"Single-pass conflict");p.Normalize=false;
+                  p.Overwrite=true;Reject(()=>LoudnessProduction.Prepare(j,p,()=>false,null),"Overwrite");p.Overwrite=false;
+                  Reject(()=>LoudnessProduction.Verify(input,0,()=>false,null),"Wrong output loudness");
+                  try{LoudnessProduction.Prepare(j,p,()=>true,null);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(double.IsNaN(p.LoudnessGain),"Cancelled measurement retained gain");
+                  Console.WriteLine("PASS: actual measured PCM/FLAC loudness, matching trim/EQ/volume prefix, output measurement, true-peak infeasibility, silence, cancellation and disabled baseline");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'LoudnessSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LoudnessSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Loudness smoke compile failed' }
+          & dist/LoudnessSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Loudness smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage18-loudness
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/LoudnessProduction.cs src/Engine.cs src/MainForm.cs
+          git commit -m "feat: integrate verified measured linear loudness into main conversion"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
