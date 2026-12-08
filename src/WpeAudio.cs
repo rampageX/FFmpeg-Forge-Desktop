@@ -38,18 +38,24 @@ def main():
     else:
         # 1024-point STFT, 256-sample hop, 3-hop prediction delay.
         # wpe_v8 loops over frequency bins to keep the working set bounded.
-        Y = stft(x.T, size=1024, shift=256).transpose(2, 0, 1)
+        # Identical stereo channels are a rank-one observation. Run the
+        # single-channel estimator once and preserve the original layout.
+        dual_mono = x.shape[1] == 2 and np.array_equal(x[:, 0], x[:, 1])
+        obs = x[:, :1] if dual_mono else x
+        Y = stft(obs.T.astype(np.float64), size=1024, shift=256).transpose(2, 0, 1)
         Z = wpe_v8(Y, taps=(6, 10, 14)[strength], delay=3,
                    iterations=3, statistics_mode=""valid"", inplace=True)
         y = istft(Z.transpose(1, 2, 0), size=1024, shift=256).T
         if y.shape[0] < x.shape[0]:
             raise ValueError(""Inverse STFT returned fewer samples than source"")
         y = y[:x.shape[0]]
+        if dual_mono:
+            y = np.repeat(y, 2, axis=1)
         # A fixed wet/dry mix reduces artifacts; no normalization or clipping.
         wet = (0.4, 0.7, 1.0)[strength]
         y = ((1-wet)*x + wet*y).astype(""float32"")
     if y.shape != x.shape or not np.isfinite(y).all() or np.max(np.abs(y)) > 8:
-        raise ValueError(""Invalid WPE output PCM"")
+        raise ValueError(""Invalid WPE output PCM: shape=%s, expected=%s, finite=%s, peak=%s"" % (y.shape, x.shape, np.isfinite(y).all(), np.max(np.abs(y))))
     sf.write(dst, y, rate, format=""WAV"", subtype=""FLOAT"")
     o = sf.info(dst)
     if (o.frames, o.channels, o.samplerate) != (info.frames, info.channels, info.samplerate):

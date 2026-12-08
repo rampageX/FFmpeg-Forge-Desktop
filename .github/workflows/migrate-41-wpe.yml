@@ -186,20 +186,25 @@ jobs:
                   ms.SampleRate=0;ms.ACodec="aac";Reject(mj,ms,mo);ms.ACodec="flac";ms.ExistingAudio=1;Reject(mj,ms,mo);ms.ExistingAudio=0;
                   ms.LoudnessTarget=0;Reject(mj,ms,mo);
                   string py=args[2];
-                  foreach(int ch in new[]{1,2}){
-                      string wi=Path.Combine(dir,"WPE echo "+ch+".wav"),wo2=Path.Combine(dir,"WPE output "+ch+".wav");
-                      int wc=Fx.Run("-f lavfi -i "+Fx.Q("anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:duration=4:seed=91")+" -af "+Fx.Q("aecho=0.8:0.7:60|120|180:0.6|0.35|0.2")+" -ac "+ch+" -c:a pcm_f32le "+Fx.Q(wi),4,null,null,()=>false,out why2);
+                  foreach(int variant in new[]{1,2,3}){
+                      int ch=variant==1?1:2;
+                      Console.WriteLine("WPE fixture variant "+variant);
+                      string wi=Path.Combine(dir,"WPE echo "+variant+".wav"),wo2=Path.Combine(dir,"WPE output "+variant+".wav");
+                      string noise="-f lavfi -i "+Fx.Q("anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:duration=4:seed=91");
+                      string echo="aecho=0.8:0.7:60|120|180:0.6|0.35|0.2";
+                      string input=variant==3?noise+" -f lavfi -i "+Fx.Q("anoisesrc=color=pink:amplitude=0.12:sample_rate=48000:duration=4:seed=92")+" -filter_complex "+Fx.Q("[0:a][1:a]amerge=inputs=2,"+echo+"[a]")+" -map "+Fx.Q("[a]"):noise+" -af "+Fx.Q(echo);
+                      int wc=Fx.Run(input+" -ac "+ch+" -c:a pcm_f32le "+Fx.Q(wi),4,null,null,()=>false,out why2);
                       Check(wc==0,"WPE echo fixture: "+why2);
                       var wj=Fx.Info(wi);var ws=new AudioLabSettings{Enabled=true,Strength=1};
                       WpeAudio.Export(wj,py,wo2,ws,()=>false,null);
                       Check(File.Exists(wo2)&&Fx.Info(wo2).AudioRate==48000&&Fx.Info(wo2).AudioChannels==ch,"WPE output metadata");
                       Check(Hash(wi,"0:a:0","-vn -c:a pcm_f32le")!=Hash(wo2,"0:a:0","-vn -c:a pcm_f32le"),"WPE did not change echo fixture");
                       bool refused=false;try{WpeAudio.Export(wj,py,wo2,ws,()=>false,null);}catch(InvalidOperationException){refused=true;}Check(refused&&File.Exists(wo2),"WPE overwrote existing output");
-                      string fail=Path.Combine(dir,"WPE fail "+ch+".wav");
+                      string fail=Path.Combine(dir,"WPE fail "+variant+".wav");
                       refused=false;try{WpeAudio.Export(wj,Path.Combine(dir,"missing","python.exe"),fail,ws,()=>false,null);}catch(InvalidOperationException){refused=true;}Check(refused&&!File.Exists(fail),"WPE missing dependency did not fail closed");
                       refused=false;try{WpeAudio.Export(wj,py,fail,ws,()=>true,null);}catch(OperationCanceledException){refused=true;}Check(refused&&!File.Exists(fail),"Cancelled WPE created output");
                       ws.EqOn=true;ws.Eq.Add(new EqBand{F=1000,G=-4});ws.Denoise=1;
-                      string comboW=Path.Combine(dir,"WPE mastered "+ch+".wav");WpeAudio.Export(wj,py,comboW,ws,()=>false,null);
+                      string comboW=Path.Combine(dir,"WPE mastered "+variant+".wav");WpeAudio.Export(wj,py,comboW,ws,()=>false,null);
                       Check(Hash(comboW,"0:a:0","-vn -c:a pcm_f32le")!=Hash(wo2,"0:a:0","-vn -c:a pcm_f32le"),"WPE mastering combination had no effect");
                   }
                   Console.WriteLine("PASS: previous audio regressions plus real NumPy WPE mono/stereo WAV, unchanged sample count, finite output, combined treatments, explicit dependency and failure/cancellation guards");
