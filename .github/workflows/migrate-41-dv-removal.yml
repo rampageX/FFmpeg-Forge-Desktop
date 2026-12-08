@@ -314,12 +314,7 @@ jobs:
           $release=gh api repos/quietvoid/hdr10plus_tool/releases/tags/1.7.2 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ release metadata fetch failed' }
           $asset=@($release.assets | Where-Object name -eq $name)
-          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}
-        with:
-          name: forge41-stage38-hdr-tools
-          path: dist/FFmpegForge.exe
-          if-no-files-found: error
-) { throw 'HDR10+ asset digest unavailable' }
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'HDR10+ asset digest unavailable' }
           gh release download 1.7.2 -R quietvoid/hdr10plus_tool -p $name -D $root
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ tool download failed' }
           $zip=Join-Path $root $name
@@ -435,6 +430,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HDR injection smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage37-hdr-tools
+          name: forge41-stage38-hdr-tools
           path: dist/FFmpegForge.exe
           if-no-files-found: error
