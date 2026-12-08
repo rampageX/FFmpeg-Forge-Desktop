@@ -1,0 +1,127 @@
+name: Forge Lite 4.1 migration - Pipeline editor
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-pipeline-editor.py', '.github/workflows/migrate-41-pipeline-editor.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-pipeline-editor
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-pipeline-editor.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Pipeline graph validation, rejected imports and editor smoke
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $code = @'
+          using System;
+          using System.Linq;
+          using System.Drawing;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class PipelineSmoke
+          {
+              static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
+              [STAThread]
+              static void Main()
+              {
+                  Application.EnableVisualStyles();
+                  Application.SetCompatibleTextRenderingDefault(false);
+                  foreach (var p in PipelineTemplates.Templates()) {
+                      string error; var q = Pipeline.FromJson(p.ToJson(),out error);
+                      Check(q != null && error == null && q.Validate().Count == 0, "Template roundtrip: " + error);
+                      Check(q.Nodes.Count == p.Nodes.Count && q.Links.Count == p.Links.Count, "Roundtrip shape");
+                  }
+                  var p0 = PipelineTemplates.Templates()[0];
+                  string json = p0.ToJson(), err;
+                  foreach (var key in new[]{"seedvr2","aidenoise","customai","rife","vision","python","vapoursynth"})
+                  {
+                      Check(PipelineTypes.Get(key) == null, "Unexpected node: " + key);
+                      Check(Pipeline.FromJson(json.Replace("\"denoise\"", "\""+key+"\""),out err) == null && err != null, "Unsupported import accepted: " + key);
+                  }
+                  Check(Pipeline.FromJson(json.Replace("\"str\": \"1\"", "\"str\": \"-1\""),out err) == null, "Negative choice accepted");
+                  Check(Pipeline.FromJson(json.Replace("\"str\": \"1\"", "\"faces\": \"1\""),out err) == null, "Unknown parameter accepted");
+                  Check(Pipeline.FromJson(json.Replace("\"fromPort\": 0", "\"fromPort\": 99"),out err) == null, "Bad port accepted");
+                  Check(Pipeline.FromJson(json.Replace("\"version\": 1", "\"version\": 99"),out err) == null, "Unknown schema accepted");
+                  Check(Pipeline.FromJson(new string(' ',1048577),out err) == null, "Oversized import accepted");
+                  var a=p0.Nodes[1]; var b=p0.Nodes[2]; int before=p0.Links.Count;
+                  p0.Link(b,a);
+                  Check(p0.Links.Count==before && p0.Links.Any(l=>l.From==p0.Nodes[0].Id && l.To==a.Id), "Cycle edit accepted");
+                  p0.Links.Add(new PLink { From=b.Id, To=a.Id });
+                  Check(Pipeline.FromJson(p0.ToJson(),out err)==null, "Cyclic/duplicate link accepted");
+                  using(var f=new PipelineStudioForm(null)) {
+                      f.Show(); Application.DoEvents();
+                      Check(f.Controls.OfType<PipeCanvas>().Any(),"Graph canvas missing");
+                      using(var bitmap=new Bitmap(f.Width,f.Height)) f.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));
+                      f.Close();
+                  }
+                  Console.WriteLine("PASS: pipeline templates, strict import, cycle guard and editor");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'PipelineSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/PipelineSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline smoke compile failed' }
+          & dist/PipelineSmoke.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage8-pipeline-editor
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/ToolParameters.cs src/MiniJson.cs src/PipelineModel.cs src/PipelineInputBox.cs src/PipelineStudio.cs src/MainForm.cs build.bat
+          git commit -m "feat: import non-AI Pipeline Studio graph model and editor"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
