@@ -160,12 +160,18 @@ jobs:
                   Check(meta.Contains("language=eng")&&meta.Contains("language=jpn")&&meta.Contains("title=Stereo")&&meta.Contains("title=Mono")&&meta.Contains("default=1")&&meta.Contains("default=0"),"Track tags/dispositions lost: "+meta);
                   for(int ai=0;ai<2;ai++){
                       string rp=Path.Combine(dir,"multi "+ai+".pcm");int rc=Fx.Run("-i "+Fx.Q(mo)+" -map 0:a:"+ai+" -c:a pcm_s16le -f s16le "+Fx.Q(rp),2,null,null,()=>false,out why2);
-                      Check(rc==0&&new FileInfo(rp).Length==tracks[ai].Rate*tracks[ai].Channels*2*2,"Multi exact trimmed sample count");
-                      string refp=Path.Combine(dir,"reference "+ai+".wav");
-                      int rf=Fx.Run("-i "+Fx.Q(multi)+" -map 0:a:"+ai+" -c:a pcm_s16le "+Fx.Q(refp),4,null,null,()=>false,out why2);Check(rf==0,"Reference extraction");
-                      var refj=Fx.Info(refp);var single=ms.Clone();single.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="flac"&&f.ACodec=="flac");
-                      string singleout=Path.Combine(dir,"reference "+ai+".flac");Run(refj,single,singleout);
-                      Check(Hash(mo,"0:a:"+ai,"-vn -c:a pcm_s16le")==Hash(singleout,"0:a:0","-vn -c:a pcm_s16le"),"Per-track processing differs from independent reference");
+                      Check(rc==0,"Multi decoded PCM extraction");
+                      // Matroska timestamps have millisecond precision. Compare the exact
+                      // native sample count against the same seek on the original track,
+                      // not a nominal duration or a WAV remux with a different time base.
+                      string refp=Path.Combine(dir,"reference "+ai+".pcm");
+                      int rf=Fx.Run("-ss 1 -to 3 -i "+Fx.Q(multi)+" -map 0:a:"+ai+" -c:a pcm_s16le -f s16le "+Fx.Q(refp),2,null,null,()=>false,out why2);
+                      Check(rf==0&&new FileInfo(rp).Length==new FileInfo(refp).Length,"Multi exact native trimmed sample count differs from original seek");
+                      var single=ms.Clone();single.SourceAudioRate=tracks[ai].Rate;single.SourceChannels=tracks[ai].Channels;
+                      string singleout=Path.Combine(dir,"reference "+ai+".flac");
+                      string af=CommandBuilder.AudioChain(single,"","flac");
+                      int ri=Fx.Run("-ss 1 -to 3 -i "+Fx.Q(multi)+" -map 0:a:"+ai+" -af "+Fx.Q(af)+" -c:a flac -ar "+tracks[ai].Rate+" "+Fx.Q(singleout),2,null,null,()=>false,out why2);
+                      Check(ri==0&&Hash(mo,"0:a:"+ai,"-vn -c:a pcm_s16le")==Hash(singleout,"0:a:0","-vn -c:a pcm_s16le"),"Per-track processing differs from independent same-timeline reference");
                   }
                   ms.KeepSubs=true;string mt=Path.Combine(dir,"Multi with subs option.mkv");Run(mj,ms,mt);Check(Fx.Info(mt).AudioStreams==2,"Keep subtitles option duplicated audio maps");ms.KeepSubs=false;
                   ms.SampleRate=48000;string mr=Path.Combine(dir,"Multi explicit rate.mkv");Run(mj,ms,mr);Check(AudioLabProduction.Tracks(Fx.Info(mr)).All(t=>t.Rate==48000),"Explicit rate not applied per track");
