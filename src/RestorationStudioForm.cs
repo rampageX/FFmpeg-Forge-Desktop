@@ -124,7 +124,7 @@ namespace FFmpegForge
             var r = Get();
             n.Add("Treatments: " + r.Summary() + ".");
             if(r.Stabilize)n.Add("Smart stabilisation: two-pass libvidstab at conversion, tagged progressive Rec.709 8-bit MKV, full source only. Still-frame preview excludes stabilisation.");
-            n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Tagged progressive Rec.709 10-bit: denoise/deband only with HEVC/AV1/FFV1. PQ/HLG: denoise/deband only, new MKV, full source without HDR mastering/dynamic metadata; source and output scanned. HDR/10-bit preview is not yet available. Unsupported combinations block conversion.");
+            n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Tagged progressive Rec.709 10-bit: denoise/deband only with HEVC/AV1/FFV1. PQ/HLG: denoise/deband only, new MKV, full source without HDR mastering/dynamic metadata; source and output scanned. Tagged 10-bit denoise/deband preview uses the native signal, then converts for display (Hable for PQ/HLG). Unsupported combinations block conversion.");
             notes.Text = string.Join(" ", n.ToArray());
         }
 
@@ -137,19 +137,23 @@ namespace FFmpegForge
             base.OnFormClosed(e);
         }
 
+        public static bool Native10RepairOnly(RestoreSettings r){return r!=null&&!r.AutoDeint&&!r.Dust&&!r.Deblock&&!r.Deflicker&&!r.Vhs&&!r.Repair&&!r.ChromaAb&&!r.Moire&&!r.Stabilize&&!r.Color&&r.Grain==0&&r.Strength>=0&&r.Strength<=2;}
         public static string PreviewGraph(Job job, RestoreSettings settings)
         {
+            bool high=job.IsHdr||job.Is10Bit;
+            if(high&&(!AutoPilot.Native10Supported(job)||!Native10RepairOnly(settings)))throw new InvalidOperationException("Tagged progressive 10-bit denoise/deband preview only.");
             var r = settings.Clone();
             r.Stabilize = false;
             var s = new ConvSettings { Restore = r };
             string pre = Restoration.PreChain(job, s, null), post = Restoration.PostChain(s);
             string deint = r.AutoDeint && job.IsInterlaced ? "bwdif=mode=send_frame:parity=auto:deint=all" : null;
-            return "[0:v:0]" + string.Join(",", new[] { deint, pre, post, "scale='min(1280,iw)':-2" }.Where(x => !string.IsNullOrEmpty(x)).ToArray()) + "[restored]";
+            string display=high?(job.IsHdr?ColorProduction.HdrManagedChain(job):"format=yuv420p10le"):null;
+            return "[0:v:0]" + string.Join(",", new[] { deint, pre, post, display, "scale='min(1280,iw)':-2",high?"format=rgb24":null }.Where(x => !string.IsNullOrEmpty(x)).ToArray()) + "[restored]";
         }
 
         public static Bitmap RenderFrame(Job job, RestoreSettings settings, double t)
         {
-            if (job.IsHdr || job.Is10Bit) throw new InvalidOperationException("HDR / high-bit-depth restoration preview is not enabled yet.");
+            if((job.IsHdr||job.Is10Bit)&&(!AutoPilot.Native10Supported(job)||!Native10RepairOnly(settings)))throw new InvalidOperationException("Tagged progressive 10-bit denoise/deband preview only.");
             double st = Math.Max(0, t - 0.5);
             string png = Fx.Temp("restore", ".png");
             try
@@ -168,13 +172,11 @@ namespace FFmpegForge
             if (closed || Src == null) return;
             if (rendering) { pending = true; return; }
             UpdateNotes();
-            if (Src.IsHdr || Src.Is10Bit)
-            {
-                View.Image = null; View.Hint = "HDR / high-bit-depth restoration preview is not enabled yet.";
-                Log(View.Hint); return;
-            }
             var job = Src;
             var r = Get();
+            if((job.IsHdr||job.Is10Bit)&&(!AutoPilot.Native10Supported(job)||!Native10RepairOnly(r))){
+                View.Image=null;View.Hint="Tagged progressive 10-bit denoise/deband preview only.";Log(View.Hint);return;
+            }
             double t = Math.Min(Seconds, Math.Max(0, job.Duration - 0.05));
             int mode = compare.SelectedIndex;
             rendering = true; pending = false;
@@ -183,7 +185,7 @@ namespace FFmpegForge
                 Bitmap b = null, a = null; string error = null;
                 try
                 {
-                    b = FrameView.Grab(job.Path, t, 1280);
+                    b = (job.IsHdr||job.Is10Bit)?RenderFrame(job,new RestoreSettings{Enabled=false,AutoDeint=false},t):FrameView.Grab(job.Path,t,1280);
                     if (b == null) throw new InvalidOperationException("Could not read source frame.");
                     a = RenderFrame(job, r, t);
                 }

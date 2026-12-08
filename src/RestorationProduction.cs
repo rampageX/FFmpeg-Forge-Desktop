@@ -205,6 +205,11 @@ namespace FFmpegForge
             Need(problem==null,problem);Need(frames>0&&streams==1,"HDR scan did not find exactly one selected video stream with decoded frames.");
             return frames;
         }
+        public static long Inspect10(Job j,Func<bool> cancel){
+            Need(j!=null&&j.Probed&&(Tagged(j)||ColorProduction.Tagged10(j)),"Tagged progressive limited-range 10-bit source required.");
+            Need(Path.IsPathRooted(j.Path)&&File.Exists(j.Path)&&new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)),"Native 10-bit diagnostics require local MKV/MP4/MOV input.");
+            return Tagged(j)?Scan(j.Path,j.ColorTransfer,cancel):Scan(j.Path,"bt709",cancel,"bt709","bt709");
+        }
         public static void Prepare(Job j,ConvSettings s,Func<bool> cancel)
         {
             s.HdrStudioPath=null;s.HdrStudioFrames=0;
