@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace FFmpegForge
+{
+    // Explicit display-referred Rec.709 signal -> linear RGB. No log DPX,
+    // ACES or scene-referred exposure reconstruction is implied.
+    public static class ProfessionalSequence
+    {
+        const int MaxFrames=18000;
+        static void Need(bool condition,string why){if(!condition)throw new InvalidOperationException(why);}
+        static string S(object x,string k){return MiniJson.Str(x,k)??"";}
+        static Dictionary<string,string> Fields(string line){
+            var d=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach(string part in line.Split('|')){int i=part.IndexOf('=');if(i>0)d[part.Substring(0,i)]=part.Substring(i+1);}
+            return d;
+        }
+        static string Get(Dictionary<string,string> d,string k){string v;return d.TryGetValue(k,out v)?v:"";}
+        static bool Compatible(string actual,string expected){return actual==expected||actual==""||actual=="unknown"||actual=="unspecified";}
+        static List<string> Scan(string args,int w,int h,string pix,bool source,Func<bool> cancel){
+            var timestamps=new List<string>();decimal prev=0;
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file "+args+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,width,height,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=1:nk=0"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var p=Process.Start(psi)){
+                var err=p.StandardError.ReadToEndAsync();
+                try{
+                    while(true){
+                        var task=p.StandardOutput.ReadLineAsync();while(!task.Wait(200))Toolkit.CheckCancel(cancel);
+                        string line=task.Result;if(line==null)break;Toolkit.CheckCancel(cancel);
+                        if(source)Need(line.IndexOf("Dolby Vision",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("DOVI",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("HDR10+",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("Mastering display",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("Content light level",StringComparison.OrdinalIgnoreCase)<0,"HDR metadata is not supported on this SDR sequence route.");
+                        if(!line.StartsWith("frame|",StringComparison.Ordinal))continue;
+                        var f=Fields(line);
+                        Need(Get(f,"width")==w.ToString(Fx.IC)&&Get(f,"height")==h.ToString(Fx.IC)&&Get(f,"pix_fmt")==pix&&Get(f,"interlaced_frame")=="0","Frame geometry, pixel format or field order changed.");
+                        if(source)Need(Compatible(Get(f,"color_range"),"tv")&&Compatible(Get(f,"color_space"),"bt709")&&Compatible(Get(f,"color_primaries"),"bt709")&&Compatible(Get(f,"color_transfer"),"bt709"),"Source frame colour tags conflict with Rec.709.");
+                        string t=Get(f,"best_effort_timestamp_time");decimal seconds;
+                        Need(decimal.TryParse(t,NumberStyles.Float,Fx.IC,out seconds)&&(timestamps.Count==0||seconds>prev),"Frame timestamps missing or not increasing.");
+                        prev=seconds;timestamps.Add(t);Need(timestamps.Count<=MaxFrames,"Sequence exceeds 18000 frames. Trim the source first.");
+                    }
+                    while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(p.ExitCode==0&&string.IsNullOrWhiteSpace(err.Result)&&timestamps.Count>0,"Frame scan failed: "+err.Result);
+                }finally{if(!p.HasExited){try{p.Kill();p.WaitForExit(5000);}catch{}}}
+            }
+            return timestamps;
+        }
+        public static string Export(TCtx c,string path){
+            Toolkit.CheckCancel(c.Cancel);
+            path=Path.GetFullPath(path);
+            Need(File.Exists(path),"Local video required.");
+            int kind=c.I("format");Need(kind>=0&&kind<=1,"Unknown sequence format.");
+            var inputInfo=new FileInfo(path);long size=inputInfo.Length;DateTime stamp=inputInfo.LastWriteTimeUtc;
+            var inventory=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -select_streams v -show_streams -of json "+Fx.Q(path)));
+            var root=inventory as Dictionary<string,object>;object value;
+            var streams=root!=null&&root.TryGetValue("streams",out value)?value as List<object>:null;
+            Need(streams!=null&&streams.Count==1,"Exactly one video stream is required.");
+            var v=streams[0];
+            string pix=S(v,"pix_fmt");int w=(int)MiniJson.Num(v,"width",0),h=(int)MiniJson.Num(v,"height",0);
+            Need((pix=="yuv420p"||pix=="yuv420p10le")&&w>0&&h>0&&(long)w*h<=33554432&&S(v,"field_order")=="progressive"&&S(v,"sample_aspect_ratio")=="1:1","Progressive square-pixel 8/10-bit 4:2:0 video required.");
+            Need(S(v,"color_range")=="tv"&&S(v,"color_space")=="bt709"&&S(v,"color_primaries")=="bt709"&&S(v,"color_transfer")=="bt709","Explicit limited-range Rec.709 matrix, primaries and transfer tags required.");
+            var stream=v as Dictionary<string,object>;
+            Need(stream!=null&&!stream.ContainsKey("side_data_list"),"Video stream side data (rotation or HDR, for example) is not supported.");
+            c.Log("Scanning source frame order and timestamps…");
+            var timestamps=Scan("-i "+Fx.Q(path),w,h,pix,true,c.Cancel);
+            string ext=kind==0?".dpx":".exr",outPix=kind==0?"gbrp10le":"gbrpf32le";
+            string dest=Fx.OutPath(path,kind==0?"DPX linear RGB":"EXR linear RGB","");
+            long required=checked((long)timestamps.Count*((long)w*h*(kind==0?4:16)+65536));
+            var drive=new DriveInfo(Path.GetPathRoot(dest));Need(drive.AvailableFreeSpace>required,"Insufficient free space for conservative sequence size estimate.");
+            string tmp=Path.Combine(Path.GetDirectoryName(dest),".forge-sequence-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try{
+                string pattern=Path.Combine(tmp.Replace("%","%%"),"frame_%06d"+ext);
+                string filter="zscale=matrixin=709:primariesin=709:transferin=709:rangein=limited:matrix=gbr:primaries=709:transfer=linear:range=full,format="+outPix;
+                string encoder=kind==0?"-c:v dpx -pix_fmt gbrp10le":"-c:v exr -pix_fmt gbrpf32le -format float -compression zip16";
+                string args="-xerror -protocol_whitelist file -noautorotate -i "+Fx.Q(path)+" -map 0:v:0 -an -sn -dn -vf "+Fx.Q(filter)+" -fps_mode passthrough "+encoder+" -color_trc linear -color_primaries bt709 -colorspace rgb -color_range pc -start_number 1 -f image2 "+Fx.Q(pattern);
+                c.Log("Exporting "+timestamps.Count+" frames to "+(kind==0?"linear RGB DPX 10-bit":"linear RGB OpenEXR float32")+"…");
+                string error;int code=c.Ff(args,0,out error);Toolkit.CheckCancel(c.Cancel);Need(code==0,"Sequence export failed: "+error);
+                var files=Directory.GetFiles(tmp);Need(files.Length==timestamps.Count,"Output frame count differs from decoded source.");
+                for(int i=0;i<timestamps.Count;i++){
+                    Toolkit.CheckCancel(c.Cancel);
+                    var p=Path.Combine(tmp,"frame_"+(i+1).ToString("D6",Fx.IC)+ext);
+                    Need(File.Exists(p)&&new FileInfo(p).Length>0,"Missing or empty sequence frame: "+p);
+                }
+                c.Log("Decoding the complete exported sequence for verification…");
+                var verified=Scan("-f image2 -framerate 25 -start_number 1 -i "+Fx.Q(pattern),w,h,outPix,false,c.Cancel);
+                Need(verified.Count==timestamps.Count,"Decoded output frame count mismatch.");
+                var frames=new List<object>();
+                for(int i=0;i<timestamps.Count;i++)frames.Add(new Dictionary<string,object>{{"frame",i+1},{"file","frame_"+(i+1).ToString("D6",Fx.IC)+ext},{"source_pts_seconds",timestamps[i]}});
+                var manifest=new Dictionary<string,object>{{"schema",1},{"source",Path.GetFileName(path)},{"source_pix_fmt",pix},{"source_signal","limited-range BT.709"},{"output_signal","full-range linear RGB, Rec.709 primaries"},{"format",kind==0?"DPX RGB 10-bit":"OpenEXR RGB float32 ZIP16"},{"width",w},{"height",h},{"audio","not exported"},{"note","Display-referred inverse BT.709 OETF; not scene-referred ACES or log DPX. Source decoded presentation timestamps are decimal seconds; image files do not contain the original timeline."},{"frames",frames}};
+                File.WriteAllText(Path.Combine(tmp,"sequence.json"),MiniJson.Write(manifest,true),new UTF8Encoding(false));
+                inputInfo.Refresh();Need(inputInfo.Length==size&&inputInfo.LastWriteTimeUtc==stamp,"Source changed during export.");
+                Toolkit.CheckCancel(c.Cancel);Directory.Move(tmp,dest);c.Progress(1);
+                return Path.Combine(dest,"sequence.json");
+            }finally{try{if(Directory.Exists(tmp))Directory.Delete(tmp,true);}catch{}}
+        }
+    }
+}
