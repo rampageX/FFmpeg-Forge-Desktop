@@ -191,6 +191,12 @@ namespace FFmpegForge
                 }finally{if(!p.HasExited){try{p.Kill();p.WaitForExit(5000);}catch{}}foreach(var h in sha.Values)h.Dispose();}
             }
         }
+        internal static void VerifyCopiedAudio(string input,string output,Func<bool> cancel,int audioCount)
+        {
+            var before=PacketHashes(input,cancel);var after=PacketHashes(output,cancel);
+            Need(before.Count==audioCount+1&&after.Count==before.Count,"Stream packet inventory changed.");
+            for(int i=1;i<=audioCount;i++)Need(before.ContainsKey(i)&&after.ContainsKey(i)&&before[i]==after[i],"Audio packet data or timing changed for track "+i);
+        }
         static void EqualTags(object before,object after,int index,List<Tag> edits)
         {
             var expected=Tags(before);var actual=Tags(after);
