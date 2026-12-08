@@ -1,0 +1,46 @@
+name: Forge Lite 4.1 migration - upstream Toolbox audit
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/migrate-41-toolbox-audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-toolbox-audit
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Inspect remaining upstream Toolbox definitions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/ForgeToolkit.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          $root=Join-Path $dirs[0].FullName src
+          Get-ChildItem $root -Filter '*.cs' | Select-Object -ExpandProperty Name
+          Select-String -Path (Join-Path $root 'ToolboxForm.cs') -Pattern 'Name=|Name =|Sticker|Sync|VR|Stereo|Benchmark' -Context 0,3
+          Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'class StickerSpec|StickerArgs|StickerSpecs|SyncArgs|StereoArgs|V360Args|VRArgs|ProxyArgs' -Context 0,30
