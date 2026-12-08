@@ -88,10 +88,11 @@ namespace FFmpegForge
             operationDir = Path.Combine(Path.GetTempPath(), "FFmpegForge", "hdrtools", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(operationDir);
             busy = true; cancel = false; buttons.Enabled = false;
+            if (plot.Image != null) { plot.Image.Dispose(); plot.Image = null; }
             Log("— " + title);
             new Thread(() =>
             {
-                try { a(f); } catch (Exception ex) { Log("Error: " + ex.Message); }
+                try { a(f); } catch (OperationCanceledException) { Log("Cancelled; no incomplete output kept."); } catch (Exception ex) { Log("Error: " + ex.Message); }
                 finally { try { Directory.Delete(operationDir, true); } catch { } }
                 try { BeginInvoke((Action)(() => { busy = false; buttons.Enabled = true; })); } catch { }
             }) { IsBackground = true }.Start();
@@ -112,16 +113,45 @@ namespace FFmpegForge
 
         int Exec(string exe, string args)
         {
+            CheckCancel();
             var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using (var p = new Process { StartInfo = psi })
             {
                 DataReceivedEventHandler h = (o, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Log("  " + e.Data.TrimEnd()); };
                 p.OutputDataReceived += h; p.ErrorDataReceived += h;
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                while (!p.WaitForExit(300)) if (cancel) { try { p.Kill(); } catch { } p.WaitForExit(5000); return -3; }
+                while (!p.WaitForExit(300)) if (cancel) { try { p.Kill(); } catch { } p.WaitForExit(5000); throw new OperationCanceledException(); }
                 p.WaitForExit();
+                CheckCancel();
                 return p.ExitCode;
             }
+        }
+
+        void CheckCancel() { if (cancel) throw new OperationCanceledException(); }
+        void RequireResult(int code,string path,string operation)
+        {
+            CheckCancel();
+            if (code != 0 || !File.Exists(path) || new FileInfo(path).Length == 0)
+                throw new InvalidOperationException(operation + " failed (exit " + code + "); no output published.");
+        }
+
+        // Publish in the destination directory, never overwrite, and never expose a
+        // partial copy if cancellation or storage failure interrupts the operation.
+        void Publish(string source,string destination)
+        {
+            CheckCancel();
+            string tmp=Path.Combine(Path.GetDirectoryName(destination),".forge-hdr-"+Guid.NewGuid().ToString("N")+".tmp");
+            try {
+                using(var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read))
+                using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    if(input.Length==0)throw new InvalidOperationException("Empty HDR tool output.");
+                    byte[] buffer=new byte[1024*1024];int n;
+                    while((n=input.Read(buffer,0,buffer.Length))!=0){CheckCancel();output.Write(buffer,0,n);}
+                    output.Flush(true);
+                }
+                CheckCancel();File.Move(tmp,destination);
+            } finally {try{File.Delete(tmp);}catch{}}
+            Log("Written: "+destination);
         }
 
         /// The HEVC stream as an Annex B elementary stream (temp file).
@@ -131,7 +161,7 @@ namespace FFmpegForge
             if (ext == ".hevc" || ext == ".h265") return f;
             string o = Tmp(".hevc");
             Log("Copying the HEVC stream out of the file…");
-            if (Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -i " + Q(f) + " -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc " + Q(o)) != 0 || !File.Exists(o)) { Log("The video stream could not be copied (is it HEVC / H.265?)."); return null; }
+            RequireResult(Exec(Runner.FFmpeg, "-hide_banner -nostdin -xerror -n -loglevel error -i " + Q(f) + " -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc " + Q(o)),o,"HEVC stream extraction");
             return o;
         }
 
@@ -161,14 +191,13 @@ namespace FFmpegForge
         {
             if (!CanRewrite(orig) || cancel) return;
             string o = Out(orig, tag, ".hevc");
-            File.Copy(hevc, o, false);
-            Log("Written: " + o);
+            Publish(hevc,o);
         }
 
         void ShowPlot(string png)
         {
-            if (png == null || !File.Exists(png)) return;
-            try { using (var ms = new MemoryStream(File.ReadAllBytes(png))) using (var img = Image.FromStream(ms)) { var bmp = new Bitmap(img); try { Invoke((Action)(() => { var old = plot.Image; plot.Image = bmp; if (old != null) old.Dispose(); })); } catch { bmp.Dispose(); } } } catch { }
+            CheckCancel();
+            using (var ms = new MemoryStream(File.ReadAllBytes(png))) using (var img = Image.FromStream(ms)) { var bmp = new Bitmap(img); try { Invoke((Action)(() => { var old = plot.Image; plot.Image = bmp; if (old != null) old.Dispose(); })); } catch { bmp.Dispose(); throw; } }
         }
 
         bool Dv() { if (Hdr.DoviTool == null) { Log("dovi_tool.exe was not found next to FFmpegForge.exe."); return false; } return true; }
@@ -181,7 +210,7 @@ namespace FFmpegForge
             Log("Extracting the RPU…");
             int c = Exec(Hdr.DoviTool, "extract-rpu -i " + Q(h) + " -o " + Q(rpu));
             if (h != f) try { File.Delete(h); } catch { }
-            if (c != 0 || !File.Exists(rpu) || new FileInfo(rpu).Length == 0) { Log("No Dolby Vision RPU in this video."); return null; }
+            RequireResult(c,rpu,"Dolby Vision RPU extraction (check source for DV)");
             return rpu;
         }
 
@@ -189,16 +218,17 @@ namespace FFmpegForge
         {
             if (!Dv()) return;
             string rpu = Rpu(f); if (rpu == null) return;
-            Exec(Hdr.DoviTool, "info -i " + Q(rpu) + " --summary");
+            if(Exec(Hdr.DoviTool, "info -i " + Q(rpu) + " --summary")!=0)throw new InvalidOperationException("Dolby Vision summary failed.");
             string png = Tmp(".png");
-            if (Exec(Hdr.DoviTool, "plot " + Q(rpu) + " -o " + Q(png)) == 0) ShowPlot(png);
+            RequireResult(Exec(Hdr.DoviTool, "plot " + Q(rpu) + " -o " + Q(png)),png,"Dolby Vision plot");
+            ShowPlot(png);
         }
 
         void DvExtract(string f)
         {
             if (!Dv()) return;
             string rpu = Rpu(f); if (rpu == null) return;
-            string o = Out(f, "RPU", ".bin"); File.Copy(rpu, o); Log("Written: " + o);
+            string o = Out(f, "RPU", ".bin"); Publish(rpu,o);
         }
 
         void DvRewrite(string f, string mode, string tag)
@@ -208,7 +238,7 @@ namespace FFmpegForge
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
             string args = mode.StartsWith("-m") ? mode.Replace("convert", "convert -i " + Q(h) + " -o " + Q(o)) : mode + " -i " + Q(h) + " -o " + Q(o);
-            if (Exec(Hdr.DoviTool, args) == 0 && File.Exists(o)) Remux(f, o, tag); else Log("dovi_tool failed.");
+            RequireResult(Exec(Hdr.DoviTool,args),o,"Dolby Vision rewrite"); Remux(f,o,tag);
             try { if (h != f) File.Delete(h); File.Delete(o); } catch { }
         }
 
@@ -226,7 +256,7 @@ namespace FFmpegForge
             string rpu = Pick("Dolby Vision RPU (*.bin)|*.bin|All files|*.*"); if (rpu == null) return;
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
-            if (Exec(Hdr.DoviTool, "inject-rpu -i " + Q(h) + " --rpu-in " + Q(rpu) + " -o " + Q(o)) == 0 && File.Exists(o)) Remux(f, o, "DV"); else Log("dovi_tool failed.");
+            RequireResult(Exec(Hdr.DoviTool, "inject-rpu -i " + Q(h) + " --rpu-in " + Q(rpu) + " -o " + Q(o)),o,"Dolby Vision injection"); Remux(f,o,"DV");
             try { if (h != f) File.Delete(h); File.Delete(o); } catch { }
         }
 
@@ -237,7 +267,7 @@ namespace FFmpegForge
             Log("Extracting the HDR10+ metadata…");
             int c = Exec(ColorTools.Hdr10Plus, "extract " + Q(h) + " -o " + Q(j));
             if (h != f) try { File.Delete(h); } catch { }
-            if (c != 0 || !File.Exists(j)) { Log("No HDR10+ metadata in this video."); return null; }
+            RequireResult(c,j,"HDR10+ metadata extraction (check source for HDR10+)");
             return j;
         }
 
@@ -251,14 +281,15 @@ namespace FFmpegForge
                      .Select(m => Math.Max(int.Parse(m.Groups[1].Value), Math.Max(int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)))).ToList();
             Log("HDR10+ metadata: " + frames + " frames" + (mx.Count > 0 ? ", MaxSCL up to " + (mx.Max() / 10.0).ToString("0", CultureInfo.InvariantCulture) + " nits, average " + (mx.Average() / 10.0).ToString("0", CultureInfo.InvariantCulture) + " nits" : ""));
             string png = Tmp(".png");
-            if (Exec(ColorTools.Hdr10Plus, "plot " + Q(j) + " -o " + Q(png)) == 0) ShowPlot(png);
+            RequireResult(Exec(ColorTools.Hdr10Plus, "plot " + Q(j) + " -o " + Q(png)),png,"HDR10+ plot");
+            ShowPlot(png);
         }
 
         void HpExtract(string f)
         {
             if (!Hp()) return;
             string j = Meta(f); if (j == null) return;
-            string o = Out(f, "HDR10+", ".json"); File.Copy(j, o); Log("Written: " + o);
+            string o = Out(f, "HDR10+", ".json"); Publish(j,o);
         }
 
         void HpInject(string f)
@@ -268,7 +299,7 @@ namespace FFmpegForge
             string js = Pick("HDR10+ metadata (*.json)|*.json|All files|*.*"); if (js == null) return;
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
-            if (Exec(ColorTools.Hdr10Plus, "inject -i " + Q(h) + " -j " + Q(js) + " -o " + Q(o)) == 0 && File.Exists(o)) Remux(f, o, "HDR10+"); else Log("hdr10plus_tool failed.");
+            RequireResult(Exec(ColorTools.Hdr10Plus, "inject -i " + Q(h) + " -j " + Q(js) + " -o " + Q(o)),o,"HDR10+ injection"); Remux(f,o,"HDR10+");
             try { if (h != f) File.Delete(h); File.Delete(o); } catch { }
         }
 
@@ -284,7 +315,7 @@ namespace FFmpegForge
             if (!Hp()) return;
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
-            if (Exec(ColorTools.Hdr10Plus, "remove " + Q(h) + " -o " + Q(o)) == 0 && File.Exists(o)) Remux(f, o, "no HDR10+"); else Log("hdr10plus_tool failed.");
+            RequireResult(Exec(ColorTools.Hdr10Plus, "remove " + Q(h) + " -o " + Q(o)),o,"HDR10+ removal"); Remux(f,o,"no HDR10+");
             try { if (h != f) File.Delete(h); File.Delete(o); } catch { }
         }
     }
