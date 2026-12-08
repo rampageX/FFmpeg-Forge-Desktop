@@ -4,7 +4,7 @@ Audio Lab → Restoration → WPE → WAV. This is statistical weighted predicti
 
 ```powershell
 py -3.11 -m venv .wpe
-.\.wpe\Scripts\python.exe -m pip install numpy==1.26.4 soundfile==0.12.1 nara_wpe==0.0.11
+.\.wpe\Scripts\python.exe -m pip install numpy==1.26.4 scipy==1.13.1 soundfile==0.12.1 nara_wpe==0.0.11
 ```
 
 Select that environment's python.exe when prompted. No packages are installed by Forge, no model download, no Python environment bundled. NARA-WPE is MIT: https://github.com/fgnt/nara_wpe. This integration uses its NumPy backend; no TensorFlow/PyTorch.

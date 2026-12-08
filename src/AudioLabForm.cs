@@ -264,7 +264,7 @@ namespace FFmpegForge
             choose("Multiband compressor", new[] { "Off", "Gentle", "Broadcast", "Loud" }, treatment.Mbc, v => treatment.Mbc = v);
             var wpe=new FlatBtn("WPE → WAV…"){Width=Theme.S(260),Height=Theme.S(36),Margin=new Padding(Theme.S(8))};
             treatments.Controls.Add(wpe);
-            treatments.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(Theme.S(580),0),ForeColor=Theme.Muted,Text="Optional CPU WPE dereverberation: one native 48 kHz mono/stereo track, 1–30 s. Choose a local Python with numpy, soundfile and nara_wpe. WPE runs before the selected treatments; WAV export only."});
+            treatments.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(Theme.S(580),0),ForeColor=Theme.Muted,Text="Optional CPU WPE dereverberation: one native 48 kHz mono/stereo track, 1–30 s. Choose a local Python with numpy, scipy, soundfile and nara_wpe. WPE runs before the selected treatments; WAV export only."});
             pages[3].Controls.Add(treatments);
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(56), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), Theme.S(10), Theme.S(12), Theme.S(10)) };
             status = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft, Text = Path.GetFileName(job.Path) };

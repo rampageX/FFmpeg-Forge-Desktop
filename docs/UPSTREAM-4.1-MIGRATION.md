@@ -45,7 +45,7 @@ All twenty-six batches also passed existing STA regressions and committed valida
 
 ### Batch 27 candidate (CI pending)
 
-Optional NARA-WPE (MIT, NumPy implementation) CPU first-track float WAV export in Audio Lab. Explicit local Python interpreter with numpy/soundfile/nara_wpe, no auto-install or model runtime; 1–30 seconds native 48 kHz single mono/stereo track only. WPE precedes conventional selected treatments, preserves decoded sample count/rate/channels, rejects invalid output and missing dependencies, no overwrite. Main conversion and long/block-online WPE remain gated. Synthetic echo fixture verifies output changes, not real speech quality.
+Optional NARA-WPE (MIT, NumPy implementation) CPU first-track float WAV export in Audio Lab. Explicit local Python interpreter with numpy/scipy/soundfile/nara_wpe, no auto-install or model runtime; 1–30 seconds native 48 kHz single mono/stereo track only. WPE precedes conventional selected treatments, preserves decoded sample count/rate/channels, rejects invalid output and missing dependencies, no overwrite. Main conversion and long/block-online WPE remain gated. Synthetic echo fixture verifies output changes, not real speech quality.
 
 ### Outstanding gates
 

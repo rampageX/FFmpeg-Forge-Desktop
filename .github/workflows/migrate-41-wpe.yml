@@ -53,7 +53,7 @@ jobs:
       - name: Install optional WPE test dependencies (CI only)
         shell: pwsh
         run: |
-          python -m pip install numpy==1.26.4 soundfile==0.12.1 nara_wpe==0.0.11
+          python -m pip install numpy==1.26.4 scipy==1.13.1 soundfile==0.12.1 nara_wpe==0.0.11
           if ($LASTEXITCODE -ne 0) { throw "WPE test dependencies failed" }
       - name: Actual Audio Lab main conversion, timing and route guards
         shell: powershell

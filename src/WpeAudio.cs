@@ -83,12 +83,12 @@ if __name__ == ""__main__"":
         {
             Toolkit.CheckCancel(cancel);
             string why=Check(j,settings);Need(why==null,why);
-            Need(!string.IsNullOrEmpty(python)&&Path.IsPathRooted(python)&&File.Exists(python)&&Path.GetFileName(python).Equals("python.exe",StringComparison.OrdinalIgnoreCase),"Choose a trusted local python.exe with numpy, soundfile and nara_wpe installed.");
+            Need(!string.IsNullOrEmpty(python)&&Path.IsPathRooted(python)&&File.Exists(python)&&Path.GetFileName(python).Equals("python.exe",StringComparison.OrdinalIgnoreCase),"Choose a trusted local python.exe with numpy, scipy, soundfile and nara_wpe installed.");
             Need(Path.IsPathRooted(output)&&!File.Exists(output)&&!Directory.Exists(output)&&Formats.ExtOf(output)=="wav","Choose a new WAV output file.");
             string root=Path.Combine(AudioLab.TempDir,"wpe-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             string decoded=Path.Combine(root,"input.wav"),wet=Path.Combine(root,"wpe.wav"),script=Path.Combine(root,"wpe.py");
-            bool success=false;
+            string staged=Path.Combine(Path.GetDirectoryName(output),".forge-wpe-"+Guid.NewGuid().ToString("N")+".wav");
             try{
                 var src=new FileInfo(j.Path);long size=src.Length;DateTime time=src.LastWriteTimeUtc;
                 string ext=Formats.ExtOf(j.Path),demux=ext=="mkv"?"matroska":ext=="wav"?"wav":ext=="flac"?"flac":"mov";
@@ -98,18 +98,19 @@ if __name__ == ""__main__"":
                 File.WriteAllText(script,Script,new UTF8Encoding(false));
                 if(progress!=null)progress(0.15);
                 ec=Runner.Run(python,"-I -B "+Fx.Q(script)+" "+Fx.Q(decoded)+" "+Fx.Q(wet)+" "+settings.Strength,0,p=>{},l=>{},cancel??(()=>false),out why);
-                Toolkit.CheckCancel(cancel);Need(ec==0&&File.Exists(wet),"WPE failed (requires numpy, soundfile and nara_wpe): "+why);
+                Toolkit.CheckCancel(cancel);Need(ec==0&&File.Exists(wet),"WPE failed (requires numpy, scipy, soundfile and nara_wpe): "+why);
                 Need(Samples(wet,j.AudioChannels)==frames,"WPE changed sample count.");
                 if(progress!=null)progress(0.8);
                 // Conventional treatments follow WPE; preserve limiter latency.
-                string args=AudioLab.ExportArgs(wet,output,settings).Replace("alimiter=limit=0.95:level=disabled","alimiter=limit=0.95:level=disabled:latency=1");
+                string args=AudioLab.ExportArgs(wet,staged,settings).Replace("alimiter=limit=0.95:level=disabled","alimiter=limit=0.95:level=disabled:latency=1");
                 ec=Fx.Run(args,j.Duration,p=>{if(progress!=null)progress(0.8+p*0.2);},null,cancel??(()=>false),out why);
-                Toolkit.CheckCancel(cancel);Need(ec==0&&File.Exists(output),"WPE final audio export failed: "+why);
-                Need(Samples(output,j.AudioChannels)==frames,"WPE final export changed sample count.");
+                Toolkit.CheckCancel(cancel);Need(ec==0&&File.Exists(staged),"WPE final audio export failed: "+why);
+                Need(Samples(staged,j.AudioChannels)==frames,"WPE final export changed sample count.");
                 src.Refresh();Need(src.Exists&&src.Length==size&&src.LastWriteTimeUtc==time,"Source changed during WPE export.");
-                success=true;
+                Toolkit.CheckCancel(cancel);
+                File.Move(staged,output);
             }finally{
-                if(!success)try{File.Delete(output);}catch{}
+                try{File.Delete(staged);}catch{}
                 try{Directory.Delete(root,true);}catch{}
             }
         }
