@@ -189,7 +189,9 @@ namespace FFmpegForge
                             graph.Append("["+label+"]format=yuva420p");
                             if(MtAnimation.Has(clip,0))graph.Append(",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*"+MtAnimation.Expr(clip,0,"N")+"':i=nearest");
                             if(MtAnimation.Has(clip,1)){
-                                string factor=MtAnimation.Expr(clip,1,"n");
+                                // Dynamic scale reconfiguration may advance its frame counter.
+                                // Normalized clip PTS is stable across size changes.
+                                string factor=MtAnimation.Expr(clip,1,"round(t*"+fps+")");
                                 graph.Append(",scale=w='max(2,2*trunc("+project.W+"*("+factor+")/2))':h='max(2,2*trunc("+project.H+"*("+factor+")/2))':eval=frame:flags=lanczos,setsar=1");
                             }
                             graph.Append("["+anim+"];");label=anim;
@@ -208,12 +210,12 @@ namespace FFmpegForge
                         graph.Append("["+labels[clip]+"]setpts=N+"+clip.Start+"["+lab+"];");
                         string place="";
                         if(MtAnimation.HasVideo(clip)){
-                            string local="(t*"+fps+"-"+clip.Start+")";
+                            string local="(round(t*"+fps+")-"+clip.Start+")";
                             place="x='(main_w-overlay_w)/2+("+MtAnimation.Expr(clip,2,local)+")':y='(main_h-overlay_h)/2+("+MtAnimation.Expr(clip,3,local)+")':eval=frame:";
                         }
                         // Even a zero-alpha YUV overlay can round chroma by one code value.
                         // Bypass the overlay entirely at zero opacity.
-                        string opacityGate=MtAnimation.Has(clip,0)?"*gte("+MtAnimation.Expr(clip,0,"(t*"+fps+"-"+clip.Start+")")+",1/255)":"";
+                        string opacityGate=MtAnimation.Has(clip,0)?"*gte("+MtAnimation.Expr(clip,0,"(round(t*"+fps+")-"+clip.Start+")")+",1/255)":"";
                         graph.Append("[base"+k+"]["+lab+"]overlay="+place+"eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start+(clip.Transition!=0?0.5:-0.5))/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")"+opacityGate+"'[base"+(k+1)+"];");k++;
                     }
                     for(int n=1;n<clips.Count;n++){
