@@ -85,7 +85,9 @@ namespace FFmpegForge
             }
             Need(frames>=2,"Common interval is shorter than two frames.");
             long samples=(long)frames*48000/fps;
-            bool copies=c.B("copies"),mosaic=c.B("mosaic");
+            bool copies=c.B("copies"),mosaic=c.B("mosaic"),timeline=c.B("timeline");
+            Need(!timeline||copies,"Timeline requires retained aligned copies.");
+            Need(!timeline||(plans[0].W<=4096&&plans[0].H<=4096&&(long)plans[0].W*plans[0].H<=16777216),"Reference camera exceeds the timeline canvas limit.");
             // Bound temporary storage even for mosaic-only output.
             long estimate=0;foreach(var p in plans)estimate=checked(estimate+(long)p.W*p.H*2*frames+samples*p.Channels*2+1048576);
             string dest=Fx.OutPath(c.Files[0],"multicam","");
@@ -122,6 +124,10 @@ namespace FFmpegForge
                     Need(times.Count==count,"Multiview frame count mismatch.");
                     for(int i=0;i<count;i++)Need(Math.Abs(Fx.D(times[i])-i/(double)fps)<=0.0015,"Multiview timestamp mismatch.");
                     Need(AudioSamples(o,plans[0].Channels,c.Cancel)==(long)count*48000/fps,"Multiview audio sample count mismatch.");
+                }
+                if(timeline){
+                    var project=MulticamTimeline.Create(files,plans[0].W,plans[0].H,fps,frames);
+                    File.WriteAllText(Path.Combine(tmp,"aligned.forgetimeline"),MulticamTimeline.ForPublishedDirectory(project,dest),new UTF8Encoding(false));
                 }
                 if(!copies)foreach(string f in files)File.Delete(f);
                 File.WriteAllText(Path.Combine(tmp,"offsets.csv"),csv,new UTF8Encoding(true));
