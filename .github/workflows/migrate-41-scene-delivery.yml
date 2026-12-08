@@ -1,0 +1,133 @@
+name: Forge Lite 4.1 migration - scene delivery
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-scene-delivery.py', '.github/workflows/migrate-41-scene-delivery.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-scene-delivery
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-scene-delivery.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual scene splits and EDL frame boundaries
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Scenes (stage14) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'color=white:size=160x120:rate=25:duration=2' -f lavfi -i 'color=gray:size=160x120:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=4' -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0[v]' -map '[v]' -map 2:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Scene fixture failed' }
+          $vfr = Join-Path $root 'VFR.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x120:rate=25:duration=2' -vf 'setpts=PTS+if(gte(N\,25)\,5\,0)' -fps_mode vfr -c:v ffv1 -pix_fmt yuv420p -y $vfr
+          if ($LASTEXITCODE -ne 0) { throw 'VFR fixture failed' }
+          $multi = Join-Path $root 'Multi.mkv'
+          & $ff.FullName -hide_banner -loglevel error -i $in -map 0:v -map 0:a -map 0:a -c copy -y $multi
+          if ($LASTEXITCODE -ne 0) { throw 'Multi-track fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class SceneSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static void Reject(Action a,string why){try{a();}catch(InvalidOperationException){return;}throw new Exception("Not rejected: "+why);}
+              static TCtx C(){var c=new TCtx{Log=Console.WriteLine};c.V["thr"]=10.0;c.V["gap"]=0.5;return c;}
+              static string Hash(string path,string map,string filter){
+                  return Fx.Capture("-loglevel error -i "+Fx.Q(path)+" -map "+map+" "+filter+" -f hash -hash sha256 -").Trim();
+              }
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"Source & (SDR).mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ToolboxForm(null,"EDL")){f.AddFile(input);f.Show();Application.DoEvents();f.Close();}
+                  var p=SceneDelivery.Analyse(C(),input,true);
+                  Check(p.Fps==25&&p.Count==100&&p.Cuts.SequenceEqual(new[]{0,50,100}),"Incorrect scene cuts");
+                  string edl=SceneDelivery.Edl(C(),input),e=File.ReadAllText(edl);
+                  Check(e.Contains("00:00:00:00 00:00:02:00 01:00:00:00 01:00:02:00")&&e.Contains("00:00:02:00 00:00:04:00 01:00:02:00 01:00:04:00"),"EDL frame/timecode mapping");
+                  Check(SceneDelivery.Edl(C(),input)!=edl,"EDL overwritten");
+                  var c=C();SceneDelivery.Split(c,input);Check(c.Outputs.Count==2,"Split count");
+                  for(int i=0;i<2;i++){
+                      string o=c.Outputs[i];int start=i*50,end=start+50;
+                      Check(Hash(input,"0:v:0","-vf trim=start_frame="+start+":end_frame="+end+" -an -c:v rawvideo")==Hash(o,"0:v:0","-an -c:v rawvideo"),"Video pixels changed at split "+i);
+                      Check(Hash(input,"0:a:0","-af atrim=start_sample="+(i*96000)+":end_sample="+((i+1)*96000)+" -vn -c:a pcm_s16le")==Hash(o,"0:a:0","-vn -c:a pcm_s16le"),"Audio samples changed at split "+i);
+                  }
+                  Reject(()=>SceneDelivery.Edl(C(),Path.Combine(dir,"VFR.mkv")),"VFR");
+                  Reject(()=>SceneDelivery.Split(C(),Path.Combine(dir,"Multi.mkv")),"Multiple audio tracks");
+                  c=C();c.Cancel=()=>true;
+                  try{SceneDelivery.Split(c,input);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFileSystemEntries(dir,".forge-*").Any(),"Temporary output leaked");
+                  Console.WriteLine("PASS: actual two-scene CFR split, exact decoded pixel and PCM hashes, zero-relative CMX 3600 EDL, VFR/multitrack rejection, cancellation and output protection");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'SceneSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/SceneSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Scene smoke compile failed' }
+          & dist/SceneSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Scene smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage14-scenes
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/SceneDelivery.cs src/ToolboxForm.cs
+          git commit -m "feat: enable verified CFR scene split and EDL export"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
