@@ -437,7 +437,7 @@ namespace FFmpegForge
             var gap1 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side }; var gap2 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
             foot.Controls.Add(status); foot.Controls.Add(bLut); foot.Controls.Add(gap2); foot.Controls.Add(bCancel); foot.Controls.Add(gap1); foot.Controls.Add(bOk);
             bOk.Click += (s, e) => {
-                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. PQ/HLG to Rec.709: Hable tone mapping, native 10-bit MKV, no HDR side data. HDR source/output validation required. Other HDR transforms, ACES/OCIO and combined creative grading remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. PQ/HLG to Rec.709: Hable tone mapping, native 10-bit MKV, no HDR side data. HDR source/output validation required. Built-in ACES (Hill approximation): tagged progressive Rec.709 at native size/rate, wheels/curves only. Official ACES/OCIO, other HDR transforms and combined colour management remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
                 if(answer==DialogResult.Cancel)return;
                 ApplyToConversion=answer==DialogResult.Yes;DialogResult=DialogResult.OK;Close();
             };
@@ -577,7 +577,7 @@ namespace FFmpegForge
             cin.SelectedIndexChanged += (s, e) => { G.CmIn = ColorGrade.SpaceKeys[Math.Max(0, cin.SelectedIndex)]; Dirty(); };
             cout.SelectedIndexChanged += (s, e) => { G.CmOut = ColorGrade.SpaceKeys[Math.Max(0, cout.SelectedIndex)]; Dirty(); };
             Head(p, "ACES — cinema workflow");
-            Note(p, "Grade in ACEScct, then the ACES 1.x look (RRT) and the Rec.709 output transform (ODT). Built-in: accurate input transform, RRT/ODT approximated by Stephen Hill's fit. OpenColorIO: the official ACES transforms of the OCIO studio config (install OpenColorIO in AI Models).");
+            Note(p, "Grade in ACEScct, then the ACES 1.x look (RRT) and the Rec.709 output transform (ODT). Built-in: display-referred Rec.709 gamma 2.4 to ACEScct, RRT/ODT approximated by Stephen Hill's fit (not official ACES). OpenColorIO: official ACES studio config transforms, optional Tools environment.");
             var aces = Combo(p, "ACES", new[] { "Off", "ACES — built in (Rec.709 in / out)", "ACES — OpenColorIO studio config (Rec.709 in / out)" });
             aces.SelectedIndexChanged += (s, e) => { G.Aces = aces.SelectedIndex; Dirty(); };
             Head(p, "OpenColorIO");

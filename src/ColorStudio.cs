@@ -251,6 +251,11 @@ namespace FFmpegForge
         static double ToCct(double lin) { return lin <= 0.0078125 ? 10.5402377416545 * lin + 0.0729055341958355 : (Math.Log(Math.Max(lin, 1e-10), 2) + 9.72) / 17.52; }
         static double FromCct(double v) { return v <= 0.155251141552511 ? (v - 0.0729055341958355) / 10.5402377416545 : Math.Pow(2, v * 17.52 - 9.72); }
 
+        // Generated LUTs belong to this process, not a shared persistent cache.
+        // A second preview/encode cannot observe a partially generated pair.
+        static readonly object AcesLock=new object();
+        static string acesDir;
+        static string acesIdt,acesOdt;
         /// ACES: input LUT (Rec.709 → ACEScct grading space) and output LUT (ACEScct → ACES RRT/ODT → Rec.709).
         /// Built in: ACES 1.x RRT + Rec.709 ODT approximated by Stephen Hill's fit; OCIO: baked from the ACES studio config.
         public static bool AcesLuts(bool ocio, out string idt, out string odt, out string error)
@@ -263,17 +268,28 @@ namespace FFmpegForge
                 odt = idt == null ? null : ColorTools.BakeOcio("ocio://studio-config-latest", "ACEScct", null, "Rec.1886 Rec.709 - Display", "ACES 1.0 - SDR Video", out error);
                 return idt != null && odt != null;
             }
-            idt = Path.Combine(LutDir, "forge_aces_idt_rec709_to_acescct.cube");
-            odt = Path.Combine(LutDir, "forge_aces_odt_acescct_to_rec709.cube");
-            if (!File.Exists(idt))
-                WriteCube(idt, 65, (r, g, b) =>
+            lock(AcesLock){
+            idt=odt=null;
+            try{
+            if(acesIdt!=null&&File.Exists(acesIdt)&&File.Exists(acesOdt)){idt=acesIdt;odt=acesOdt;return true;}
+            if(acesDir==null){
+                acesDir=Path.Combine(LutDir,"aces-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(acesDir);
+                AppDomain.CurrentDomain.ProcessExit+=(sender,e)=>{try{Directory.Delete(acesDir,true);}catch{}};
+            }
+            idt=Path.Combine(acesDir,"rec709_to_acescct.cube");
+            odt=Path.Combine(acesDir,"acescct_to_rec709_hill.cube");
+            string ti=idt+".tmp",to=odt+".tmp";
+            try{
+                File.Delete(idt);File.Delete(odt);
+                File.Delete(ti);File.Delete(to);
+                WriteCube(ti, 65, (r, g, b) =>
                 {
                     var lin = new[] { Math.Pow(r, 2.4), Math.Pow(g, 2.4), Math.Pow(b, 2.4) };
                     var ap1 = Mul(Rec709ToAp1, lin);
                     return new[] { ToCct(ap1[0]), ToCct(ap1[1]), ToCct(ap1[2]) };
                 }, "Rec.709 to ACEScct");
-            if (!File.Exists(odt))
-                WriteCube(odt, 65, (r, g, b) =>
+                WriteCube(to, 65, (r, g, b) =>
                 {
                     var ap1 = new[] { FromCct(r), FromCct(g), FromCct(b) };
                     var lin = Mul(Ap1ToRec709, ap1);
@@ -282,7 +298,11 @@ namespace FFmpegForge
                     v = Mul(HillOut, v);
                     return new[] { Math.Pow(Math.Max(0, Math.Min(1, v[0])), 1 / 2.4), Math.Pow(Math.Max(0, Math.Min(1, v[1])), 1 / 2.4), Math.Pow(Math.Max(0, Math.Min(1, v[2])), 1 / 2.4) };
                 }, "ACEScct to ACES RRT/ODT Rec.709 (Hill fit)");
-            return true;
+                File.Move(ti,idt);File.Move(to,odt);
+                acesIdt=idt;acesOdt=odt;return true;
+            }finally{try{File.Delete(ti);File.Delete(to);}catch{}}
+            }catch(Exception ex){acesIdt=acesOdt=idt=odt=null;error="Built-in ACES LUT generation: "+ex.Message;return false;}
+            }
         }
 
         static string Q(string x) { return "\"" + x + "\""; }

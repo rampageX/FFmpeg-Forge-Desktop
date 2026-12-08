@@ -46,6 +46,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty-nine batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 30 candidate (CI pending)
+
+Built-in display-referred Rec.709 gamma 2.4 → ACEScct → Hill-fit approximate ACES RRT/ODT Rec.709, native progressive 8/10-bit limited-range sources, wheels/curves only. Process-isolated 65³ generated LUT pair, locked publication and cleanup. Actual FFV1 reference pixel hashes, numerical LUT anchors and range, HEVC output tags, preview, audio/frame integrity and refusal tests. Not official ACES, no OCIO or other creative LUT/HSL/restoration combination yet.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Standalone tagged limited-range progressive Rec.709 ↔ Rec.2020 SDR (BT.709 transfer) conversion verified for native-size/rate 8/10-bit 4:2:0, with source tag validation and monitor display transform. Standalone PQ/HLG → Rec.709 Hable tone mapping verified on full-duration, native-size/rate 10-bit MKV sources without mastering/CLL/dynamic HDR side data; source and output scans required; still preview uses the same chain and live encoding preview is disabled to prevent double tone mapping. Other HDR/SDR colour-space conversions, combined creative grading/restoration with colour management, ACES/OCIO, 10-bit HSL/saturation and HDR metadata writing remain gated. HDR visual quality and physical GPU acceptance remain pending.
