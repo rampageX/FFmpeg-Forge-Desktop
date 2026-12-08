@@ -191,16 +191,19 @@ namespace FFmpegForge
         readonly EqEditor eq;
         readonly SpectrumView spec = new SpectrumView { Dock = DockStyle.Fill };
         readonly PhaseView phase = new PhaseView { Dock = DockStyle.Fill };
-        readonly AudioLabSettings treatment = new AudioLabSettings { Enabled = true, EqOn = true };
+        readonly AudioLabSettings treatment;
+        readonly FlatBtn applyButton;
         bool specLoading, phaseLoading, exporting;
         volatile bool cancelExport;
         public AudioLabSettings Result { get { var a = treatment.Clone(); a.Eq = Bands.Select(b => b.Clone()).ToList(); return a; } }
         readonly Label status;
 
-        public AudioLabForm(Job job, List<EqBand> bands)
+        public AudioLabForm(Job job, List<EqBand> bands):this(job,new AudioLabSettings{Enabled=true,EqOn=true,Eq=bands}){}
+        public AudioLabForm(Job job, AudioLabSettings settings)
         {
-            this.job = job;
-            Bands = bands.Select(b => b.Clone()).ToList();
+            this.job=job;
+            treatment=settings.Clone();treatment.Enabled=true;
+            Bands=treatment.Eq.Select(b=>b.Clone()).ToList();
             Text = "FFmpeg Forge Lite — Audio Lab";
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f);
             StartPosition = FormStartPosition.CenterParent; var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -237,9 +240,9 @@ namespace FFmpegForge
             pages[2].Controls.Add(new Label { Dock = DockStyle.Top, Height = Theme.S(28), ForeColor = Theme.Muted, Text = "Goniometer (vertical = mid / mono, horizontal = side / width) and left-right correlation over the first 60 seconds." });
             // Reuse Lite dark controls; all switches are ordinary FFmpeg filters.
             var treatments = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-            Action<string, Action<bool>> check = (name, apply) =>
+            Action<string, bool, Action<bool>> check = (name, initial, apply) =>
             {
-                var c = new CheckBox { Text = name, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Margin = new Padding(Theme.S(8)) };
+                var c = new CheckBox { Text = name, Checked=initial, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Margin = new Padding(Theme.S(8)) };
                 c.CheckedChanged += (sender, e) => apply(c.Checked);
                 treatments.Controls.Add(c);
             };
@@ -251,19 +254,27 @@ namespace FFmpegForge
                 c.SelectedIndexChanged += (sender, e) => apply(c.SelectedIndex);
                 treatments.Controls.Add(c);
             };
-            check("Spectral denoise (afftdn)", v => treatment.Denoise = v ? 1 : 0);
-            check("Declip", v => treatment.Declip = v);
-            check("Declick / crackle", v => treatment.Declick = v);
-            check("Vinyl restoration", v => treatment.Vinyl = v);
-            choose("Restoration strength", new[] { "Light", "Balanced", "Strong" }, 1, v => treatment.Strength = v);
-            choose("Multiband compressor", new[] { "Off", "Gentle", "Broadcast", "Loud" }, 0, v => treatment.Mbc = v);
+            check("Spectral denoise (afftdn)",treatment.Denoise==1, v => treatment.Denoise = v ? 1 : 0);
+            check("Declip",treatment.Declip, v => treatment.Declip = v);
+            check("Declick / crackle",treatment.Declick, v => treatment.Declick = v);
+            check("Vinyl restoration",treatment.Vinyl, v => treatment.Vinyl = v);
+            check("Enable parametric EQ",treatment.EqOn,v=>treatment.EqOn=v);
+            choose("Restoration strength", new[] { "Light", "Balanced", "Strong" }, treatment.Strength, v => treatment.Strength = v);
+            choose("Multiband compressor", new[] { "Off", "Gentle", "Broadcast", "Loud" }, treatment.Mbc, v => treatment.Mbc = v);
             pages[3].Controls.Add(treatments);
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(56), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), Theme.S(10), Theme.S(12), Theme.S(10)) };
             status = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft, Text = Path.GetFileName(job.Path) };
             var bOk = new FlatBtn("Export WAV") { Dock = DockStyle.Right, Width = Theme.S(150), Primary = true };
             var bCancel = new FlatBtn("Close") { Dock = DockStyle.Right, Width = Theme.S(110) };
             var gap = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
-            foot.Controls.Add(status); foot.Controls.Add(bCancel); foot.Controls.Add(gap); foot.Controls.Add(bOk);
+            applyButton=new FlatBtn("Apply to conversion"){Dock=DockStyle.Right,Width=Theme.S(178),Primary=true};
+            applyButton.Click+=(s,e)=>{
+                if(exporting)return;
+                if(MessageBox.Show(this,"Apply these treatments to the conversion queue? Production requires one 48 kHz mono/stereo track and a compatible output codec.","Audio Lab",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                DialogResult=DialogResult.OK;Close();
+            };
+            bOk.Primary=false;
+            foot.Controls.Add(status); foot.Controls.Add(bCancel); foot.Controls.Add(gap); foot.Controls.Add(bOk);foot.Controls.Add(applyButton);
             bOk.Click += (s, e) => Export(bOk, bCancel);
             bCancel.Click += (s, e) => { if (exporting) cancelExport = true; else Close(); };
             Controls.Add(host); Controls.Add(tabsBar); Controls.Add(foot);
@@ -310,7 +321,7 @@ namespace FFmpegForge
                 output = Path.GetFullPath(d.FileName);
             }
             if (File.Exists(output) || Directory.Exists(output)) { status.Text = "Choose a new output file; existing files are not overwritten."; return; }
-            exporting = true; cancelExport = false; ok.Enabled = false; close.Text = "Cancel";
+            exporting = true; cancelExport = false; ok.Enabled = false; applyButton.Enabled=false; close.Text = "Cancel";
             status.Text = "Exporting first audio track as 32-bit float WAV…";
             new Thread(() =>
             {
@@ -324,7 +335,7 @@ namespace FFmpegForge
                 }
                 catch (Exception ex) { error = ex.Message; }
                 finally { try { File.Delete(temp); } catch { } }
-                Post(() => { exporting = false; ok.Enabled = true; close.Text = "Close"; status.Text = success ? "Written: " + output : (cancelExport ? "Cancelled." : "Export failed: " + error); });
+                Post(() => { exporting = false; ok.Enabled = true; applyButton.Enabled=true; close.Text = "Close"; status.Text = success ? "Written: " + output : (cancelExport ? "Cancelled." : "Export failed: " + error); });
             }) { IsBackground = true }.Start();
         }
 

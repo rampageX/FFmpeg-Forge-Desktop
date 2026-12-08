@@ -25,6 +25,7 @@ namespace FFmpegForge
         public int FpsNum, FpsDen;           // r_frame_rate
         public bool NoiseProfiled; public double NoiseY, NoiseC;   // denoiser auto profile (8-bit σ; -1 = could not measure)
         public int AudioChannels;            // first audio stream
+        public int AudioRate;                // first audio stream sample rate
         public string AudioCodec, AudioLayout;   // first audio stream (codec name, FFmpeg channel layout)
         // compression assistant (ffprobe, same call): bitrates in bits/s, 0 = unknown
         public string VideoCodec, VideoProfile, PixFmt, ColorTransfer, ColorPrimaries, ColorSpace, ColorRange;
@@ -46,6 +47,7 @@ namespace FFmpegForge
     {
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
         public GradeSettings Grade;
+        public AudioLabSettings AudioLab;
         public OutFormat Format;
         // video
         public string VCodec = "auto";
@@ -155,7 +157,7 @@ namespace FFmpegForge
         /// Builds the FFmpeg argument line. Returns null + error when the conversion is impossible.
         public static string Build(Job job, ConvSettings s, string outPath, out double expected, out string error)
         {
-            expected = 0; error = RestorationProduction.Check(job,s);
+            expected = 0; error = RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s);
             if(error!=null)return null;
             string grade=ColorProduction.Chain(job,s,out error);
             if(error!=null)return null;
@@ -329,7 +331,7 @@ namespace FFmpegForge
                         string lerr = ChannelLayouts.Check(s.ChLayout, akey);
                         if (lerr != null && s.ACodec == "auto") { string alt = ChannelLayouts.AutoCodec(fmt.Ext); if (alt != null) { akey = alt; lerr = null; } }
                         if (lerr != null) { error = lerr; return null; }
-                        af = AudioChain(s, userA);
+                        af = AudioChain(s, userA, akey);
                     }
                     post.Add(AudioFormatArgs(s, akey != "copy"));
                     post.Add(AudioArgs(akey, s.AKbps));
@@ -368,7 +370,7 @@ namespace FFmpegForge
                     string lerr = ChannelLayouts.Check(s.ChLayout, akeyA);
                     if (lerr != null && (s.ACodec == "auto" || s.ACodec == "none")) { string alt = ChannelLayouts.AutoCodec(fmt.Ext); if (alt != null) { akeyA = alt; lerr = null; } }
                     if (lerr != null) { error = lerr; return null; }
-                    af = AudioChain(s, userA);
+                    af = AudioChain(s, userA, akeyA);
                 }
                 post.Add(AudioFormatArgs(s, akeyA != "copy"));
                 post.Add(AudioArgs(akeyA, s.AKbps));
@@ -576,7 +578,7 @@ namespace FFmpegForge
 
         static int Clamp(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
 
-        public static string AudioChain(ConvSettings s, string userA)
+        public static string AudioChain(ConvSettings s, string userA, string codec = null)
         {
             var af = new List<string>();
             if (s.SourceDsd)
@@ -588,11 +590,17 @@ namespace FFmpegForge
                 if (r > 96000) af.Add("lowpass=f=40000,lowpass=f=40000");
                 af.Add("volume=2.0,alimiter=limit=0.98:attack=1:release=50:level=disabled");
             }
+            string labPre=AudioLabProduction.Before(s);if(!string.IsNullOrEmpty(labPre))af.Add(labPre);
             string lay = ChannelLayouts.Upmix(s.ChLayout, s.UpmixStyle, s.SourceChannels, s.SourceIsVideo, s.SourceDuration) ?? ChannelLayouts.Filter(s.ChLayout);
             if (lay != null) af.Add(lay);
             if (s.VolumePct != 100) af.Add("volume=" + Formats.Inv(s.VolumePct / 100.0));
             if (userA.Length > 0) af.Add(userA);
+            string labPost=AudioLabProduction.After(s);if(!string.IsNullOrEmpty(labPost))af.Add(labPost);
             if (s.Normalize) af.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+            if(AudioLabProduction.Active(s)){
+                af.Add("aresample=48000");
+                if(codec=="flac")af.Add("asetnsamples=n=4096:p=0");
+            }
             return af.Count > 0 ? string.Join(",", af.ToArray()) : null;
         }
 
@@ -900,16 +908,16 @@ namespace FFmpegForge
             if (string.IsNullOrEmpty(FFprobe)) { job.Probed = false; job.HasAudio = job.Kind != MediaKind.Image; job.HasVideo = job.Kind != MediaKind.Audio; return; }
             try
             {
-                string o = RunCapture(FFprobe, "-v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,color_transfer,color_primaries,color_space,color_range,field_order,start_time,bit_rate,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout:stream_disposition=attached_pic -of default=nw=1 \"" + job.Path + "\"", 20000);
-                string codec = null, curCodec = null, curType = null, cfr = null, cafr = null; int cchan = 0; string clay = null; int w = 0, h = 0, cw = 0, ch = 0; bool attached = false;
+                string o = RunCapture(FFprobe, "-v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,color_transfer,color_primaries,color_space,color_range,field_order,start_time,bit_rate,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate:stream_disposition=attached_pic -of default=nw=1 \"" + job.Path + "\"", 20000);
+                string codec = null, curCodec = null, curType = null, cfr = null, cafr = null; int cchan = 0, crate = 0; string clay = null; int w = 0, h = 0, cw = 0, ch = 0; bool attached = false;
                 string cprof = null, cpix = null, ctrc = null, cprim = null, cmatrix = null, crange = null, cfo = null; long cbr = 0; bool inFormat = false; double cst = double.NaN;
-                job.AudioStreams = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0;
+                job.AudioStreams = 0; job.AudioRate = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0;
                 Action flush = () =>
                 {
                     if (curType == "video" && !attached) { job.HasVideo = true; if (codec == null) { codec = curCodec; w = cw; h = ch; job.Width = cw; job.Height = ch; SetFps(job, cfr, cafr); job.VideoCodec = curCodec; job.VideoProfile = cprof; job.PixFmt = cpix; job.ColorTransfer = ctrc; job.ColorPrimaries = cprim; job.ColorSpace = cmatrix; job.ColorRange = crange; job.FieldOrder = cfo; job.VideoBitrate = cbr; job.VideoStart = cst; } }
-                    if (curType == "audio") { if (!job.HasAudio) { job.AudioChannels = cchan; job.AudioCodec = curCodec; job.AudioLayout = clay; job.AudioStart = cst; } job.HasAudio = true; job.AudioStreams++; job.AudioBitrate += cbr; if (codec == null && !job.HasVideo) codec = curCodec; }
+                    if (curType == "audio") { if (job.AudioStreams==0) { job.AudioRate=crate; job.AudioChannels = cchan; job.AudioCodec = curCodec; job.AudioLayout = clay; job.AudioStart = cst; } job.HasAudio = true; job.AudioStreams++; job.AudioBitrate += cbr; if (codec == null && !job.HasVideo) codec = curCodec; }
                     if (curType == "subtitle") job.SubtitleStreams++;
-                    curType = null; curCodec = null; cw = ch = 0; attached = false; cfr = null; cafr = null; cchan = 0; clay = null; cprof = null; cpix = null; ctrc = null; cprim = null; cmatrix = null; crange = null; cfo = null; cbr = 0; cst = double.NaN;
+                    curType = null; curCodec = null; cw = ch = 0; attached = false; cfr = null; cafr = null; cchan = 0; crate = 0; clay = null; cprof = null; cpix = null; ctrc = null; cprim = null; cmatrix = null; crange = null; cfo = null; cbr = 0; cst = double.NaN;
                 };
                 foreach (var raw in o.Split('\n'))
                 {
@@ -926,6 +934,7 @@ namespace FFmpegForge
                         case "r_frame_rate": cfr = v; break;
                         case "avg_frame_rate": cafr = v; break;
                         case "channels": int.TryParse(v, out cchan); break;
+                        case "sample_rate": int.TryParse(v,out crate); break;
                         case "channel_layout": clay = v; break;
                         case "DISPOSITION:attached_pic": attached = v == "1"; break;
                         case "profile": cprof = v; break;

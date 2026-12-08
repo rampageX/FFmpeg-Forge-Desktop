@@ -1131,15 +1131,20 @@ namespace FFmpegForge
                 var j = SelectedJob();
                 using (var f = new HdrToolsForm(j != null && j.Kind == MediaKind.Video ? j.Path : null)) f.ShowDialog(this);
             });
-            m.Items.Add("Audio Lab (analysis / WAV export)…", null, (s, e) =>
+            m.Items.Add("Audio Lab…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
                 var j = SelectedJob();
                 if (j == null || !File.Exists(j.Path)) return;
                 if (!j.Probed) Runner.Probe(j);
                 if (!j.HasAudio) { Log("Audio Lab: select a source with audio.", Theme.Accent1); return; }
-                using (var f = new AudioLabForm(j, new List<EqBand>())) f.ShowDialog(this);
+                using (var f = new AudioLabForm(j, liteAudio.Clone()))
+                    if(f.ShowDialog(this)==DialogResult.OK){liteAudio=f.Result.Clone();Log("Audio Lab enabled: "+liteAudio.Summary(),Theme.Accent1);}
+            
             });
+            var audioToggle=new ToolStripMenuItem("Audio Lab enabled for conversion"){Checked=liteAudio.Enabled,CheckOnClick=true,Enabled=!running};
+            audioToggle.CheckedChanged+=(s,e)=>{if(!running){liteAudio.Enabled=audioToggle.Checked;Log("Audio Lab: "+(liteAudio.Enabled?liteAudio.Summary():"disabled"),Theme.Accent1);}};
+            m.Items.Add(audioToggle);
             m.Items.Add("Subtitle tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
@@ -1169,6 +1174,7 @@ namespace FFmpegForge
         }
 
         RestoreSettings liteRestore = new RestoreSettings();
+        AudioLabSettings liteAudio=new AudioLabSettings{EqOn=true};
         GradeSettings[] liteGrades = { new GradeSettings { Name = "A" }, new GradeSettings { Name = "B" }, new GradeSettings { Name = "C" }, new GradeSettings { Name = "D" } };
         int liteGradeCurrent;
         bool liteGradeEnabled;
@@ -1830,7 +1836,7 @@ namespace FFmpegForge
         {
             exe = Runner.FFmpeg;
             plan = null;
-            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s);
+            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s)??AudioLabProduction.Check(job,s);
             if(err!=null){args=null;expected=0;return false;}
             string why;
             {
@@ -2084,6 +2090,7 @@ namespace FFmpegForge
         {
             var s = new ConvSettings();
             s.Restore=liteRestore.Clone();
+            s.AudioLab=liteAudio.Clone();
             s.Grade=liteGrades[liteGradeCurrent].Clone();s.Grade.Enabled=liteGradeEnabled;
             s.Format = CurrentFormat;
             s.VCodec = cbVCodec.SelectedItem is Choice ? ((Choice)cbVCodec.SelectedItem).Key : "auto";
@@ -2237,6 +2244,7 @@ namespace FFmpegForge
             if (s.Format == null) return;
             if(RestorationProduction.Active(s)) Log("Restoration enabled for this queue: "+s.Restore.Summary(),Theme.Accent1);
             if(ColorProduction.Active(s)) Log("Color Studio grade "+s.Grade.Name+" enabled for this queue.",Theme.Accent1);
+            if(AudioLabProduction.Active(s))Log("Audio Lab enabled for this queue: "+s.AudioLab.Summary(),Theme.Accent1);
             if (s.OutDir != null)
             {
                 if (s.OutDir.Length == 0) { MessageBox.Show(this, "Please choose a destination folder.", "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
