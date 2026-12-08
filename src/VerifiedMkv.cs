@@ -164,7 +164,7 @@ namespace FFmpegForge
 
         // Streaming packet fingerprint; per-stream order, exact integer PTS/DTS/duration and data hashes.
         // Container interleaving is not part of the comparison. Never buffer the packet list.
-        static Dictionary<int,string> PacketHashes(string path,Func<bool> cancel,int changedVideo=-1)
+        internal static Dictionary<int,string> PacketHashes(string path,Func<bool> cancel,int changedVideo=-1,int indexOffset=0)
         {
             Toolkit.CheckCancel(cancel);
             var sha=new Dictionary<int,SHA256>();var result=new Dictionary<int,string>();
@@ -180,6 +180,7 @@ namespace FFmpegForge
                         var m=Regex.Match(line,@"(?:^|\|)stream_index=(\d+)(?:\||$)");
                         Need(m.Success&&line.Contains("data_hash=SHA256:"),"Packet fingerprint missing.");
                         int index=int.Parse(m.Groups[1].Value);SHA256 h;
+                        if(indexOffset!=0)line=line.Substring(0,m.Groups[1].Index)+(index+indexOffset).ToString(Fx.IC)+line.Substring(m.Groups[1].Index+m.Groups[1].Length);
                         if(index==changedVideo)line=Regex.Replace(line,@"(?:^|\|)(?:size|data_hash)=[^|]*","");
                         if(!sha.TryGetValue(index,out h)){h=SHA256.Create();sha.Add(index,h);}
                         byte[] bytes=Encoding.UTF8.GetBytes(line+"\n");h.TransformBlock(bytes,0,bytes.Length,bytes,0);
