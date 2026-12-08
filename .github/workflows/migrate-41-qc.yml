@@ -1,0 +1,147 @@
+name: Forge Lite 4.1 migration - QC
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-qc.py', '.github/workflows/migrate-41-qc.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-qc
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-qc.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual QC measurements and incomplete-status guards
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'QC (stage13) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Measured & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x120:rate=25:duration=1' -f lavfi -i 'color=black:size=160x120:rate=25:duration=1' -f lavfi -i 'testsrc2=size=160x120:rate=25:duration=1' -f lavfi -i 'color=white:size=160x120:rate=25:duration=3' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=6' -filter_complex '[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[v];[4:a]volume=0:enable=between(t\,2\,5)[a]' -map '[v]' -map '[a]' -c:v ffv1 -pix_fmt yuv420p -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'QC source fixture failed' }
+          $bad = Join-Path $root 'Overrange.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'nullsrc=size=160x120:rate=25:duration=1,geq=lum=250:cb=128:cr=128' -c:v ffv1 -pix_fmt yuv420p -color_range tv -y $bad
+          if ($LASTEXITCODE -ne 0) { throw 'Overrange fixture failed' }
+          $hdr = Join-Path $root 'HDR.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x120:rate=25:duration=1' -c:v ffv1 -pix_fmt yuv420p10le -color_trc smpte2084 -color_primaries bt2020 -colorspace bt2020nc -y $hdr
+          if ($LASTEXITCODE -ne 0) { throw 'HDR fixture failed' }
+          $silent = Join-Path $root 'Silent.wav'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'anullsrc=r=48000:cl=stereo' -t 3 -c:a pcm_s16le -y $silent
+          if ($LASTEXITCODE -ne 0) { throw 'Silent fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class QcSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static bool Near(double a,double b){return Math.Abs(a-b)<0.15;}
+              static Job J(string p){return Fx.Info(p);}
+              static ToolkitQc.Analysis A(Job j){return ToolkitQc.Analyse(j,true,true,()=>false,null);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"Measured & (SDR).mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ToolboxForm(null,"50")){f.AddFile(input);f.Show();Application.DoEvents();f.Close();}
+                  var j=J(input);var a=A(j);
+                  Check(a.VideoMeasured&&a.RangeMeasured&&a.AudioMeasured&&a.Frames==150,"Missing measurements, frames="+a.Frames+" range="+a.RangeMeasured);
+                  Check(a.Black.Any(x=>Near(x.Key,1)&&Near(x.Value,2)),"Black interval");
+                  Check(a.FreezeEndEstimated&&a.Freeze.Any(x=>Near(x.Key,3)&&Near(x.Value,6)),"Trailing freeze interval");
+                  Check(a.Silence.Any(x=>Near(x.Key,2)&&Near(x.Value,5)),"Silence interval");
+                  Check(a.YMin==16&&a.YMax==235&&a.BrngPct<1,"Unexpected legal levels "+a.YMin+" "+a.YMax+" "+a.BrngPct);
+                  Check(a.AudioRate==48000&&Math.Abs(a.Lufs-(-21.74))<1.0&&Math.Abs(a.TruePeak-(-20.52))<1.0&&!double.IsNaN(a.Lra),"Loudness measurement "+a.Lufs+" "+a.TruePeak);
+                  var p=ToolkitQc.Profiles[0];
+                  var over=J(Path.Combine(dir,"Overrange.mkv"));var oa=A(over);
+                  Check(oa.VideoMeasured&&oa.RangeMeasured&&oa.BrngPct>99&&oa.YMax==250,"Overrange not detected "+oa.BrngPct);
+                  Check(ToolkitQc.Compliance(over,p,oa).Any(x=>x.Name.Contains("BRNG")&&x.Status==2),"BRNG screening missed");
+                  var h=J(Path.Combine(dir,"HDR.mkv"));var ha=A(h);
+                  Check(!ha.VideoMeasured&&!ha.RangeMeasured&&double.IsNaN(ha.YMin),"Unsupported HDR measured");
+                  Check(ToolkitQc.Compliance(h,p,ha).Any(x=>x.Name.Contains("BRNG")&&x.Status==4),"HDR incorrectly assessed");
+                  var sj=J(Path.Combine(dir,"Silent.wav"));var sa=A(sj);
+                  Check(sa.AudioMeasured&&double.IsNaN(sa.Lufs),"Silent LUFS must be unavailable: "+sa.Lufs);
+                  Check(ToolkitQc.Compliance(sj,p,sa).Any(x=>x.Name=="Integrated loudness"&&x.Status==4),"Silent input passed loudness");
+                  Check(ToolkitQc.Result(new List<ToolkitQc.Check>{new ToolkitQc.Check{Status=4}})=="incomplete","Missing assessment treated as pass");
+                  var ctx=new TCtx{Log=Console.WriteLine};ctx.V["profile"]=0;
+                  string html=ToolkitQc.Report(ctx,input,true);
+                  Check(File.Exists(html)&&ctx.Outputs.Count==1&&File.Exists(ctx.Outputs[0]),"Missing reports");
+                  var json=File.ReadAllText(ctx.Outputs[0]);var report=MiniJson.Parse(json) as Dictionary<string,object>;
+                  Check(report!=null&&MiniJson.Str(report,"result")=="outside_preset","Wrong report status");
+                  Check(File.ReadAllText(html).Contains("not a certification")&&File.ReadAllText(html).Contains("Measured &amp; (SDR)"),"HTML escaping/disclaimer");
+                  string next=ToolkitQc.Report(new TCtx(),input,true);Check(next!=html&&File.Exists(next),"Report overwritten");
+                  var c=new TCtx{Cancel=()=>true};
+                  int count=Directory.GetFiles(dir).Length;
+                  try{ToolkitQc.Report(c,input,true);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(Directory.GetFiles(dir).Length==count,"Cancelled report retained");
+                  Console.WriteLine("PASS: actual full-frame QC, BRNG, black/freeze/silence, input loudness, silent/HDR gates, escaped HTML, JSON and no overwrite");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'QcSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/QcSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'QC smoke compile failed' }
+          & dist/QcSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'QC smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage13-qc
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/ToolkitQc.cs src/ToolboxForm.cs
+          git commit -m "feat: import verified Toolbox QC and delivery preset screening"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
