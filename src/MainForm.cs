@@ -1097,6 +1097,15 @@ namespace FFmpegForge
                 var j = SelectedJob();
                 using (var f = new HdrToolsForm(j != null && j.Kind == MediaKind.Video ? j.Path : null)) f.ShowDialog(this);
             });
+            m.Items.Add("Audio Lab (analysis / WAV export)…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var j = SelectedJob();
+                if (j == null || !File.Exists(j.Path)) return;
+                if (!j.Probed) Runner.Probe(j);
+                if (!j.HasAudio) { Log("Audio Lab: select a source with audio.", Theme.Accent1); return; }
+                using (var f = new AudioLabForm(j, new List<EqBand>())) f.ShowDialog(this);
+            });
             m.Items.Add("Subtitle tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
