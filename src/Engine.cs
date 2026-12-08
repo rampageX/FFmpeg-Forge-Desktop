@@ -48,6 +48,8 @@ namespace FFmpegForge
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
         public GradeSettings Grade;
         public AudioLabSettings AudioLab;
+        public int LoudnessTarget=-1;
+        public double LoudnessGain=double.NaN;
         public OutFormat Format;
         // video
         public string VCodec = "auto";
@@ -157,8 +159,9 @@ namespace FFmpegForge
         /// Builds the FFmpeg argument line. Returns null + error when the conversion is impossible.
         public static string Build(Job job, ConvSettings s, string outPath, out double expected, out string error)
         {
-            expected = 0; error = RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s);
+            expected = 0; error = RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(error!=null)return null;
+            if(LoudnessProduction.Active(s)&&(double.IsNaN(s.LoudnessGain)||double.IsInfinity(s.LoudnessGain)||Math.Abs(s.LoudnessGain)>60)){error="Measured loudness requires a fresh first pass for this source. Start conversion to measure it.";return null;}
             string grade=ColorProduction.Chain(job,s,out error);
             if(error!=null)return null;
             var pre = new List<string>();
@@ -578,7 +581,7 @@ namespace FFmpegForge
 
         static int Clamp(int v, int a, int b) { return v < a ? a : (v > b ? b : v); }
 
-        public static string AudioChain(ConvSettings s, string userA, string codec = null)
+        public static string AudioPrefix(ConvSettings s, string userA)
         {
             var af = new List<string>();
             if (s.SourceDsd)
@@ -596,8 +599,16 @@ namespace FFmpegForge
             if (s.VolumePct != 100) af.Add("volume=" + Formats.Inv(s.VolumePct / 100.0));
             if (userA.Length > 0) af.Add(userA);
             string labPost=AudioLabProduction.After(s);if(!string.IsNullOrEmpty(labPost))af.Add(labPost);
-            if (s.Normalize) af.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
-            if(AudioLabProduction.Active(s)){
+            return af.Count>0?string.Join(",",af.ToArray()):null;
+        }
+
+        public static string AudioChain(ConvSettings s,string userA,string codec=null)
+        {
+            var af=new List<string>();
+            var prefix=AudioPrefix(s,userA);if(!string.IsNullOrEmpty(prefix))af.Add(prefix);
+            if(LoudnessProduction.Active(s))af.Add(LoudnessProduction.Filter(s));
+            else if (s.Normalize) af.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+            if(AudioLabProduction.Active(s)||LoudnessProduction.Active(s)){
                 af.Add("aresample=48000");
                 if(codec=="flac")af.Add("asetnsamples=n=4096:p=0");
             }

@@ -571,7 +571,8 @@ namespace FFmpegForge
             cbCh.DropDownWidth = Theme.S(380);
             tips.SetToolTip(cbCh, "Immersive layouts (5.1.2 … 9.1.6) are written as discrete channel beds: FFmpeg cannot encode Dolby Atmos objects or DTS:X metadata.\nUse PCM 24-bit (WAV/W64/CAF/MOV/MKV) or Opus for more than 8 channels.\n\"Passthrough\" copies an existing Atmos / DTS:X track bit-for-bit.\n\"Spatial Audio — headphones\" renders the immersive 7.1.4 mix in 3D for any headphones (stereo file), like Apple Music's Spatial Audio.");
             nuVolume = Num(0, 1000, 100, 0); nuVolume.Increment = 10;
-            chkNorm = Check("Normalize loudness (EBU R128)");
+            chkNorm = Check("Normalize loudness (single pass)");
+            chkNorm.CheckedChanged+=(s,e)=>{if(chkNorm.Checked)liteLoudnessTarget=-1;};
             lblACodec = AddRow(secAudio, "Audio codec", cbACodec);
             AddRow(secAudio, "Bitrate (kbps)", cbAKbps);
             AddRow(secAudio, "Sample rate", cbRate);
@@ -1145,6 +1146,14 @@ namespace FFmpegForge
             var audioToggle=new ToolStripMenuItem("Audio Lab enabled for conversion"){Checked=liteAudio.Enabled,CheckOnClick=true,Enabled=!running};
             audioToggle.CheckedChanged+=(s,e)=>{if(!running){liteAudio.Enabled=audioToggle.Checked;Log("Audio Lab: "+(liteAudio.Enabled?liteAudio.Summary():"disabled"),Theme.Accent1);}};
             m.Items.Add(audioToggle);
+            var measured=new ToolStripMenuItem("Measured linear loudness") {Enabled=!running};
+            for(int k=-1;k<LoudnessProduction.Names.Length;k++){
+                int target=k;string title=k<0?"Off":LoudnessProduction.Names[k];
+                var item=new ToolStripMenuItem(title){Checked=liteLoudnessTarget==k};
+                item.Click+=(s,e)=>{if(!running){liteLoudnessTarget=target;if(target>=0)chkNorm.Checked=false;Log("Measured loudness: "+title,Theme.Accent1);}};
+                measured.DropDownItems.Add(item);
+            }
+            m.Items.Add(measured);
             m.Items.Add("Subtitle tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
@@ -1175,6 +1184,7 @@ namespace FFmpegForge
 
         RestoreSettings liteRestore = new RestoreSettings();
         AudioLabSettings liteAudio=new AudioLabSettings{EqOn=true};
+        int liteLoudnessTarget=-1;
         GradeSettings[] liteGrades = { new GradeSettings { Name = "A" }, new GradeSettings { Name = "B" }, new GradeSettings { Name = "C" }, new GradeSettings { Name = "D" } };
         int liteGradeCurrent;
         bool liteGradeEnabled;
@@ -1836,7 +1846,7 @@ namespace FFmpegForge
         {
             exe = Runner.FFmpeg;
             plan = null;
-            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s)??AudioLabProduction.Check(job,s);
+            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(err!=null){args=null;expected=0;return false;}
             string why;
             {
@@ -2091,6 +2101,7 @@ namespace FFmpegForge
             var s = new ConvSettings();
             s.Restore=liteRestore.Clone();
             s.AudioLab=liteAudio.Clone();
+            s.LoudnessTarget=liteLoudnessTarget;
             s.Grade=liteGrades[liteGradeCurrent].Clone();s.Grade.Enabled=liteGradeEnabled;
             s.Format = CurrentFormat;
             s.VCodec = cbVCodec.SelectedItem is Choice ? ((Choice)cbVCodec.SelectedItem).Key : "auto";
@@ -2245,6 +2256,7 @@ namespace FFmpegForge
             if(RestorationProduction.Active(s)) Log("Restoration enabled for this queue: "+s.Restore.Summary(),Theme.Accent1);
             if(ColorProduction.Active(s)) Log("Color Studio grade "+s.Grade.Name+" enabled for this queue.",Theme.Accent1);
             if(AudioLabProduction.Active(s))Log("Audio Lab enabled for this queue: "+s.AudioLab.Summary(),Theme.Accent1);
+            if(LoudnessProduction.Active(s))Log("Measured linear loudness enabled; first pass per file, verified output.",Theme.Accent1);
             if (s.OutDir != null)
             {
                 if (s.OutDir.Length == 0) { MessageBox.Show(this, "Please choose a destination folder.", "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
@@ -2320,8 +2332,20 @@ namespace FFmpegForge
                 double expected; string err;
                 string exe, args;
                 Rtx.DriverPlan plan;
+                string measuredDestination=null;
+                if(LoudnessProduction.Active(s)){
+                    try{
+                        s.LoudnessGain=double.NaN;
+                        UI(()=>statusLbl.Text="Measuring audio — "+Path.GetFileName(job.Path));
+                        var reading=LoudnessProduction.Prepare(job,s,()=>cancelRequested,p=>{});
+                        UI(()=>Log("   Loudness input: "+reading+"; linear gain "+Fx.F(s.LoudnessGain)+" dB",Theme.Muted));
+                        measuredDestination=outPath;
+                        outPath=Path.Combine(Path.GetDirectoryName(outPath),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(outPath));
+                    }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
+                }
                 BuildJobCommand(job, s, outPath, out exe, out args, out expected, out err, out plan);
-                job.Output = outPath;
+                job.Output = measuredDestination??outPath;
                 if (s.DlssSkipped)
                     UI(() => Log("   ⚠ DLSS skipped: NVIDIA offers no DLSS for video files (it needs a game engine). RTX Video Super Resolution is applied instead.", Theme.Accent1));
                 UI(() =>
@@ -2705,6 +2729,21 @@ namespace FFmpegForge
                     if (!Cover.Supported(cext)) UI(() => Log("   Cover / thumbnail: not supported for ." + cext + " files (MP4, M4V and MKV only) — skipped.", Theme.Accent1));
                     else if (Cover.Apply(outPath, sUser, out cerr2)) UI(() => Log("   Cover / thumbnail added (" + (cext == "mkv" ? "cover.jpg attachment" : "attached picture") + ").", Theme.Success));
                     else UI(() => Log("   Cover / thumbnail could not be added: " + cerr2 + " (the video itself is fine).", Theme.Accent1));
+                }
+                if(measuredDestination!=null){
+                    try{
+                        if(cancelRequested)code=-1;
+                        if(code==0){
+                            UI(()=>statusLbl.Text="Verifying output loudness — "+Path.GetFileName(job.Path));
+                            var reading=LoudnessProduction.Verify(outPath,s.LoudnessTarget,()=>cancelRequested,p=>{});
+                            Toolkit.CheckCancel(()=>cancelRequested);
+                            File.Move(outPath,measuredDestination);
+                            outPath=measuredDestination;job.Output=outPath;
+                            UI(()=>Log("   Verified output: "+reading,Theme.Success));
+                        }
+                    }catch(OperationCanceledException){code=-1;}
+                    catch(Exception ex){code=3;lastErr=ex.Message;}
+                    if(code!=0){try{File.Delete(outPath);}catch{}}
                 }
                 if (code == 0 && seqKind == 0 && caiStage == null && aiStage == null && plan == null && exe == Runner.FFmpeg && s.Format.Kind == MediaKind.Video && (s.Vision == null || !s.Vision.Enabled) && (s.Seed == null || !s.Seed.Enabled))
                 {
