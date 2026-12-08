@@ -254,6 +254,12 @@ namespace FFmpegForge
             if (!CanRewrite(f)) return;
             if (!Dv()) return;
             string rpu = Pick("Dolby Vision RPU (*.bin)|*.bin|All files|*.*"); if (rpu == null) return;
+            DvInjectFile(f,rpu);
+        }
+
+        void DvInjectFile(string f,string rpu)
+        {
+            if (!CanRewrite(f) || !Dv()) return;
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
             RequireResult(Exec(Hdr.DoviTool, "inject-rpu -i " + Q(h) + " --rpu-in " + Q(rpu) + " -o " + Q(o)),o,"Dolby Vision injection"); Remux(f,o,"DV");
@@ -297,6 +303,12 @@ namespace FFmpegForge
             if (!CanRewrite(f)) return;
             if (!Hp()) return;
             string js = Pick("HDR10+ metadata (*.json)|*.json|All files|*.*"); if (js == null) return;
+            HpInjectFile(f,js);
+        }
+
+        void HpInjectFile(string f,string js)
+        {
+            if (!CanRewrite(f) || !Hp()) return;
             string h = Hevc(f); if (h == null) return;
             string o = Tmp(".hevc");
             RequireResult(Exec(ColorTools.Hdr10Plus, "inject -i " + Q(h) + " -j " + Q(js) + " -o " + Q(o)),o,"HDR10+ injection"); Remux(f,o,"HDR10+");
