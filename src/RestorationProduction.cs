@@ -80,7 +80,7 @@ namespace FFmpegForge
             string ext=Formats.ExtOf(path);
             string demux=ext=="mkv"?"matroska":"mov";
             string fields="pix_fmt,color_range,color_space,color_primaries,color_transfer";
-            string args="-v error -protocol_whitelist file -f "+demux+" -select_streams v:0 -show_streams -show_frames -show_entries stream="+fields+":frame="+fields+":stream_side_data=side_data_type:frame_side_data=side_data_type -of compact=p=1:nk=0 "+Fx.Q(path);
+            string args="-v error -protocol_whitelist file -f "+demux+" -select_streams v:0 -show_streams -show_frames -show_entries stream="+fields+":frame="+fields+":stream_side_data=side_data_type:frame_side_data=side_data_type:stream_tags=:frame_tags= -of compact=p=1:nk=0 "+Fx.Q(path);
             long frames=0,streams=0;string problem=null;bool error=false;
             var psi=new ProcessStartInfo(Runner.FFprobe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             using(var proc=new Process{StartInfo=psi}){
@@ -88,8 +88,19 @@ namespace FFmpegForge
                     if(string.IsNullOrEmpty(e.Data))return;
                     string line=e.Data;
                     foreach(string part in line.Split('|')){
-                        if(part.StartsWith("side_data_type=")&&part!="side_data_type=H.26[45] User Data Unregistered SEI message"&&problem==null)
-                            problem="Unsupported HDR side data: "+part.Substring("side_data_type=".Length);
+                        // Newer compact writers prefix nested keys, for example
+                        // side_datum/mastering_display_metadata:side_data_type=...
+                        const string key="side_data_type=";
+                        int at=part.StartsWith(key,StringComparison.Ordinal)?0:
+                            part.StartsWith("side_datum/",StringComparison.Ordinal)?part.IndexOf(":"+key,StringComparison.Ordinal)+1:0;
+                        if(at==0&&!part.StartsWith(key,StringComparison.Ordinal)){
+                            if(part.StartsWith("side_datum/",StringComparison.Ordinal)&&problem==null)
+                                problem="Unrecognized HDR side data: "+part;
+                            continue;
+                        }
+                        string type=part.Substring(at+key.Length);
+                        if(type!="H.26[45] User Data Unregistered SEI message"&&problem==null)
+                            problem="Unsupported HDR side data: "+type;
                     }
                     bool frame=line.StartsWith("frame|"),stream=line.StartsWith("stream|");
                     if(!frame&&!stream)return;
