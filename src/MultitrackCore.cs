@@ -136,7 +136,6 @@ namespace FFmpegForge
             string destDir=Path.GetDirectoryName(output);
             Need(new DriveInfo(Path.GetPathRoot(output)).AvailableFreeSpace>(long)project.W*project.H*2*frames+samples*4+1048576,"Insufficient free space for lossless timeline render.");
             string tmp=Path.Combine(destDir,".forge-timeline-"+Guid.NewGuid().ToString("N")+".mkv");
-            string graphFile=Path.ChangeExtension(tmp,".txt");
             try{
                 var inputs=new StringBuilder();var graph=new StringBuilder();
                 var ids=new Dictionary<MtClip,int>();int id=0;
@@ -161,8 +160,7 @@ namespace FFmpegForge
                 graph.Append("[basea]");for(int i=0;i<k;i++)graph.Append("[a"+i+"]");
                 graph.Append(k==0?"anull":"amix=inputs="+(k+1)+":duration=first:normalize=0:dropout_transition=0");
                 graph.Append(",atrim=end_sample="+samples+",asetpts=N/SR/TB,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=stereo[outa]");
-                File.WriteAllText(graphFile,graph.ToString(),new UTF8Encoding(false));
-                string args="-xerror -protocol_whitelist file "+inputs+"-filter_complex_threads 1 -filter_complex_script "+Fx.Q(graphFile)+" -map \"[outv]\" -map \"[outa]\" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a flac -sample_fmt s16 -map_metadata -1 -map_chapters -1 "+Fx.Q(tmp);
+                string args="-xerror -protocol_whitelist file "+inputs+"-filter_complex_threads 1 -filter_complex "+Fx.Q(graph.ToString())+" -map \"[outv]\" -map \"[outa]\" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a flac -sample_fmt s16 -map_metadata -1 -map_chapters -1 "+Fx.Q(tmp);
                 Need(args.Length<30000,"Too many or too long source paths for Windows command line.");
                 c.Log("Rendering "+frames+" frames at "+fps+" fps, stereo 48 kHz FLAC, FFV1.");
                 string err;int rc=c.Ff(args,frames/(double)fps,out err);Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Timeline render failed: "+err);
@@ -171,7 +169,7 @@ namespace FFmpegForge
                 var j=Fx.Info(tmp);Need(j.Width==project.W&&j.Height==project.H,"Timeline output canvas mismatch.");
                 foreach(var entry in media){var f=new FileInfo(entry.Key);Need(f.Length==entry.Value.Size&&f.LastWriteTimeUtc==entry.Value.Stamp,"Source changed during rendering.");}
                 Toolkit.CheckCancel(c.Cancel);File.Move(tmp,output);c.Progress(1);return output;
-            }finally{try{File.Delete(tmp);}catch{}try{File.Delete(graphFile);}catch{}}
+            }finally{try{File.Delete(tmp);}catch{}}
         }
     }
 }
