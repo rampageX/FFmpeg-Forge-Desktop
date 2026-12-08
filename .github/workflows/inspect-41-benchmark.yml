@@ -1,0 +1,59 @@
+name: Forge Lite 4.1 - benchmark source inspection
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/inspect-41-benchmark.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download pinned official source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D .
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Official RAR SHA256 mismatch' }
+          7z x -y -ounpacked $rar | Select-Object -Last 6
+          if ($LASTEXITCODE -ne 0) { throw 'RAR extraction failed' }
+      - name: Verify all C# source files against owner-supplied ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw "Expected one actual Source/src, found $($dirs.Count)" }
+          $root = $dirs[0].FullName
+          $files = @(Get-ChildItem (Join-Path $root 'src') -File -Filter '*.cs')
+          if ($files.Count -ne 73) { throw "Source count mismatch: $($files.Count)" }
+          $names = [string[]]@($files.Name)
+          [Array]::Sort($names, [StringComparer]::Ordinal)
+          $manifest = -join ($names | ForEach-Object { "$_`t$((Get-FileHash (Join-Path $root "src/$_") -Algorithm SHA256).Hash.ToLowerInvariant())`n" })
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($manifest))).ToLowerInvariant()
+          if ($hash -ne '0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a') { throw "Source differs from uploaded ZIP: $hash" }
+          "Verified all 73 C# files: $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $manifest | Set-Content -NoNewline -Encoding utf8 verified-source-manifest.tsv
+      - name: Inspect verified upstream benchmark implementation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $files = @(Get-ChildItem (Join-Path $root 'src') -File -Filter '*.cs')
+          foreach ($file in $files) {
+            $matches = @(Select-String -LiteralPath $file.FullName -Pattern 'benchmark|Benchmark' -CaseSensitive:$false)
+            if ($matches.Count -gt 0) {
+              Write-Output ('SOURCE ' + $file.Name + ' matches=' + $matches.Count)
+              if ($file.Name -match 'bench' -and $file.Length -lt 120000) { Get-Content -LiteralPath $file.FullName }
+              else { $matches | Select-Object -First 70 | ForEach-Object { Write-Output ($_.LineNumber.ToString() + ': ' + $_.Line.Trim()) } }
+            }
+          }
