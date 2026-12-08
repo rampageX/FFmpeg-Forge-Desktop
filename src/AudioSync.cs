@@ -169,6 +169,7 @@ namespace FFmpegForge
             for(int i=0;i<c.Files.Count;i++){
                 b.Append("\""+c.Files[i].Replace("\"","\"\"")+"\","+Num(matches[i].Offset)+","+Num(matches[i].Offset-first)+","+Num(matches[i].Score)+","+Num(matches[i].RunnerUp)+"\n");
             }
+            Need(!c.B("timeline")||c.B("copies"),"Multicam timeline requires aligned lossless copies.");
             if(c.B("copies")||c.B("mosaic"))return MulticamDelivery.Export(c,matches,b.ToString(),()=>{
                 foreach(var s in snapshots){s.Item1.Refresh();Need(s.Item1.Length==s.Item2&&s.Item1.LastWriteTimeUtc==s.Item3,"Camera changed during delivery.");}
             });
