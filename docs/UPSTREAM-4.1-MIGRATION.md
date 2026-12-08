@@ -1,6 +1,6 @@
 # Forge Lite 3.0.0 — upstream 4.1 migration (preflight)
  
-Status: twelve isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
+Status: thirteen isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
  
 - Lite base: `4a585bd2c56bbb5115373767d30a829a03cd3fa0` (v2.3.5).
 - Owner-provided Source.zip SHA256: `8b3d4aa8329c7eba51f2f54477d1c4aafe481a0248586c326a1099c2b0663a1e`.
@@ -26,8 +26,9 @@ All runs below completed successfully on the isolated migration branch. These ar
 | 10 | [47959173591](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47959173591) | Toolbox UI, actual crop/scene/silence measurements, chapter list and technical inventory JSON |
 | 11 | [47960930929](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47960930929) | MKV chapter and common metadata editors, multi-audio/subtitle/attachment fixture, exact packet fingerprint and timestamp validation, output protection |
 | 12 | [47961622657](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47961622657) | Actual GIF/WebP/APNG, contact sheet, captioned representative thumbnails, ProRes Proxy/DNxHR LB/H.264/MJPEG exports with two audio tracks, cancellation and no-overwrite gates |
+| 13 | [47964403798](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47964403798) | Actual SDR full-frame QC, black/freeze/silence, input loudness/true peak/LRA, BRNG overrange, silent/HDR incomplete guards and HTML/JSON reports |
 
-All twelve batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
+All thirteen batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
 ### Outstanding gates
 
@@ -38,7 +39,7 @@ All twelve batches also passed existing STA regressions and committed validated 
 - Audio Lab: independent first-track float WAV export only; WPE, audition and main conversion integration remain pending. Initial CI failed on a PowerShell reflection parameter type; corrected test passed on run 47953335580, source commit 4ab6ade41696a556a5d350963a076630f95fad7c.
 - AutoPilot: SDR diagnostics and repair preview only; automatic conversion integration, HDR/high-bit-depth and stabilization remain gated. Field-order regression fixed multiple idet summaries (47955746130).
 - Pipeline: local SDR 8-bit yuv420p, single video plus optional mono/stereo audio, MP4/MKV outputs. Each output is separately decoded/encoded. Shared decode, cache, QTGMC, LUT/color/restoration execution, script nodes, advanced formats, HDR, multitrack preservation and CLI remain pending. FLAC block sizing after loudnorm fixed in successful run 47958451800; hardware encode still requires owner validation.
-- Toolbox: read-only crop suggestions, scene/silence CSV, chapter JSON, technical inventory JSON; MKV chapter and common global/track title/language editing via verified stream-copy output. Per-stream packet data hashes, PTS/DTS/duration/flags, attachment extradata hash, selected stream properties, dispositions and tags are checked before output is retained. The initial chapter-title escaping failure was fixed by passing titles via -metadata:c. MP4/MOV, advanced chapter editions/EBML properties, disposition editing, arbitrary tags, ExifTool, EDL, QC measurements/compliance, advanced tools, network/CLI and remaining workflow/UI are pending. SDR 8-bit animation, contact sheets, representative JPEG thumbnails and four editing proxy presets now pass actual exports; HDR, interlaced sources, source timecode, proxy subtitles, animated stickers and advanced formats remain pending. GDI+ title rendering avoids interpolating user text into FFmpeg filters. No blanket bit-identical container guarantee.
+- Toolbox: read-only crop suggestions, scene/silence CSV, chapter JSON, technical inventory JSON; MKV chapter and common global/track title/language editing via verified stream-copy output. Per-stream packet data hashes, PTS/DTS/duration/flags, attachment extradata hash, selected stream properties, dispositions and tags are checked before output is retained. The initial chapter-title escaping failure was fixed by passing titles via -metadata:c. MP4/MOV, advanced chapter editions/EBML properties, disposition editing, arbitrary tags, ExifTool, EDL, advanced tools, network/CLI and remaining workflow/UI are pending. Measured QC and delivery preset screening now pass actual fixtures; full-resolution SDR 8-bit progressive yuv420p only for video, limited-range tagging required for legal-level screening, first audio track only, missing values explicitly not assessed. Tail freeze end is estimated from decoded timestamps. Screening is not formal standards certification; full multi-track, HDR/high-bit-depth and complete broadcaster delivery requirements remain pending. SDR 8-bit animation, contact sheets, representative JPEG thumbnails and four editing proxy presets now pass actual exports; HDR, interlaced sources, source timecode, proxy subtitles, animated stickers and advanced formats remain pending. GDI+ title rendering avoids interpolating user text into FFmpeg filters. No blanket bit-identical container guarantee.
 - No owner acceptance or release yet.
 
 ## Scope
