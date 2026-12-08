@@ -1,0 +1,127 @@
+name: Forge Lite 4.1 migration - Verified Dolby Vision 8.1 removal
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/HdrTools.cs','src/VerifiedMkv.cs','.github/workflows/migrate-41-dv-removal.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-dv-removal
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual DV 8.1 fixture and packet-preserving removal
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $dv = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter dovi_tool.exe | Select-Object -First 1
+          if (-not $ff -or -not $dv) { throw 'FFmpeg/dovi_tool fixture utility missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'DV (stage35) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $raw = Join-Path $root base.hevc
+          $rpu = Join-Path $root rpu.bin
+          $inj = Join-Path $root injected.hevc
+          $mp4 = Join-Path $root dv.mp4
+          $json = Join-Path $root dv.json
+          $source = Join-Path $root source.mkv
+          $base = Join-Path $root plain.mkv
+          $srt = Join-Path $root text.srt
+          $att = Join-Path $root attachment.txt
+          $meta = Join-Path $root chapters.ffmeta
+          [IO.File]::WriteAllText($json,'{"cm_version":"V40","profile":"8.1","length":50,"level6":{"max_display_mastering_luminance":1000,"min_display_mastering_luminance":1,"max_content_light_level":1000,"max_frame_average_light_level":400},"default_metadata_blocks":[],"shots":[{"start":0,"duration":50,"metadata_blocks":[{"Level1":{"min_pq":0,"max_pq":3079,"avg_pq":1500}}]}]}')
+          [IO.File]::WriteAllText($srt,"1`n00:00:00,100 --> 00:00:01,800`nTest subtitle`n")
+          [IO.File]::WriteAllText($att,'fixture attachment')
+          [IO.File]::WriteAllText($meta,";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=2000`ntitle=Scene one`n")
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -vf format=yuv420p10le -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params 'bframes=0:repeat-headers=1:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400' -f hevc $raw
+          if ($LASTEXITCODE -ne 0) { throw 'Base layer fixture failed' }
+          & $dv.FullName generate -j $json -o $rpu
+          if ($LASTEXITCODE -ne 0) { throw 'RPU generation failed' }
+          & $dv.FullName inject-rpu -i $raw --rpu-in $rpu -o $inj
+          if ($LASTEXITCODE -ne 0) { throw 'RPU injection failed' }
+          & $ff.FullName -v error -fflags +genpts -framerate 25 -i $inj -map 0:v:0 -c copy -bsf:v dovi_rpu=compression=none -strict unofficial -tag:v hvc1 $mp4
+          if ($LASTEXITCODE -ne 0) { throw 'DV MP4 fixture failed' }
+          & $ff.FullName -v error -i $mp4 -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=2' -i $srt -f ffmetadata -i $meta -map 0:v -map 1:a -map 2:a -map 3:s -map_chapters 4 -c:v copy -c:a flac -c:s srt -attach $att -metadata:s:t:0 mimetype=text/plain -metadata:s:a:0 language=eng -metadata:s:a:1 language=deu -metadata:s:s:0 language=eng -metadata title='DV fixture' -strict unofficial $source
+          if ($LASTEXITCODE -ne 0) { throw 'Multitrack DV MKV fixture failed' }
+          & $ff.FullName -v error -i $source -map 0 -c copy -bsf:v dovi_rpu=strip=1 $base
+          if ($LASTEXITCODE -ne 0) { throw 'Independent base layer fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          class DvSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Unsupported DV rewrite accepted");}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"source.mkv"),plain=Path.Combine(dir,"plain.mkv"),output=Path.Combine(dir,"verified.mkv");
+                  string info=Fx.Probe("-select_streams v:0 -show_entries stream_side_data -of json "+Fx.Q(src));Console.WriteLine(info);
+                  Check(info.Contains("dv_profile")&&info.Contains("dv_bl_signal_compatibility_id"),"DV fixture record missing");
+                  Reject(()=>VerifiedMkv.RemoveDolbyVision81(plain,output,null,()=>false));
+                  Reject(()=>VerifiedMkv.RemoveDolbyVision81(src,src,null,()=>false));
+                  Reject(()=>VerifiedMkv.RemoveDolbyVision81(Path.Combine(dir,"dv.mp4"),output,null,()=>false));
+                  try{VerifiedMkv.RemoveDolbyVision81(src,output,null,()=>true);throw new Exception("Cancellation accepted");}catch(OperationCanceledException){}
+                  Check(!File.Exists(output),"Cancelled output kept");
+                  string result=VerifiedMkv.RemoveDolbyVision81(src,output,Console.WriteLine,()=>false);
+                  Check(result==output&&File.Exists(output),"Verified copy missing");
+                  Check(!Fx.Probe("-select_streams v:0 -show_entries stream_side_data -of json "+Fx.Q(output)).Contains("dv_profile"),"DV config remains");
+                  Check(Fx.Info(output).ColorTransfer=="smpte2084"&&Fx.Info(output).PixFmt=="yuv420p10le","HDR10 signal lost");
+                  string metadata=Fx.Probe("-select_streams v:0 -read_intervals 0%+0.1 -show_frames -show_entries frame_side_data -of json "+Fx.Q(output));
+                  Check(metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata"),"Static HDR metadata lost");
+                  Check(Fx.Probe("-show_entries stream=codec_type -of csv=p=0 "+Fx.Q(output)).Split('\n').Count(x=>x.Trim()=="audio")==2,"Audio streams missing");
+                  Reject(()=>VerifiedMkv.RemoveDolbyVision81(src,output,null,()=>false));
+                  Check(!Directory.GetFiles(dir,".forge-*.mkv").Any(),"Temporary outputs leaked");
+                  Console.WriteLine("PASS: actual generated DV 8.1 RPU, exact packet times/nonvideo hashes, decoded base-layer hash, normalized video payload, static HDR metadata, attachments/chapters, refusal and cancellation");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'DvSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/DvSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'DV smoke compile failed' }
+          & dist/DvSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'DV smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage35-dv-removal
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error

@@ -41,7 +41,13 @@ namespace FFmpegForge
             btn("Extract the RPU (.bin)", DvExtract);
             btn("Convert profile 7 → 8.1", f => DvRewrite(f, "-m 2 convert --discard", "DV 8.1"));
             btn("Inject an RPU (.bin)…", DvInject);
-            btn("Remove Dolby Vision", f => DvRewrite(f, "remove", "no DV"));
+            btn("Remove Dolby Vision", f => {
+                if(Path.GetExtension(f).Equals(".mkv",StringComparison.OrdinalIgnoreCase)){
+                    string output=Out(f,"HDR10 base layer",".mkv");
+                    VerifiedMkv.RemoveDolbyVision81(f,output,Log,()=>cancel);
+                    Log("Verified: "+output);
+                }else DvRewrite(f,"remove","no DV");
+            });
             head("HDR10+ (hdr10plus_tool)");
             btn("Analyse HDR10+ (summary + plot)", HpInfo);
             btn("Extract the metadata (.json)", HpExtract);
@@ -57,7 +63,7 @@ namespace FFmpegForge
             foot.Controls.Add(bClose);
             Controls.Add(right); Controls.Add(buttons); Controls.Add(foot); Controls.Add(top);
             Log("dovi_tool: " + (Hdr.DoviTool ?? "not found (re-extract the archive)") + "\r\nhdr10plus_tool: " + (ColorTools.Hdr10Plus ?? "not installed (optional hdr10plus_tool.exe)"));
-            Log("New files are written next to the video; the original is never changed. Rewrite operations currently require raw HEVC; containers support analysis and extraction.");
+            Log("New files are written next to the video; the original is never changed. MKV Dolby Vision 8.1 removal uses verified packet-preserving stream copy. Other rewrites require raw HEVC; containers support analysis and extraction.");
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }

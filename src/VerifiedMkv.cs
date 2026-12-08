@@ -143,7 +143,7 @@ namespace FFmpegForge
 
         // Streaming packet fingerprint; per-stream order, exact integer PTS/DTS/duration and data hashes.
         // Container interleaving is not part of the comparison. Never buffer the packet list.
-        static Dictionary<int,string> PacketHashes(string path,Func<bool> cancel)
+        static Dictionary<int,string> PacketHashes(string path,Func<bool> cancel,int changedVideo=-1)
         {
             Toolkit.CheckCancel(cancel);
             var sha=new Dictionary<int,SHA256>();var result=new Dictionary<int,string>();
@@ -159,6 +159,7 @@ namespace FFmpegForge
                         var m=Regex.Match(line,@"(?:^|\|)stream_index=(\d+)(?:\||$)");
                         Need(m.Success&&line.Contains("data_hash=SHA256:"),"Packet fingerprint missing.");
                         int index=int.Parse(m.Groups[1].Value);SHA256 h;
+                        if(index==changedVideo)line=Regex.Replace(line,@"(?:^|\|)(?:size|data_hash)=[^|]*","");
                         if(!sha.TryGetValue(index,out h)){h=SHA256.Create();sha.Add(index,h);}
                         byte[] bytes=Encoding.UTF8.GetBytes(line+"\n");h.TransformBlock(bytes,0,bytes.Length,bytes,0);
                     }
@@ -178,12 +179,12 @@ namespace FFmpegForge
             }
             foreach(var kv in actual)if(!Generated(kv.Key))Need(expected.ContainsKey(kv.Key),"Unexpected tag: "+index+" "+kv.Key);
         }
-        static void EqualStreams(object a,object b,List<Tag> edits)
+        static void EqualStreams(object a,object b,List<Tag> edits,int changedVideo=-1)
         {
             var x=Arr(a,"streams");var y=Arr(b,"streams");Need(x.Count==y.Count,"Stream count changed.");
             for(int i=0;i<x.Count;i++){
                 foreach(var k in new[]{"index","codec_name","codec_type","time_base","extradata_hash","pix_fmt","width","height","sample_rate","channels","channel_layout","color_range","color_space","color_transfer","color_primaries","field_order"})
-                    Need(S(x[i],k)==S(y[i],k),"Stream "+i+" changed: "+k);
+                    if(i!=changedVideo||k!="extradata_hash")Need(S(x[i],k)==S(y[i],k),"Stream "+i+" changed: "+k);
                 var da=Obj(Get(x[i],"disposition"));var db=Obj(Get(y[i],"disposition"));
                 Need(da.Count==db.Count&&da.All(v=>db.ContainsKey(v.Key)&&Convert.ToString(v.Value)==Convert.ToString(db[v.Key])),"Stream dispositions changed.");
                 if(S(x[i],"codec_type")=="attachment")Need(S(x[i],"extradata_hash")!="","Attachment hash unavailable.");
@@ -199,7 +200,46 @@ namespace FFmpegForge
         {
             return Write(input,output,null,edits,log,cancel);
         }
-        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel)
+        static object DvRecord(object stream){
+            var list=Arr(stream,"side_data_list");
+            return list==null?null:list.FirstOrDefault(v=>S(v,"side_data_type")=="DOVI configuration record");
+        }
+        static int DvVideo(object inventory){
+            var vs=Arr(inventory,"streams").Where(v=>S(v,"codec_type")=="video").ToList();
+            Need(vs.Count==1,"Dolby Vision removal requires exactly one video stream.");
+            var v=vs[0];var record=DvRecord(v);
+            Need(S(v,"codec_name")=="hevc"&&S(v,"pix_fmt")=="yuv420p10le"&&S(v,"color_primaries")=="bt2020"&&S(v,"color_transfer")=="smpte2084"&&S(v,"color_space")=="bt2020nc"&&S(v,"color_range")=="tv","Dolby Vision removal requires tagged limited-range PQ HEVC 10-bit 4:2:0.");
+            Need(record!=null&&MiniJson.Num(record,"dv_profile",-1)==8&&MiniJson.Num(record,"dv_bl_signal_compatibility_id",-1)==1&&MiniJson.Num(record,"rpu_present_flag",-1)==1&&MiniJson.Num(record,"el_present_flag",-1)==0&&MiniJson.Num(record,"bl_present_flag",-1)==1,"Only single-layer Dolby Vision profile 8.1 (HDR10 compatible) is supported.");
+            return (int)MiniJson.Num(v,"index",-1);
+        }
+        static string VerifyVideoHash(string path,bool decoded,Func<bool> cancel){
+            Toolkit.CheckCancel(cancel);
+            string args="-hide_banner -nostdin -xerror -loglevel error -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:v:0 -an -sn "+
+                (decoded?"-c:v rawvideo -pix_fmt yuv420p10le -fps_mode passthrough ":"-c:v copy -bsf:v dovi_rpu=strip=1 ")+ "-f hash -hash sha256 pipe:1";
+            var psi=new ProcessStartInfo(Runner.FFmpeg,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var proc=Process.Start(psi)){
+                var o=proc.StandardOutput.ReadToEndAsync();var e=proc.StandardError.ReadToEndAsync();
+                try{while(!proc.WaitForExit(200))Toolkit.CheckCancel(cancel);proc.WaitForExit();Toolkit.CheckCancel(cancel);
+                    string hash=o.Result.Trim();Need(proc.ExitCode==0&&string.IsNullOrWhiteSpace(e.Result)&&Regex.IsMatch(hash,@"^SHA256=[0-9a-fA-F]{64}$"),"Video verification failed: "+e.Result);
+                    return hash;
+                }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
+            }
+        }
+        static void VerifyNoDv(string path,Func<bool> cancel){
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=pts:frame_side_data=side_data_type -of compact=p=1:nk=0 "+Fx.Q(path)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var proc=Process.Start(psi)){
+                var e=proc.StandardError.ReadToEndAsync();long frames=0;
+                try{for(;;){var t=proc.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;Toolkit.CheckCancel(cancel);
+                    Need(line.IndexOf("Dolby Vision",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("DOVI",StringComparison.OrdinalIgnoreCase)<0,"Dolby Vision frame metadata remains.");
+                    if(line.StartsWith("frame|"))frames++;
+                }while(!proc.WaitForExit(200))Toolkit.CheckCancel(cancel);Need(proc.ExitCode==0&&string.IsNullOrWhiteSpace(e.Result)&&frames>0,"Output frame metadata scan failed.");
+                }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
+            }
+        }
+        public static string RemoveDolbyVision81(string input,string output,Action<string> log,Func<bool> cancel){
+            return Write(input,output,null,new List<Tag>(),log,cancel,true);
+        }
+        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false)
         {
             CheckPath(input);input=Path.GetFullPath(input);output=Path.GetFullPath(output);
             Need(Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase)&&!File.Exists(output)&&!Directory.Exists(output)&&!input.Equals(output,StringComparison.OrdinalIgnoreCase),"Choose a new MKV output.");
@@ -207,6 +247,8 @@ namespace FFmpegForge
             Toolkit.CheckCancel(cancel);var before=Probe(input);
             double duration=MiniJson.Num(Get(before,"format"),"duration",0);
             var streams=Arr(before,"streams");var oldChapters=Toolkit.ReadChapters(input);
+            int changedVideo=stripDv?DvVideo(before):-1;
+            if(stripDv)Need(changedVideo>=0&&Fx.Capture("-h bsf=dovi_rpu",20000).Contains("strip"),"FFmpeg dovi_rpu strip filter unavailable.");
             var targetChapters=chapters==null?oldChapters:ValidateChapters(chapters,duration);
             var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var args=new StringBuilder("-copyts -protocol_whitelist file -f matroska -i "+Fx.Q(input));
             foreach(var t in edits){
@@ -219,6 +261,7 @@ namespace FFmpegForge
             try{
                 if(chapters!=null&&targetChapters.Count>0){meta=Fx.Temp("toolbox",".ffmeta");File.WriteAllText(meta,ChapterFile(targetChapters),new UTF8Encoding(false));args.Append(" -protocol_whitelist file -f ffmetadata -i "+Fx.Q(meta));}
                 args.Append(" -map 0 -map_metadata 0 -map_chapters "+(chapters==null?"0":meta==null?"-1":"1")+" -c copy -copy_unknown -avoid_negative_ts disabled");
+                if(stripDv)args.Append(" -bsf:v:0 dovi_rpu=strip=1");
                 if(chapters!=null)for(int k=0;k<targetChapters.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+targetChapters[k].Title));
                 foreach(var t in edits)args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                 foreach(var s in streams){
@@ -227,14 +270,22 @@ namespace FFmpegForge
                     args.Append(" -disposition:"+index+" "+(flags.Length==0?"0":string.Join("+",flags)));
                 }
                 Need(args.Length<24000,"Too many metadata arguments for a Windows command line.");
-                if(log!=null)log("Hashing original packets…");var hash=PacketHashes(input,cancel);
+                if(log!=null)log("Hashing original packets…");var hash=PacketHashes(input,cancel,changedVideo);
+                string baseHash=stripDv?VerifyVideoHash(input,false,cancel):null;
+                string pixelHash=stripDv?VerifyVideoHash(input,true,cancel):null;
                 Toolkit.CheckCancel(cancel);if(log!=null)log("Stream copy…");
                 string error;int code=Fx.Run(args+" "+Fx.Q(temp),duration,null,log,cancel,out error);
                 Toolkit.CheckCancel(cancel);Need(code==0&&File.Exists(temp),"Remux failed: "+error);
-                var after=Probe(temp);EqualStreams(before,after,edits);
+                var after=Probe(temp);EqualStreams(before,after,edits,changedVideo);
+                if(stripDv){
+                    Need(DvRecord(Arr(after,"streams")[changedVideo])==null,"Dolby Vision configuration record remains.");
+                    VerifyNoDv(temp,cancel);
+                    Need(baseHash==VerifyVideoHash(temp,false,cancel),"Non-Dolby Vision compressed payload changed.");
+                    Need(pixelHash==VerifyVideoHash(temp,true,cancel),"Decoded HDR10 base-layer pixels changed.");
+                }
                 EqualChapters(targetChapters,Toolkit.ReadChapters(temp));
                 if(log!=null)log("Verifying every packet and timestamp…");
-                var check=PacketHashes(temp,cancel);
+                var check=PacketHashes(temp,cancel,changedVideo);
                 Need(hash.Count==check.Count&&hash.All(x=>check.ContainsKey(x.Key)&&check[x.Key]==x.Value),"Compressed packets or timestamps changed; output rejected.");
                 original.Refresh();Need(original.Length==len&&original.LastWriteTimeUtc==stamp,"Source changed during verification.");
                 Toolkit.CheckCancel(cancel);File.Move(temp,output);return output;
