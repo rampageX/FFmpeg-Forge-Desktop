@@ -53,7 +53,7 @@ jobs:
             $matches = @(Select-String -LiteralPath $file.FullName -Pattern 'benchmark|Benchmark' -CaseSensitive:$false)
             if ($matches.Count -gt 0) {
               Write-Output ('SOURCE ' + $file.Name + ' matches=' + $matches.Count)
-              if ($file.Name -match 'bench' -and $file.Length -lt 120000) { Get-Content -LiteralPath $file.FullName }
+              if ($file.Name -eq 'ProTools.cs') { $lines = @(Get-Content -LiteralPath $file.FullName); for ($i=224; $i -lt [Math]::Min(350,$lines.Count); $i++) { Write-Output (($i+1).ToString() + ': ' + $lines[$i]) } }
               else { $matches | Select-Object -First 70 | ForEach-Object { Write-Output ($_.LineNumber.ToString() + ': ' + $_.Line.Trim()) } }
             }
           }
