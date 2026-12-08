@@ -6,6 +6,10 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace FFmpegForge
 {
@@ -141,6 +145,46 @@ namespace FFmpegForge
                 using(var b=new Bitmap(png))return new Bitmap(b);
             }finally{try{File.Delete(png);}catch{}try{File.Delete(raw);}catch{}}
         }
+        sealed class AudioTail {public string Prefix,Last;public int Duration,Count;}
+        static AudioTail FingerprintTail(string path,int track,Func<bool> cancel){
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams a:"+track+" -show_packets -show_data_hash sha256 -show_entries packet=stream_index,pts,dts,duration,size,flags,data_hash -of compact=p=0:nk=0 "+Fx.Q(path)){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var sha=SHA256.Create())using(var p=Process.Start(psi)){
+                var err=p.StandardError.ReadToEndAsync();string prev=null;int count=0;
+                try{
+                    for(;;){
+                        var task=p.StandardOutput.ReadLineAsync();while(!task.Wait(200))Toolkit.CheckCancel(cancel);
+                        Toolkit.CheckCancel(cancel);string line=task.Result;if(line==null)break;
+                        Need(line.Contains("data_hash=SHA256:")&&line.Contains("pts=")&&line.Contains("dts="),"Audio fingerprint incomplete.");
+                        if(prev!=null){byte[] bytes=Encoding.UTF8.GetBytes(prev+"\n");sha.TransformBlock(bytes,0,bytes.Length,bytes,0);}
+                        prev=line;count++;
+                    }
+                    while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(p.ExitCode==0&&string.IsNullOrWhiteSpace(err.Result)&&count>0,"Audio packet scan failed.");
+                    var m=Regex.Match(prev,@"(?:^|\|)duration=(\d+)(?:\||$)");int duration=0;
+                    Need(m.Success&&int.TryParse(m.Groups[1].Value,out duration)&&duration>0,"Final FLAC duration unavailable.");
+                    sha.TransformFinalBlock(new byte[0],0,0);
+                    return new AudioTail{Prefix=Convert.ToBase64String(sha.Hash),Last=prev.Remove(m.Groups[1].Index,m.Groups[1].Length),Duration=duration,Count=count};
+                }finally{if(!p.HasExited)try{p.Kill();p.WaitForExit(5000);}catch{}}
+            }
+        }
+        static void VerifyAudio(string input,string output,List<object> inv,TCtx c){
+            var a=VerifiedMkv.PacketHashes(input,c.Cancel);var b=VerifiedMkv.PacketHashes(output,c.Cancel);
+            Need(a.Count==inv.Count&&b.Count==a.Count,"Audio packet inventory changed.");
+            for(int i=1;i<inv.Count;i++){
+                Need(a.ContainsKey(i)&&b.ContainsKey(i),"Audio packet track missing.");
+                if(a[i]==b[i])continue;
+                // A Matroska remux may round only the final short FLAC block
+                // duration differently. No PTS/DTS, payload, flag, preceding
+                // duration or decoded sample discrepancy is accepted.
+                var st=inv[i];int ch=N(st,"channels");
+                Need(S(st,"codec_name")=="flac"&&S(st,"sample_rate")=="48000"&&S(st,"sample_fmt")=="s16"&&S(st,"time_base")=="1/1000"&&(ch==1||ch==2),"Audio packet data or timing changed for track "+i);
+                var x=FingerprintTail(input,i-1,c.Cancel);var y=FingerprintTail(output,i-1,c.Cancel);
+                Need(x.Count==y.Count&&x.Prefix==y.Prefix&&x.Last==y.Last&&Math.Abs(x.Duration-y.Duration)==1,"Audio packet data or timing changed for track "+i);
+                Need(MulticamDelivery.AudioSamples(input,ch,c.Cancel,i-1)==MulticamDelivery.AudioSamples(output,ch,c.Cancel,i-1),"Decoded FLAC sample count changed.");
+                c.Log("Track "+i+": final Matroska FLAC duration rounded by 1 ms; all compressed data, timestamps, preceding durations and decoded sample count verified.");
+            }
+        }
         public static string Export(string path,GraphicMask m,TCtx c){
             var s=Inspect(path,c.Cancel);m.Validate(s.W,s.H,s.Frames);
             var inv=Items(Probe(path),"streams");
@@ -151,7 +195,7 @@ namespace FFmpegForge
                 var o=Inspect(tmp,c.Cancel);Need(o.W==s.W&&o.H==s.H&&o.Fps==s.Fps&&o.Audio==s.Audio&&o.Times.SequenceEqual(s.Times),"Masked output geometry or frame timestamps changed.");
                 var st=Items(Probe(tmp),"streams");Need(S(st[0],"codec_name")== (m.Encoder==0?"h264":"ffv1"),"Unexpected output codec.");
                 for(int i=1;i<inv.Count;i++)foreach(string key in new[]{"codec_type","codec_name","sample_rate","channels","channel_layout","extradata_hash","time_base"})Need(S(inv[i],key)==S(st[i],key),"Copied audio property changed: "+key);
-                VerifiedMkv.VerifyCopiedAudio(path,tmp,c.Cancel,s.Audio);
+                VerifyAudio(path,tmp,inv,c);
                 var f=new FileInfo(path);Need(f.Length==s.Size&&f.LastWriteTimeUtc==s.Stamp,"Source changed during export.");
                 Toolkit.CheckCancel(c.Cancel);File.Move(tmp,dest);c.Progress(1);return dest;
             }finally{try{File.Delete(raw);}catch{}try{File.Delete(tmp);}catch{}}
