@@ -45,6 +45,7 @@ namespace FFmpegForge
     public class ConvSettings
     {
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
+        public GradeSettings Grade;
         public OutFormat Format;
         // video
         public string VCodec = "auto";
@@ -155,6 +156,8 @@ namespace FFmpegForge
         public static string Build(Job job, ConvSettings s, string outPath, out double expected, out string error)
         {
             expected = 0; error = RestorationProduction.Check(job,s);
+            if(error!=null)return null;
+            string grade=ColorProduction.Chain(job,s,out error);
             if(error!=null)return null;
             var pre = new List<string>();
             var post = new List<string>();
@@ -277,7 +280,7 @@ namespace FFmpegForge
                     {
                         bool even = NeedsEven(vkey);
                         string[] rule = FormatRules.Video(Tail(MapCodec(vkey, true)), fmt.Muxer);
-                        vf = Join(rtxChain, rotChain, userV, dnChain, RestorationProduction.BeforeScale(job,s), scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), RestorationProduction.AfterScale(s), rule != null ? rule[0] : null,
+                        vf = Join(rtxChain, rotChain, userV, dnChain, RestorationProduction.BeforeScale(job,s), scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), grade, RestorationProduction.AfterScale(s), rule != null ? rule[0] : null,
                             vkey.StartsWith("dnxhr") ? "scale='max(256,trunc(iw/2)*2)':'max(120,trunc(ih/2)*2)'" : null);   // DNxHR minimum 256x120
                         if (fps > 0 && !fromStill) post.Add("-r " + Formats.Rate(fps));
                         if (rule != null && rule[2] != null) { post.Add(rule[2]); vkey = "__replaced"; }
@@ -305,6 +308,7 @@ namespace FFmpegForge
                         }
                         if (scaleChain != null && !s.RtxHdr) va = Scaling.Fidelity(s, va, ref vf, scaleVk);
                         post.Add(va);
+                        if(!string.IsNullOrEmpty(grade))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
                     }
                     needVideoMap = true;
                 }

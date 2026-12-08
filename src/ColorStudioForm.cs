@@ -354,6 +354,7 @@ namespace FFmpegForge
     {
         public GradeSettings[] Versions;
         public int Current;
+        public bool ApplyToConversion;
         readonly Job job;
         readonly GradePreview preview = new GradePreview { Dock = DockStyle.Fill };
         readonly GradeScope scope = new GradeScope { Dock = DockStyle.Fill };
@@ -430,12 +431,16 @@ namespace FFmpegForge
             // ---- footer
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(56), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), Theme.S(10), Theme.S(12), Theme.S(10)) };
             status = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft };
-            var bOk = new FlatBtn("Keep grade") { Dock = DockStyle.Right, Width = Theme.S(170), Primary = true };
+            var bOk = new FlatBtn("Apply to conversion") { Dock = DockStyle.Right, Width = Theme.S(170), Primary = true };
             var bCancel = new FlatBtn("Cancel") { Dock = DockStyle.Right, Width = Theme.S(110) };
             var bLut = new FlatBtn("Export as LUT…") { Dock = DockStyle.Right, Width = Theme.S(150) };
             var gap1 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side }; var gap2 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
             foot.Controls.Add(status); foot.Controls.Add(bLut); foot.Controls.Add(gap2); foot.Controls.Add(bCancel); foot.Controls.Add(gap1); foot.Controls.Add(bOk);
-            bOk.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
+            bOk.Click += (s, e) => {
+                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit, wheels, curves, HSL and compatible LUTs. ACES/OCIO and colour-space conversion remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+                if(answer==DialogResult.Cancel)return;
+                ApplyToConversion=answer==DialogResult.Yes;DialogResult=DialogResult.OK;Close();
+            };
             bCancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
             bLut.Click += (s, e) => ExportLut();
 

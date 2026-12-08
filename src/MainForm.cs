@@ -1121,7 +1121,10 @@ namespace FFmpegForge
             var repairToggle = new ToolStripMenuItem("Restoration enabled for conversion") { Checked=liteRestore.Enabled, CheckOnClick=true, Enabled=!running };
             repairToggle.CheckedChanged += (s,e) => { if(!running) { liteRestore.Enabled=repairToggle.Checked; Log("Restoration: "+(liteRestore.Enabled?liteRestore.Summary():"disabled"),Theme.Accent1); } };
             m.Items.Add(repairToggle);
-            m.Items.Add("Color Studio (preview / LUT export)…", null, (s, e) => OpenLiteColorStudio());
+            m.Items.Add("Color Studio…", null, (s, e) => OpenLiteColorStudio());
+            var gradeToggle = new ToolStripMenuItem("Color Studio enabled for conversion") {Checked=liteGradeEnabled,CheckOnClick=true,Enabled=!running};
+            gradeToggle.CheckedChanged += (s,e) => {if(!running){liteGradeEnabled=gradeToggle.Checked;Log("Color Studio: "+(liteGradeEnabled?"grade "+liteGrades[liteGradeCurrent].Name:"disabled"),Theme.Accent1);}};
+            m.Items.Add(gradeToggle);
             m.Items.Add("HDR10+ / Dolby Vision tools…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
@@ -1168,6 +1171,7 @@ namespace FFmpegForge
         RestoreSettings liteRestore = new RestoreSettings();
         GradeSettings[] liteGrades = { new GradeSettings { Name = "A" }, new GradeSettings { Name = "B" }, new GradeSettings { Name = "C" }, new GradeSettings { Name = "D" } };
         int liteGradeCurrent;
+        bool liteGradeEnabled;
         void OpenLiteColorStudio()
         {
             if (!ReadyForLiteTool()) return;
@@ -1175,7 +1179,7 @@ namespace FFmpegForge
             if (j == null || j.Kind != MediaKind.Video) { Log("Color Studio: select a video first.", Theme.Accent1); return; }
             if (!j.Probed) Runner.Probe(j);
             using (var f = new ColorStudioForm(j, liteGrades, liteGradeCurrent))
-                if (f.ShowDialog(this) == DialogResult.OK) { liteGrades = f.Versions; liteGradeCurrent = f.Current; }
+                if (f.ShowDialog(this) == DialogResult.OK) { liteGrades = f.Versions; liteGradeCurrent = f.Current; liteGradeEnabled=f.ApplyToConversion; Log("Color Studio grade "+liteGrades[liteGradeCurrent].Name+(liteGradeEnabled?" enabled for conversion":" kept for preview only"),Theme.Accent1); }
         }
 
         bool ReadyForLiteTool()
@@ -1826,7 +1830,7 @@ namespace FFmpegForge
         {
             exe = Runner.FFmpeg;
             plan = null;
-            err=RestorationProduction.Check(job,s);
+            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s);
             if(err!=null){args=null;expected=0;return false;}
             string why;
             {
@@ -2080,6 +2084,7 @@ namespace FFmpegForge
         {
             var s = new ConvSettings();
             s.Restore=liteRestore.Clone();
+            s.Grade=liteGrades[liteGradeCurrent].Clone();s.Grade.Enabled=liteGradeEnabled;
             s.Format = CurrentFormat;
             s.VCodec = cbVCodec.SelectedItem is Choice ? ((Choice)cbVCodec.SelectedItem).Key : "auto";
             s.QualityIdx = cbQuality.SelectedIndex;
@@ -2231,6 +2236,7 @@ namespace FFmpegForge
             var s = Snapshot();
             if (s.Format == null) return;
             if(RestorationProduction.Active(s)) Log("Restoration enabled for this queue: "+s.Restore.Summary(),Theme.Accent1);
+            if(ColorProduction.Active(s)) Log("Color Studio grade "+s.Grade.Name+" enabled for this queue.",Theme.Accent1);
             if (s.OutDir != null)
             {
                 if (s.OutDir.Length == 0) { MessageBox.Show(this, "Please choose a destination folder.", "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
