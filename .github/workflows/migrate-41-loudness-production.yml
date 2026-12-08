@@ -85,7 +85,7 @@ jobs:
                   string dir=args[1],input=Path.Combine(dir,"Source & (48k).wav");var j=Fx.Info(input);
                   Check(j.Probed&&j.AudioRate==48000,"Fixture audio");
                   var s=S();string path=Path.Combine(dir,"normalized.wav"),plain=Build(j,s,path);
-                  s.LoudnessTarget=1;Reject(()=>Build(j,s,path),"Unmeasured command");
+                  s.LoudnessTarget=1;double duration;string error;Check(CommandBuilder.Build(j,s,path,out duration,out error)==null&&!string.IsNullOrEmpty(error),"Unmeasured command accepted");
                   s.LoudnessTarget=-1;Check(Build(j,s,path)==plain,"Disabled baseline changed");
                   s.LoudnessTarget=1;s.TrimStart=2;s.TrimEnd=5;s.VolumePct=80;
                   s.AudioLab=new AudioLabSettings{Enabled=true,EqOn=true};s.AudioLab.Eq.Add(new EqBand{F=1000,G=-3,Q=1});
