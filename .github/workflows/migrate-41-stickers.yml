@@ -1,0 +1,205 @@
+name: Forge Lite 4.1 migration - animated stickers
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/ToolkitMedia.cs','src/ToolboxForm.cs','.github/workflows/migrate-41-stickers.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-stickers
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual animations, contact sheets, thumbnails and proxies
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Media (stage12) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=25:duration=4' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=4' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=4' -map 0:v -map 1:a -map 2:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Source fixture failed' }
+          $hdr = Join-Path $root 'HDR.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x144:rate=25:duration=1' -c:v ffv1 -pix_fmt yuv420p10le -color_trc smpte2084 -color_primaries bt2020 -colorspace bt2020nc -y $hdr
+          if ($LASTEXITCODE -ne 0) { throw 'HDR fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Drawing;
+          using System.Text;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class MediaSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static void Reject(Action a,string why){try{a();}catch(InvalidOperationException){return;}throw new Exception("Not rejected: "+why);}
+              static TCtx C(string no) {
+                  var t=Toolbox.All().Single(x=>x.No==no);var c=new TCtx{Log=Console.WriteLine};
+                  foreach(var p in t.P)c.V[p.Key]=p.Kind=="num"?(object)p.Def:p.Kind=="bool"?(object)p.DefB:p.Kind=="choice"?(object)p.DefI:p.DefS;
+                  return c;
+              }
+              static string Run(string no,TCtx c,string path){return Toolbox.All().Single(t=>t.No==no).Run(c,path);}
+              static void Size(string path,int w,int h){using(var im=Image.FromFile(path))Check(im.Width==w&&im.Height==h,"Image dimensions: "+path+" "+im.Width+"x"+im.Height);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"Source & (SDR).mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ToolboxForm(null,"17")){f.AddFile(input);f.Show();Application.DoEvents();f.Close();}
+                  for(int k=0;k<3;k++){
+                      var c=C("17");c.V["fmt"]=k;c.V["start"]=1.0;c.V["dur"]=2.0;c.V["fps"]=10.0;c.V["w"]=160.0;
+                      string o=Run("17",c,input);byte[] data=File.ReadAllBytes(o);
+                      if(k==0){
+                          Check(Encoding.ASCII.GetString(data,0,6)=="GIF89a","GIF header");
+                          Size(o,160,90);
+                          var frames=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                          Check(frames.Contains("nb_read_frames=20"),"GIF frame count: "+frames);
+                      } else if(k==1){
+                          Check(Encoding.ASCII.GetString(data,0,4)=="RIFF"&&Encoding.ASCII.GetString(data,8,4)=="WEBP","WebP signature");
+                          int pos=12,frames=0;while(pos+8<=data.Length){string chunk=Encoding.ASCII.GetString(data,pos,4);int n=BitConverter.ToInt32(data,pos+4);Check(n>=0&&(long)pos+8+n<=data.Length,"WebP chunk");if(chunk=="ANMF")frames++;pos+=8+n+(n&1);}
+                          Check(frames>=2,"Animated WebP missing frames");
+                      } else {
+                          Check(Encoding.ASCII.GetString(data).Contains("acTL"),"APNG animation chunk");
+                          var meta=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=width,height,nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                          Check(meta.Contains("width=160")&&meta.Contains("height=90")&&meta.Contains("nb_read_frames=20"),"APNG shape: "+meta);
+                      }
+                  }
+                  var sheet=C("19");sheet.V["cols"]=2.0;sheet.V["rows"]=2.0;sheet.V["tw"]=160.0;sheet.V["fmt"]=1;
+                  Size(Run("19",sheet,input),338,258);
+                  sheet.V["cols"]=12.0;sheet.V["rows"]=20.0;sheet.V["tw"]=1280.0;
+                  Reject(()=>Run("19",sheet,input),"oversized sheet");
+                  var thumb=C("20");thumb.V["n"]=3.0;thumb.V["w"]=160.0;thumb.V["title"]="中文 & '% : test";
+                  Run("20",thumb,input);Check(thumb.Outputs.Count==3,"Thumbnail count");
+                  foreach(var t in thumb.Outputs)Size(t,160,90);
+                  for(int k=0;k<4;k++){
+                      // Each proxy codec needs an independent basename (editor relink convention).
+                      string source=Path.Combine(dir,"Proxy source "+k+".mkv");File.Copy(input,source);
+                      var c=C("31");c.V["kind"]=k;c.V["h"]=0;
+                      string o=Run("31",c,source);var j=Fx.Info(o);
+                      Check(j.Probed&&j.Width==640&&j.Height==360&&j.AudioStreams==2&&j.VideoCodec==new[]{"prores","dnxhd","h264","mjpeg"}[k],"Proxy codec/size/streams: "+j.Info);
+                      Check(Math.Abs(j.Duration-4)<0.15,"Proxy duration");
+                      Reject(()=>Run("31",c,source),"proxy overwrite");
+                  }
+                  Reject(()=>Run("17",C("17"),Path.Combine(dir,"HDR.mkv")),"HDR route");
+                  var cancel=C("19");cancel.Cancel=()=>true;
+                  try{Run("19",cancel,input);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFileSystemEntries(dir,".forge-*").Any(),"Temporary file leaked");
+                  Console.WriteLine("PASS: three animations, contact sheet geometry, three captioned thumbnails, all four proxy codecs with two audio tracks, cancellation and overwrite gates");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'MediaSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/MediaSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Media smoke compile failed' }
+          & dist/MediaSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Media smoke failed' }
+      - name: Actual four animated sticker presets
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Stickers (stage41) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $src=Join-Path $root 'source.mkv'
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=160x90:rate=10:duration=1' -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive $src
+          if($LASTEXITCODE -ne 0){throw 'Sticker fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class StickerSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid sticker request accepted");}
+              static TCtx C(int k){var c=new TCtx{Log=Console.WriteLine};c.V["kind"]=k;c.V["start"]=0.0;c.V["key"]=false;c.V["keycol"]="00FF00";return c;}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"source.mkv");
+                  byte[] original=File.ReadAllBytes(src);
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var tool=Toolbox.All().Single(x=>x.No=="18");
+                  using(var f=new ToolboxForm(null,tool.No)){f.Show();Application.DoEvents();f.Close();}
+                  for(int k=0;k<4;k++){
+                      var c=C(k);
+                      if(k==3)c.V["key"]=true;
+                      string p=tool.Run(c,src);
+                      var bytes=File.ReadAllBytes(p);
+                      Check(bytes.Length>0&&bytes.Length<=new[]{256,500,512,300}[k]*1024,"Sticker size");
+                      Check(Path.GetExtension(p)==new[]{".webm",".webp",".png",".webp"}[k],"Sticker extension");
+                      if(k==0||k==2){
+                          string rgba=Path.Combine(dir,"alpha-"+k+".raw");
+                          string dec=k==0?"-c:v libvpx-vp9 ":"";
+                          string e;int rc=Fx.Run("-xerror "+dec+"-i "+Fx.Q(p)+" -map 0:v:0 -frames:v 1 -pix_fmt rgba -c:v rawvideo -f rawvideo "+Fx.Q(rgba),1,null,Console.WriteLine,()=>false,out e);
+                          Check(rc==0,"Alpha decode failed: "+e);
+                          byte[] pixels=File.ReadAllBytes(rgba);int side=k==0?512:320;
+                          Check(pixels.Length==side*side*4&&pixels[3]==0&&pixels[(side/2*side+side/2)*4+3]>200,"Transparent pad or opaque image missing");
+                      }else{
+                          Check(System.Text.Encoding.ASCII.GetString(bytes,12,4)=="VP8X"&&(bytes[20]&16)!=0,"Animated WebP alpha flag missing");
+                      }
+                      Console.WriteLine("PASS: "+ToolkitMedia.StickerKinds[k]+" / "+bytes.Length+" bytes");
+                  }
+                  var bad=C(0);bad.V["key"]=true;bad.V["keycol"]="00FF00:bad";Reject(()=>tool.Run(bad,src));
+                  bad=C(0);bad.V["start"]=9.0;Reject(()=>tool.Run(bad,src));
+                  var cancel=C(0);cancel.Cancel=()=>true;
+                  try{tool.Run(cancel,src);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(original.SequenceEqual(File.ReadAllBytes(src)),"Source modified");
+                  Check(!Directory.GetFiles(dir,".forge-*").Any(),"Temporary sticker leaked");
+                  Console.WriteLine("PASS: four sticker presets, size/animation validation, transparent padding, invalid colour/start refusal, cancellation and original source preservation");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP StickerSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/StickerSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Sticker smoke compile failed'}
+          & dist/StickerSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Sticker smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage41-stickers
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
