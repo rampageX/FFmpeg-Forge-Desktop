@@ -42,6 +42,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty-five batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 26 candidate (CI pending)
+
+Audio Lab all original audio tracks (2–16), local MKV to MKV with lossless FLAC/PCM. Each qualifying mono/stereo track has its own filter and output sample rate; mixed 44.1/48/88.2/96 kHz inputs are allowed, MBC requires every track >=48 kHz. Existing explicit audio edits/extra tracks, measured loudness and multichannel remain gated. Regression tests compare actual per-track PCM against independently treated sources, sample counts, tags, dispositions and mapping.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Colour-space conversions, ACES/OCIO, HDR, 10-bit HSL/saturation and HDR metadata writing remain gated.

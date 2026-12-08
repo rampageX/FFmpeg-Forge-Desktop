@@ -349,9 +349,18 @@ namespace FFmpegForge
                         string lerr = ChannelLayouts.Check(s.ChLayout, akey);
                         if (lerr != null && s.ACodec == "auto") { string alt = ChannelLayouts.AutoCodec(fmt.Ext); if (alt != null) { akey = alt; lerr = null; } }
                         if (lerr != null) { error = lerr; return null; }
-                        af = AudioChain(s, userA, akey);
+                        if(AudioLabProduction.Multi(job,s)){
+                            var tracks=AudioLabProduction.Tracks(job);
+                            for(int aidx=0;aidx<tracks.Count;aidx++){
+                                var trackSettings=s.Clone();trackSettings.SourceAudioRate=tracks[aidx].Rate;trackSettings.SourceChannels=tracks[aidx].Channels;
+                                string chain=AudioChain(trackSettings,userA,akey);
+                                post.Add("-filter:a:"+aidx+" "+Q(chain));
+                                post.Add("-ar:a:"+aidx+" "+AudioLabProduction.OutputRate(trackSettings));
+                            }
+                            if(!s.KeepSubs)maps.Add("-map 0:v:0 -map 0:a");
+                        }else af = AudioChain(s, userA, akey);
                     }
-                    post.Add(AudioFormatArgs(s, akey != "copy"));
+                    if(!AudioLabProduction.Multi(job,s))post.Add(AudioFormatArgs(s, akey != "copy"));
                     post.Add(AudioArgs(akey, s.AKbps));
                     if (akey != "copy") post.Add(ChannelLayouts.ExtraArgs(s.ChLayout, akey));
                     if (akey != "copy") post.Add(FormatRules.Audio(Tail(MapCodec(akey, false)), fmt.Muxer));

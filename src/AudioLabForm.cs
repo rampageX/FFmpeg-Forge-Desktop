@@ -271,7 +271,7 @@ namespace FFmpegForge
             applyButton=new FlatBtn("Apply to conversion"){Dock=DockStyle.Right,Width=Theme.S(178),Primary=true};
             applyButton.Click+=(s,e)=>{
                 if(exporting)return;
-                if(MessageBox.Show(this,"Apply these treatments to the conversion queue? Production requires one 44.1/48/88.2/96 kHz mono/stereo track and a compatible output codec. Multiband compression requires at least 48 kHz source audio.","Audio Lab",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,"Apply these treatments to the conversion queue? Production supports 44.1/48/88.2/96 kHz mono/stereo audio. MKV with FLAC/PCM can process every original audio track independently (all tracks must qualify); other routes require one audio track. Multiband compression requires at least 48 kHz source audio.","Audio Lab",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
                 DialogResult=DialogResult.OK;Close();
             };
             bOk.Primary=false;

@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - Audio Lab sample rates
+name: Forge Lite 4.1 migration - Audio Lab multitrack production
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg fixture binary missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'Audio (stage22) & tests'
+          $root = Join-Path $env:RUNNER_TEMP 'Audio (stage26) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $in = Join-Path $root 'Source & (48k).mkv'
           & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -y $in
@@ -114,7 +114,7 @@ jobs:
                   s.CustomArgs="-af anull";Reject(j,s,o);s.CustomArgs="";
                   s.AudioLab.Mbc=4;Reject(j,s,o);s.AudioLab.Mbc=1;
                   j.AudioRate=44100;Reject(j,s,o);j.AudioRate=48000; // 44.1 kHz with active MBC remains gated
-                  Reject(Fx.Info(Path.Combine(dir,"Multi.mkv")),s,o);
+                  var mm=Fx.Info(Path.Combine(dir,"Multi.mkv"));Check(AudioLabProduction.Check(mm,s)==null,"Two valid original tracks were rejected");
                   var wav=Fx.Info(Path.Combine(dir,"Audio.wav"));
                   s.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="wav"&&f.ACodec=="pcm16");s.ACodec="pcm16";
                   string wo=Path.Combine(dir,"treated.wav");Run(wav,s,wo);Check(Samples(wo,dir)==96000,"Standalone audio conversion duration");
@@ -145,7 +145,33 @@ jobs:
                       if(rate!=48000)Check(LoudnessProduction.Check(rj,rs)!=null,"Measured loudness opened without verification");
                   }
                   Check(Math.Abs(new EqBand{F=18000,G=8,Q=1}.Response(16000,44100)-new EqBand{F=18000,G=8,Q=1}.Response(16000,96000))>0.01,"EQ response ignored source sample rate");
-                  Console.WriteLine("PASS: previous Audio Lab regressions plus actual native WAV/FLAC/AAC at 44.1/48/88.2/96 kHz, explicit resampling, normalization rate preservation and measured loudness gate");
+                  string multi=Path.Combine(dir,"Different original tracks.mkv"),why2;
+                  int mc=Fx.Run("-i "+Fx.Q(src)+" -f lavfi -i "+Fx.Q("sine=frequency=880:sample_rate=44100:duration=4")+
+                    " -map 0:v:0 -map 0:a:0 -map 1:a:0 -c:v copy -c:a pcm_s16le -metadata:s:a:0 language=eng -metadata:s:a:0 title=Stereo -metadata:s:a:1 language=jpn -metadata:s:a:1 title=Mono -disposition:a:0 0 -disposition:a:1 default "+Fx.Q(multi),4,null,null,()=>false,out why2);
+                  Check(mc==0,"Multi fixture failed: "+why2);var mj=Fx.Info(multi);Check(mj.AudioStreams==2,"Multi source inventory");
+                  var ms=S();ms.AudioLab=new AudioLabSettings{Enabled=true,EqOn=true,Denoise=1,Declip=true,Declick=true};
+                  ms.AudioLab.Eq.Add(new EqBand{F=1000,G=-6});
+                  string mo=Path.Combine(dir,"Multi treated.mkv");
+                  ms.AudioLab.Mbc=1;Reject(mj,ms,mo);ms.AudioLab.Mbc=0;
+                  string mcmd=Build(mj,ms,mo);Check(mcmd.Contains("-filter:a:0")&&mcmd.Contains("-filter:a:1")&&mcmd.Contains("-ar:a:0 48000")&&mcmd.Contains("-ar:a:1 44100"),"Independent filters/rates missing");
+                  Run(mj,ms,mo);var outj=Fx.Info(mo);Check(outj.AudioStreams==2,"Missing output tracks");
+                  var tracks=AudioLabProduction.Tracks(outj);Check(tracks[0].Rate==48000&&tracks[0].Channels==2&&tracks[1].Rate==44100&&tracks[1].Channels==1&&tracks.All(t=>t.Codec=="flac"),"Mixed sample rates/layouts not preserved");
+                  string meta=Fx.Probe("-select_streams a -show_entries stream_tags=language,title:stream_disposition=default -of compact "+Fx.Q(mo));
+                  Check(meta.Contains("language=eng")&&meta.Contains("language=jpn")&&meta.Contains("title=Stereo")&&meta.Contains("title=Mono")&&meta.Contains("default=1")&&meta.Contains("default=0"),"Track tags/dispositions lost: "+meta);
+                  for(int ai=0;ai<2;ai++){
+                      string rp=Path.Combine(dir,"multi "+ai+".pcm");int rc=Fx.Run("-i "+Fx.Q(mo)+" -map 0:a:"+ai+" -c:a pcm_s16le -f s16le "+Fx.Q(rp),2,null,null,()=>false,out why2);
+                      Check(rc==0&&new FileInfo(rp).Length==tracks[ai].Rate*tracks[ai].Channels*2*2,"Multi exact trimmed sample count");
+                      string refp=Path.Combine(dir,"reference "+ai+".wav");
+                      int rf=Fx.Run("-i "+Fx.Q(multi)+" -map 0:a:"+ai+" -c:a pcm_s16le "+Fx.Q(refp),4,null,null,()=>false,out why2);Check(rf==0,"Reference extraction");
+                      var refj=Fx.Info(refp);var single=ms.Clone();single.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="flac"&&f.ACodec=="flac");
+                      string singleout=Path.Combine(dir,"reference "+ai+".flac");Run(refj,single,singleout);
+                      Check(Hash(mo,"0:a:"+ai,"-vn -c:a pcm_s16le")==Hash(singleout,"0:a:0","-vn -c:a pcm_s16le"),"Per-track processing differs from independent reference");
+                  }
+                  ms.KeepSubs=true;string mt=Path.Combine(dir,"Multi with subs option.mkv");Run(mj,ms,mt);Check(Fx.Info(mt).AudioStreams==2,"Keep subtitles option duplicated audio maps");ms.KeepSubs=false;
+                  ms.SampleRate=48000;string mr=Path.Combine(dir,"Multi explicit rate.mkv");Run(mj,ms,mr);Check(AudioLabProduction.Tracks(Fx.Info(mr)).All(t=>t.Rate==48000),"Explicit rate not applied per track");
+                  ms.SampleRate=0;ms.ACodec="aac";Reject(mj,ms,mo);ms.ACodec="flac";ms.ExistingAudio=1;Reject(mj,ms,mo);ms.ExistingAudio=0;
+                  ms.LoudnessTarget=0;Reject(mj,ms,mo);
+                  Console.WriteLine("PASS: previous Audio Lab regressions plus actual independently filtered mixed-rate mono/stereo MKV tracks, decoded PCM identity against independent reference, exact sample counts, track metadata and route guards");
               }
           }
           '@
@@ -159,6 +185,6 @@ jobs:
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage22-audio-rates
+          name: forge41-stage26-multitrack
           path: dist/FFmpegForge.exe
           if-no-files-found: error
