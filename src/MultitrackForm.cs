@@ -137,6 +137,7 @@ namespace FFmpegForge
             AddButton("Zoom −",()=>Zoom(0.7));AddButton("Zoom +",()=>Zoom(1.4));
             AddButton("Open…",()=>Safe(OpenProject));AddButton("Save…",()=>Safe(SaveProject));
             AddButton("Transition / fade…",()=>Safe(EditTransition));
+            AddButton("Keyframes…",()=>Safe(EditKeyframes));
             AddButton("Preview frame",()=>PreviewFrame());AddButton("Render…",()=>ChooseRender());
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg};
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(315)));
@@ -255,6 +256,7 @@ namespace FFmpegForge
         MtClip GetSelected(MtProject p){if(selectedIndex<0||selectedIndex>=p.Clips.Count)throw new InvalidOperationException("Select a clip first.");return p.Clips[selectedIndex];}
         public void TrimSelected(int edge,int delta){
             var p=Project;var c=GetSelected(p);
+            if(c.Keys.Count!=0&&delta!=0)throw new InvalidOperationException("Clear keyframes before trimming this clip.");
             if(edge==-1){delta=Math.Max(-Math.Min(c.In,c.Start),Math.Min(c.Length-1,delta));c.Start+=delta;c.In+=delta;c.Length-=delta;}
             else if(edge==1){
                 if(delta>0){int available=MultitrackRender.SourceLength(c.Path,p.Fps,p.Tracks[c.Track].Video,()=>false);delta=Math.Min(delta,available-c.In-c.Length);}
@@ -265,6 +267,7 @@ namespace FFmpegForge
         }
         public void SetClip(int timelineStart,int inFrame,int frames,double gain,bool mute){
             var p=Project;var c=GetSelected(p);
+            if(c.Keys.Count!=0&&(inFrame!=c.In||frames!=c.Length))throw new InvalidOperationException("Clear keyframes before changing the source interval.");
             if(inFrame<0||frames<1)throw new InvalidOperationException("Invalid clip range.");
             if((long)inFrame+frames>c.In+c.Length){
                 int available=MultitrackRender.SourceLength(c.Path,p.Fps,p.Tracks[c.Track].Video,()=>false);
@@ -307,6 +310,39 @@ namespace FFmpegForge
                 var ok=new FlatBtn("Apply"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,5);table.Controls.Add(close,1,5);
                 ok.Click+=(s,e)=>{try{SetEffects(kind.SelectedIndex,(int)overlap.Value,(int)fi.Value,(int)fo.Value);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Transition",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
                 close.Click+=(s,e)=>{d.DialogResult=DialogResult.Cancel;d.Close();};d.Controls.Add(table);DarkNativeScroll.Attach(d);d.Shown+=(s,e)=>DarkTitle.Apply(d.Handle);d.ShowDialog(this);
+            }
+        }
+        public void SetKeys(IEnumerable<MtKey> keys,bool smooth){
+            var p=Project;var c=GetSelected(p);c.Keys=keys.Select(k=>k.Copy()).ToList();c.SmoothKeys=smooth;Commit(p,selectedIndex,c.Track);
+        }
+        void EditKeyframes(){
+            var c=GetSelected(project);var working=c.Copy();
+            using(var d=new Form{Text="Clip keyframes",BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Theme.S(510),Theme.S(400)),MinimumSize=new Size(Theme.S(450),Theme.S(360))}){
+                var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=2,RowCount=8};
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                for(int i=0;i<3;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));
+                table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(32)));table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(45)));table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(32)));
+                var prop=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text,Dock=DockStyle.Fill};
+                bool video=project.Tracks[c.Track].Video;
+                var properties=video?new[]{0,1,2,3,4}:new[]{4};foreach(int p in properties)prop.Items.Add(MtAnimation.Names[p]);prop.SelectedIndex=0;
+                var frame=Numeric(0,c.Length-1,Math.Max(0,Math.Min(c.Length-1,timeline.Playhead-c.Start)));
+                var value=Numeric(0,1,1,3,0.01m);
+                var controls=new Control[]{prop,frame,value};var names=new[]{"Property","Clip-local frame","Value"};
+                for(int i=0;i<3;i++){table.Controls.Add(new Label{Text=names[i],Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=Theme.Muted},0,i);controls[i].Dock=DockStyle.Fill;table.Controls.Add(controls[i],1,i);}
+                var smooth=new CheckBox{Text="Smooth cubic interpolation",Checked=c.SmoothKeys,Dock=DockStyle.Fill,ForeColor=Theme.Text};table.Controls.Add(smooth,0,3);table.SetColumnSpan(smooth,2);
+                var list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text};table.Controls.Add(list,0,4);table.SetColumnSpan(list,2);
+                List<MtKey> sorted=null;
+                Action refresh=()=>{sorted=working.Keys.OrderBy(k=>k.Property).ThenBy(k=>k.Frame).ToList();list.Items.Clear();foreach(var k in sorted)list.Items.Add(MtAnimation.Names[k.Property]+"  @ "+k.Frame+" = "+k.Value.ToString("0.###",Fx.IC));};
+                Action setValue=()=>{int p=properties[prop.SelectedIndex];value.Minimum=-4096;value.Maximum=4096;value.Value=(decimal)MtAnimation.At(working,p,(int)frame.Value);value.Minimum=(decimal)MtAnimation.Minimum[p];value.Maximum=(decimal)MtAnimation.Maximum[p];};
+                prop.SelectedIndexChanged+=(s,e)=>setValue();frame.ValueChanged+=(s,e)=>setValue();smooth.CheckedChanged+=(s,e)=>{working.SmoothKeys=smooth.Checked;setValue();};
+                list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedIndex>=0){var k=sorted[list.SelectedIndex];prop.SelectedIndex=Array.IndexOf(properties,k.Property);frame.Value=k.Frame;value.Value=(decimal)k.Value;}};
+                var add=new FlatBtn("Set key"){Dock=DockStyle.Fill};var remove=new FlatBtn("Delete key"){Dock=DockStyle.Fill};table.Controls.Add(add,0,5);table.Controls.Add(remove,1,5);
+                add.Click+=(s,e)=>{var before=working.Keys.Select(k=>k.Copy()).ToList();try{int p=properties[prop.SelectedIndex],f=(int)frame.Value;working.Keys.RemoveAll(k=>k.Property==p&&k.Frame==f);working.Keys.Add(new MtKey{Property=p,Frame=f,Value=(double)value.Value});MtAnimation.Validate(working,video);refresh();}catch(Exception ex){working.Keys=before;MessageBox.Show(d,ex.Message,"Keyframes",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
+                remove.Click+=(s,e)=>{if(list.SelectedIndex>=0){working.Keys.Remove(sorted[list.SelectedIndex]);refresh();setValue();}};
+                var hint=new Label{Text="Scale is relative to fit; XY offsets from center. Volume multiplies clip gain. Clear visual keys before same-track transitions.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,6);table.SetColumnSpan(hint,2);
+                var ok=new FlatBtn("Apply"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,7);table.Controls.Add(close,1,7);
+                ok.Click+=(s,e)=>{try{SetKeys(working.Keys,smooth.Checked);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Keyframes",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
+                close.Click+=(s,e)=>{d.DialogResult=DialogResult.Cancel;d.Close();};d.Controls.Add(table);DarkNativeScroll.Attach(d);d.Shown+=(s,e)=>DarkTitle.Apply(d.Handle);refresh();setValue();d.ShowDialog(this);
             }
         }
         public void SplitAt(int f){var p=Project;var c=GetSelected(p);p.Split(c,f);Commit(p,p.Clips.Count-1,c.Track);}
