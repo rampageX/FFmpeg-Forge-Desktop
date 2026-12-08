@@ -43,4 +43,4 @@ jobs:
           $root=Join-Path $dirs[0].FullName src
           Get-ChildItem $root -Filter '*.cs' | Select-Object -ExpandProperty Name
           Select-String -Path (Join-Path $root 'ToolboxForm.cs') -Pattern 'Name=|Name =|Sticker|Sync|VR|Stereo|Benchmark' -Context 0,3
-          Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'class StickerSpec|StickerArgs|StickerSpecs|SyncArgs|StereoArgs|V360Args|VRArgs|ProxyArgs' -Context 0,30
+          Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'VrModes|Stereo3d|StereoTag|AudioSync|MultiCam|SmartChapter' -Context 0,45
