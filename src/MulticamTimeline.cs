@@ -41,7 +41,7 @@ namespace FFmpegForge
             Need(n>=2&&n<=9&&p.Tracks[0].Name==Program&&p.Tracks[0].Video&&!p.Tracks[0].Mute&&p.Tracks[n+1].Name==Master&&!p.Tracks[n+1].Video&&!p.Tracks[n+1].Mute,"Open an unmodified multicam timeline layout.");
             var cameras=new List<MtClip>();int frames=p.Frames;
             for(int i=1;i<=n;i++){
-                var t=p.Tracks[i];var clips=p.Clips.Where(c=>c.Track==i).ToList();
+                var t=p.Tracks[i];var clips=p.Clips.Where(x=>x.Track==i).ToList();
                 Need(t.Name==Camera(i)&&t.Video&&t.Mute&&clips.Count==1,"Camera source tracks must remain muted and unedited.");
                 var c=clips[0];Need(c.Start==0&&c.In==0&&c.Length==frames&&c.MuteAudio&&Plain(c),"Camera source track interval changed.");
                 cameras.Add(c);
