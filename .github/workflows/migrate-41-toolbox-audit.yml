@@ -41,12 +41,12 @@ jobs:
           $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/ForgeToolkit.cs') })
           if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
           $root=Join-Path $dirs[0].FullName src
-          $found = @(Get-ChildItem $root -Recurse -Filter '*.cs' | Select-String -Pattern 'class MultitrackForm\b')
-          if ($found.Count -ne 1) { throw "Expected one MultitrackForm definition, found $($found.Count)" }
-          $p=$found[0].Path
-          $src=Get-Content $p
-          "Editor file: $p ; lines: $($src.Length)"
-          $start=[Math]::Max(0,$found[0].LineNumber-100)
-          $src[$start..([Math]::Min($start+300,$src.Length-1))]
-          Select-String -Path $p -Pattern 'Render\(|BuildGraph|LoadCameras|class .*Clip|class .*Track|Split\(' -Context 2,14
-          Get-ChildItem 'src' -Filter '*.cs' | Select-String -Pattern 'class .*Timeline|class .*Track|class .*Trim' | Select-Object Path,LineNumber,Line
+          Get-ChildItem $root -Recurse -Filter '*.cs' | Select-String -Pattern 'class .*Mask|class .*Shape|Mask editor|Mask Designer|MaskEditor|MaskForm|MaskStudio' | Select-Object Path,LineNumber,Line
+          $tool = Get-Content (Join-Path $root 'ToolboxForm.cs')
+          $tool[740..([Math]::Min(815,$tool.Length-1))]
+          $masks = @(Get-ChildItem $root -Recurse -Filter '*.cs' | Where-Object { $_.Name -match 'Mask|Shape' })
+          foreach($p in $masks) {
+            "Mask file: $($p.FullName)"
+            $src=Get-Content $p.FullName
+            $src[0..([Math]::Min(230,$src.Length-1))]
+          }
