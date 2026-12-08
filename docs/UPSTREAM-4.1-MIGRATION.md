@@ -45,6 +45,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty-eight batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 29 candidate (CI pending)
+
+Standalone PQ/HLG → Rec.709 Hable tone mapping, full-duration native-size/rate 10-bit MKV. Source scan and SDR output scan reuse the existing strict HDR metadata gate; static mastering/CLL and dynamic HDR metadata remain blocked. Output frame count and bit depth validated before file promotion. Color Studio still preview shares the processing chain; live encoding preview disabled for this route to prevent double tone mapping. FFV1 reference pixels and HEVC output metadata, audio hash and refusal tests added. Visual tone-map quality remains owner acceptance.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Standalone tagged limited-range progressive Rec.709 ↔ Rec.2020 SDR (BT.709 transfer) conversion verified for native-size/rate 8/10-bit 4:2:0, with source tag validation and monitor display transform. Other colour-space conversions, combined creative grading/restoration with colour management, ACES/OCIO, HDR, 10-bit HSL/saturation and HDR metadata writing remain gated.

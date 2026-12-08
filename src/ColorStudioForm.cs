@@ -437,7 +437,7 @@ namespace FFmpegForge
             var gap1 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side }; var gap2 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
             foot.Controls.Add(status); foot.Controls.Add(bLut); foot.Controls.Add(gap2); foot.Controls.Add(bCancel); foot.Controls.Add(gap1); foot.Controls.Add(bOk);
             bOk.Click += (s, e) => {
-                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. ACES/OCIO, HDR and combined creative grading remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. PQ/HLG to Rec.709: Hable tone mapping, native 10-bit MKV, no HDR side data. HDR source/output validation required. Other HDR transforms, ACES/OCIO and combined creative grading remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
                 if(answer==DialogResult.Cancel)return;
                 ApplyToConversion=answer==DialogResult.Yes;DialogResult=DialogResult.OK;Close();
             };
@@ -740,6 +740,8 @@ namespace FFmpegForge
                     if (gs != null && chain == null && e2 != null) { err = e2; return null; }
                     if(gs!=null&&gs.Enabled&&ColorProduction.ConversionOnly(gs)&&ColorProduction.SdrSpace(job)!=null&&new[]{"709","2020sdr"}.Contains(gs.CmOut)&&(gs.CmIn=="auto"||gs.CmIn==ColorProduction.SdrSpace(job)))
                         chain=ColorProduction.ManagedChain(job,new ConvSettings{Grade=gs});
+                    if(gs!=null&&gs.Enabled&&ColorProduction.ConversionOnly(gs)&&HdrStudioProduction.Tagged(job)&&gs.CmOut=="709"&&(gs.CmIn=="auto"||gs.CmIn==ColorGrade.SourceSpace(job)))
+                        chain=ColorProduction.HdrManagedChain(job);
                     chain=ColorGrade.DisplaySdrChain(job,gs,chain);
                     string e3; var f = ColorGrade.Frame(job.Path, at, chain, pw, ph, out e3);
                     if (f == null) err = e3;

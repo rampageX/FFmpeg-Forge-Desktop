@@ -12,6 +12,24 @@ namespace FFmpegForge
         public static bool Tagged10(Job j){return j.PixFmt=="yuv420p10le"&&j.ColorSpace=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorPrimaries=="bt709"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg")&&j.FieldOrder=="progressive";}
         public static bool Codec10(string key){return new[]{"h265","av1","nvh265","nvav1","ffv1"}.Contains(key);}
         public static bool Managed(ConvSettings s){return Active(s)&&(s.Grade.CmIn!="auto"||s.Grade.CmOut!="auto");}
+        public static bool HdrManaged(Job j,ConvSettings s){return j.IsHdr&&Managed(s);}
+        public static string HdrManagedCheck(Job j,ConvSettings s){
+            var g=s.Grade;
+            if(!HdrStudioProduction.Tagged(j)||!new[]{"smpte2084","arib-std-b67"}.Contains(j.ColorTransfer)||j.Width<2||j.Height<2||j.Width%2!=0||j.Height%2!=0||g.CmOut!="709"||(g.CmIn!="auto"&&g.CmIn!=ColorGrade.SourceSpace(j)))
+                return "HDR colour management requires tagged limited-range progressive BT.2020 PQ/HLG 10-bit 4:2:0, matching source selection and Rec.709 output.";
+            if(!ConversionOnly(g)||s.Format.Ext!="mkv"||s.Overwrite||s.CoverMode!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||s.SdrHdr!=0||RestorationProduction.Active(s)||LoudnessProduction.Active(s))
+                return "HDR to SDR currently requires colour management alone, new MKV, native size/rate, full source, no cover, restoration, HDR generation or measured loudness.";
+            if(!Codec10(s.VCodec=="auto"?s.Format.VCodec:s.VCodec))
+                return "HDR tone mapping retains 10-bit output; choose HEVC/AV1/FFV1.";
+            if(!Path.IsPathRooted(j.Path)||!File.Exists(j.Path)||!new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)))
+                return "HDR colour management requires local MKV/MP4/MOV input.";
+            return null;
+        }
+        public static string HdrManagedChain(Job j){
+            // Same Hable curve as the upstream Color Studio preview. Fixed signal
+            // interpretation, with FFmpeg's normal signal peak inference.
+            return "zscale=pin=2020:tin="+j.ColorTransfer+":min=2020_ncl:rin=limited:t=linear:npl=100,format=gbrpf32le,zscale=p=709,tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p10le,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+        }
         public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s)||(Managed(s)&&j.PixFmt=="yuv420p10le");}
         public static string SdrSpace(Job j){
             if(j==null||!j.Probed||j.FieldOrder!="progressive"||(j.PixFmt!="yuv420p"&&j.PixFmt!="yuv420p10le")||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.ColorTransfer!="bt709")return null;
@@ -26,6 +44,7 @@ namespace FFmpegForge
             return q.IsNeutral&&q.HdrMaxCll==0&&q.HdrMaxFall==0;
         }
         public static string ManagedCheck(Job j,ConvSettings s){
+            if(HdrManaged(j,s))return HdrManagedCheck(j,s);
             var g=s.Grade;string src=SdrSpace(j);
             if(src==null||!new[]{"709","2020sdr"}.Contains(g.CmOut)||(g.CmIn!="auto"&&g.CmIn!=src))
                 return "Production colour management requires tagged progressive limited-range Rec.709 or Rec.2020 SDR (BT.709 transfer), matching input tags and explicit SDR output space.";
@@ -106,6 +125,7 @@ namespace FFmpegForge
         public static string Chain(Job j,ConvSettings s,out string error)
         {
             error=Check(j,s);if(error!=null||!Active(s))return null;
+            if(HdrManaged(j,s))return HdrManagedChain(j);
             if(Managed(s))return ManagedChain(j,s);
             var chain=ColorGrade.Chain(s.Grade,j,null,out error);
             if(error!=null)return null;

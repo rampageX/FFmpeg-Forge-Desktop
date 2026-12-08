@@ -2354,7 +2354,7 @@ namespace FFmpegForge
                     }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
                     catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
                 }
-                bool hdrStudio=HdrStudioProduction.Active(job,s);
+                bool hdrStudio=HdrStudioProduction.NeedsScan(job,s);
                 if(hdrStudio){
                     try{
                         UI(()=>statusLbl.Text="Scanning HDR source metadata — "+Path.GetFileName(job.Path));
@@ -2382,6 +2382,10 @@ namespace FFmpegForge
                 }
                 bool srcHasPicture = job.Kind == MediaKind.Video || job.Kind == MediaKind.Image || CommandBuilder.IsAnimatedImageSource(job);
                 bool pv = usePreview && srcHasPicture && s.Format.Kind == MediaKind.Video;
+                if(pv&&ColorProduction.HdrManaged(job,s)){
+                    pv=false;
+                    UI(()=>Log("   Live encoding preview disabled for HDR tone mapping (avoid applying an HDR display transform twice). Color Studio still preview remains available.",Theme.Muted));
+                }
                 // HDR display conversion is preview-only. If the selected FFmpeg lacks its
                 // filters, skip preview rather than failing an RTX/AI export pipeline.
                 if (pv && (job.IsHdr || s.SdrHdr > 0 || s.RtxHdr) &&
@@ -2757,9 +2761,9 @@ namespace FFmpegForge
                         if(code==0){
                             string verified;
                             if(hdrStudio){
-                                UI(()=>statusLbl.Text="Verifying output HDR signal — "+Path.GetFileName(job.Path));
+                                UI(()=>statusLbl.Text="Verifying HDR processing output — "+Path.GetFileName(job.Path));
                                 HdrStudioProduction.Verify(job,s,outPath,()=>cancelRequested);
-                                verified="HDR signal, bit depth, metadata gate and frame count";
+                                verified=ColorProduction.HdrManaged(job,s)?"SDR Rec.709 signal, 10-bit, metadata gate and frame count":"HDR signal, bit depth, metadata gate and frame count";
                             }else if(stabStudio){
                                 UI(()=>statusLbl.Text="Verifying stabilised output — "+Path.GetFileName(job.Path));
                                 StabilizationProduction.Verify(job,s,outPath,()=>cancelRequested);

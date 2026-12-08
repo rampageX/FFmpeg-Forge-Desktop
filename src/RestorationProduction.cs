@@ -138,6 +138,7 @@ namespace FFmpegForge
     public static class HdrStudioProduction
     {
         public static bool Active(Job j,ConvSettings s){return j.IsHdr&&RestorationProduction.Active(s);}
+        public static bool NeedsScan(Job j,ConvSettings s){return Active(j,s)||ColorProduction.HdrManaged(j,s);}
         public static bool Tagged(Job j){return j.Probed&&j.IsHdr&&j.PixFmt=="yuv420p10le"&&j.FieldOrder=="progressive"&&j.ColorPrimaries=="bt2020"&&j.ColorSpace=="bt2020nc"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg");}
         static void Need(bool b,string reason){if(!b)throw new InvalidOperationException(reason);}
         public static string Check(Job j,ConvSettings s)
@@ -152,13 +153,13 @@ namespace FFmpegForge
         }
         public static string Prepared(Job j,ConvSettings s)
         {
-            if(!Active(j,s))return null;
+            if(!NeedsScan(j,s))return null;
             var f=new FileInfo(j.Path);
-            return f.Exists&&s.HdrStudioPath==j.Path&&s.HdrStudioSize==f.Length&&s.HdrStudioWrite==f.LastWriteTimeUtc?null:"HDR restoration requires a fresh source metadata scan. Start conversion first.";
+            return f.Exists&&s.HdrStudioPath==j.Path&&s.HdrStudioSize==f.Length&&s.HdrStudioWrite==f.LastWriteTimeUtc&&s.HdrStudioFrames>0?null:"HDR processing requires a fresh source metadata scan. Start conversion first.";
         }
         // Compact ffprobe output is streamed rather than retained in memory. All non-SEI
         // side data is rejected, including mastering display, CLL, HDR10+ and Dolby Vision.
-        static long Scan(string path,string transfer,Func<bool> cancel)
+        static long Scan(string path,string transfer,Func<bool> cancel,string primaries="bt2020",string matrix="bt2020nc")
         {
             Toolkit.CheckCancel(cancel);
             string ext=Formats.ExtOf(path);
@@ -190,7 +191,7 @@ namespace FFmpegForge
                     if(!frame&&!stream)return;
                     if(frame)frames++;else streams++;
                     var values=new HashSet<string>(line.Split('|'));
-                    if(problem==null&&(!values.Contains("pix_fmt=yuv420p10le")||!values.Contains("color_range=tv")||!values.Contains("color_space=bt2020nc")||!values.Contains("color_primaries=bt2020")||!values.Contains("color_transfer="+transfer)))
+                    if(problem==null&&(!values.Contains("pix_fmt=yuv420p10le")||!values.Contains("color_range=tv")||!values.Contains("color_space="+matrix)||!values.Contains("color_primaries="+primaries)||!values.Contains("color_transfer="+transfer)))
                         problem="HDR frame/stream tags or bit depth differ from the supported source signal.";
                 };
                 proc.ErrorDataReceived+=(sender,e)=>{if(!string.IsNullOrWhiteSpace(e.Data))error=true;};
@@ -207,8 +208,8 @@ namespace FFmpegForge
         public static void Prepare(Job j,ConvSettings s,Func<bool> cancel)
         {
             s.HdrStudioPath=null;s.HdrStudioFrames=0;
-            string why=RestorationProduction.Check(j,s);Need(why==null,why);
-            Need(Active(j,s),"HDR restoration is not active.");
+            string why=RestorationProduction.Check(j,s)??ColorProduction.Check(j,s);Need(why==null,why);
+            Need(NeedsScan(j,s),"HDR processing is not active.");
             var f=new FileInfo(j.Path);long size=f.Length;DateTime time=f.LastWriteTimeUtc;
             long count=Scan(j.Path,j.ColorTransfer,cancel);
             f.Refresh();Need(f.Exists&&f.Length==size&&f.LastWriteTimeUtc==time,"Source changed during HDR scan.");
@@ -218,8 +219,10 @@ namespace FFmpegForge
         {
             string reason=Prepared(source,s);Need(reason==null,reason);
             var j=Fx.Info(output);
-            Need(Tagged(j)&&j.ColorTransfer==source.ColorTransfer&&j.Width==source.Width&&j.Height==source.Height,"HDR output signal or dimensions changed.");
-            Need(Scan(output,source.ColorTransfer,cancel)==s.HdrStudioFrames,"HDR output frame count changed.");
+            bool mapped=ColorProduction.HdrManaged(source,s);
+            Need((mapped?ColorProduction.Tagged10(j):Tagged(j)&&j.ColorTransfer==source.ColorTransfer)&&j.Width==source.Width&&j.Height==source.Height,"HDR processing output signal or dimensions changed.");
+            long frames=mapped?Scan(output,"bt709",cancel,"bt709","bt709"):Scan(output,source.ColorTransfer,cancel);
+            Need(frames==s.HdrStudioFrames,"HDR processing output frame count changed.");
         }
     }
 }
