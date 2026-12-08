@@ -1,6 +1,6 @@
 # Forge Lite 3.0.0 — upstream 4.1 migration (preflight)
  
-Status: six isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
+Status: ten isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
  
 - Lite base: `4a585bd2c56bbb5115373767d30a829a03cd3fa0` (v2.3.5).
 - Owner-provided Source.zip SHA256: `8b3d4aa8329c7eba51f2f54477d1c4aafe481a0248586c326a1099c2b0663a1e`.
@@ -20,8 +20,12 @@ All runs below completed successfully on the isolated migration branch. These ar
 | 4 | [47848395358](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47848395358) | HDR tools construction and raw HEVC rewrite guard |
 | 5 | [47851419817](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47851419817) | Restoration UI and actual FFmpeg DVD/temporal spot previews |
 | 6 | [47953335580](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47953335580) | Conventional Audio Lab UI, actual PCM/FFT analysis, four WAV export configurations and spectrogram |
+| 7 | [47953797634](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47953797634), [47955746130](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47955746130) | AutoPilot SDR diagnostics, restoration handoff, field-order regression and cancellation |
+| 8 | [47955607163](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47955607163) | Pipeline graph model/editor, strict imports, cycle guard |
+| 9 | [47958451800](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47958451800) | Bounded actual SDR multi-output Pipeline encoding, conditional routing, audio/video filters, trim, deinterlace, protection and failure cleanup |
+| 10 | [47959173591](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47959173591) | Toolbox UI, actual crop/scene/silence measurements, chapter list and technical inventory JSON |
 
-All six runs also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
+All ten batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
 ### Outstanding gates
 
@@ -30,7 +34,9 @@ All six runs also passed existing STA regressions and committed validated source
 - HDR tools: actual metadata operations require external utilities and functional fixtures; container rewriting remains disabled pending packet timestamp and track preservation.
 - Loudness: production still uses existing single-pass normalization. Before enabling measured two-pass mode, match the actual selected stream, trim and preceding audio filters, handle cancellation and failed measurements, and verify output loudness. FFmpeg linear mode can fall back to dynamic mode when constraints cannot be met; do not promise unconditional linear correction.
 - Audio Lab: independent first-track float WAV export only; WPE, audition and main conversion integration remain pending. Initial CI failed on a PowerShell reflection parameter type; corrected test passed on run 47953335580, source commit 4ab6ade41696a556a5d350963a076630f95fad7c.
-- AutoPilot, Pipeline, Toolbox and remaining workflow/UI integration are pending. AutoPilot diagnostic/preview-only migration script is staged, not yet verified.
+- AutoPilot: SDR diagnostics and repair preview only; automatic conversion integration, HDR/high-bit-depth and stabilization remain gated. Field-order regression fixed multiple idet summaries (47955746130).
+- Pipeline: local SDR 8-bit yuv420p, single video plus optional mono/stereo audio, MP4/MKV outputs. Each output is separately decoded/encoded. Shared decode, cache, QTGMC, LUT/color/restoration execution, script nodes, advanced formats, HDR, multitrack preservation and CLI remain pending. FLAC block sizing after loudnorm fixed in successful run 47958451800; hardware encode still requires owner validation.
+- Toolbox: read-only crop suggestions, scene/silence CSV, chapter JSON, technical inventory JSON. Actual media editing, EDL/sheets, QC measurements/compliance, advanced tools, network/CLI and remaining workflow/UI are pending.
 - No owner acceptance or release yet.
 
 ## Scope
