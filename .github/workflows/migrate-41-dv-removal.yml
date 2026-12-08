@@ -217,8 +217,78 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke compile failed' }
           & dist/HdrPlusSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke failed' }
+      - name: Actual Dolby Vision analysis, extraction and raw removal
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $dv = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter dovi_tool.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'DV (stage35) & tests'
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Security.Cryptography;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class HdrRawSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static object Call(HdrToolsForm f,string name,params object[] args){
+                  try{return typeof(HdrToolsForm).GetMethod(name,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(f,args);}
+                  catch(TargetInvocationException e){throw e.InnerException;}
+              }
+              static void Set(HdrToolsForm f,string name,object value){typeof(HdrToolsForm).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).SetValue(f,value);}
+              static string Hash(string p){using(var s=File.OpenRead(p))using(var h=SHA256.Create())return Convert.ToBase64String(h.ComputeHash(s));}
+              static string Pixel(string p){return Fx.Capture("-v error -xerror -f hevc -i "+Fx.Q(p)+" -map 0:v:0 -c:v rawvideo -pix_fmt yuv420p10le -fps_mode passthrough -f hash -hash sha256 pipe:1").Trim();}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid operation accepted");}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string root=args[1],raw=Path.Combine(root,"injected.hevc"),mkv=Path.Combine(root,"source.mkv"),baseLayer=Path.Combine(root,"base.hevc");
+                  string rawRpu=Path.Combine(root,"injected (RPU).bin"),mkvRpu=Path.Combine(root,"source (RPU).bin"),removed=Path.Combine(root,"injected (no DV).hevc");
+                  string work=Path.Combine(root,"raw-work");Directory.CreateDirectory(work);
+                  string original=Hash(raw),originalMkv=Hash(mkv);
+                  Check(Hdr.DoviTool!=null,"dovi_tool discovery failed");
+                  Console.WriteLine("dovi_tool: "+Hdr.DoviTool);
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new HdrToolsForm(raw)){
+                      f.Show();Application.DoEvents();Set(f,"operationDir",work);
+                      Call(f,"DvExtract",raw);Call(f,"DvExtract",mkv);
+                      Check(File.Exists(rawRpu)&&File.Exists(mkvRpu)&&Hash(rawRpu)==Hash(mkvRpu),"Raw/container RPU mismatch");
+                      Call(f,"DvInfo",raw);
+                      var plot=(PictureBox)typeof(HdrToolsForm).GetField("plot",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(f);
+                      Check(plot.Image!=null&&plot.Image.Width>0,"Actual DV plot missing");
+                      Call(f,"DvRewrite",raw,"remove","no DV");
+                      Check(File.Exists(removed),"Raw removal output missing");
+                      string p=Pixel(baseLayer);
+                      Check(p.StartsWith("SHA256=")&&p==Pixel(raw)&&p==Pixel(removed),"Decoded base layer changed");
+                      string metadata=Fx.Probe("-f hevc -select_streams v:0 -read_intervals 0%+0.1 -show_frames -show_entries frame_side_data -of json "+Fx.Q(removed));
+                      Check(metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata")&&!metadata.Contains("Dolby Vision")&&!metadata.Contains("DOVI"),"Raw HDR metadata changed");
+                      Check(original==Hash(raw)&&originalMkv==Hash(mkv),"Source modified");
+                      Reject(()=>Call(f,"DvExtract",baseLayer));
+                      Check(!File.Exists(Path.Combine(root,"base (RPU).bin")),"Empty RPU published");
+                      string blocked=Path.Combine(root,"blocked.bin");File.WriteAllText(blocked,"keep");
+                      try{Call(f,"Publish",rawRpu,blocked);throw new Exception("Overwrite accepted");}catch(IOException){}
+                      Check(File.ReadAllText(blocked)=="keep","Existing output modified");
+                      Set(f,"cancel",true);string cancelled=Path.Combine(root,"cancelled.bin");
+                      try{Call(f,"Publish",rawRpu,cancelled);throw new Exception("Cancellation accepted");}catch(OperationCanceledException){}
+                      Check(!File.Exists(cancelled)&&!Directory.GetFiles(root,".forge-hdr-*.tmp").Any(),"Partial output leaked");
+                      Set(f,"cancel",false);f.Close();
+                  }
+                  Directory.Delete(work,true);
+                  Console.WriteLine("PASS: real RPU extraction raw/MKV, analysis and plot, raw removal pixel/static HDR preservation, source/overwrite/cancellation gates");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP HdrRawSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/HdrRawSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'HDR raw smoke compile failed' }
+          & dist/HdrRawSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'HDR raw smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage36-hdr-removal
+          name: forge41-stage37-hdr-tools
           path: dist/FFmpegForge.exe
           if-no-files-found: error
