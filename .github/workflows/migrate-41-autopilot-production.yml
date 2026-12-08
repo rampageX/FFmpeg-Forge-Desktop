@@ -1,0 +1,135 @@
+name: Forge Lite 4.1 migration - AutoPilot source-bound production
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/AutoPilot.cs','src/Engine.cs','src/MainForm.cs','.github/workflows/migrate-41-autopilot-production.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-autopilot-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual AutoPilot diagnosis, source binding and main encode
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'AutoPilot (stage32) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class AutoPilotSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac"};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);return c;}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);int rc=Runner.Run(Runner.FFmpeg,c,d,p=>{},Console.WriteLine,()=>false,out e);Check(rc==0&&File.Exists(o),e);}
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              static void Fixture(string path,bool fields){
+                  string e;
+                  string vf=(fields?"tinterlace=mode=interleave_top,":"")+"noise=alls=25:allf=t+u,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+                  int rc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate="+(fields?"50":"25")+":duration=4")+" -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=4")+" -map 0:v -map 1:a -vf "+Fx.Q(vf)+" -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order "+(fields?"tt":"progressive")+" -c:a pcm_s16le "+Fx.Q(path),4,null,null,()=>false,out e);Check(rc==0,e);
+              }
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"noise & source.mkv"),other=Path.Combine(dir,"other.mkv"),o=Path.Combine(dir,"repaired.mkv"),b=Path.Combine(dir,"baseline.mkv"),why;
+                  Fixture(input,false);File.Copy(input,other);
+                  var j=Fx.Info(input);var j2=Fx.Info(other);var s=S();var report=AutoPilot.Analyze(j,Console.WriteLine,()=>false);
+                  Check(report!=null&&report.Error==null&&report.Complete&&report.SourceSize>0&&!report.Interlaced,"Progressive diagnostics: "+(report==null?"cancelled":report.Error));
+                  Check(report.Raw.Contains("sigma=")&&!report.Raw.Contains("NaN"),"Missing measurements");
+                  Check(AutoPilot.Analyze(j,Console.WriteLine,()=>true)==null,"Cancelled diagnostic accepted");
+                  var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
+                  Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");
+                  reviewed.Repair=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Unsupported repair silently skipped");reviewed.Repair=false;
+                  reviewed.Stabilize=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Automatic stabilisation accepted");reviewed.Stabilize=false;
+                  reviewed.AutoDeint=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Progressive deinterlace mismatch accepted");reviewed.AutoDeint=false;
+                  var plan=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(plan!=null,why);j.AutoPilotRepair=plan;
+                  reviewed.Denoise=false;reviewed.Deband=false;
+                  var resolved=AutoPilotProduction.ForJob(j,s,out why);Check(resolved!=null&&resolved.Restore.Denoise&&resolved.Restore.Deband&&s.Restore==null,"Repair snapshot leaked");
+                  var untouched=AutoPilotProduction.ForJob(j2,s,out why);Check(untouched!=null&&untouched.Restore==null,"Repair leaked to another queue entry");
+                  string cmd=Build(j,resolved,o);Check(cmd.Contains("hqdn3d=")&&cmd.Contains("deband=")&&!cmd.Contains("bwdif="),"Wrong production repair chain");
+                  Run(j,resolved,o);Run(j,untouched,b);
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")!=Hash(b,"0:v:0","-an -c:v rawvideo"),"AutoPilot repair no effect");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")==Hash(b,"0:a:0","-vn -c:a pcm_s16le"),"AutoPilot changed audio");
+                  Check(Fx.Info(o).Width==j.Width&&Fx.Info(o).Height==j.Height&&Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o)).Contains("nb_read_frames=100"),"AutoPilot dimensions/count");
+                  s.Restore=new RestoreSettings{Enabled=true,Deflicker=true,AutoDeint=false};
+                  Check(AutoPilotProduction.ForJob(j,s,out why).Restore.Denoise&&!AutoPilotProduction.ForJob(j,s,out why).Restore.Deflicker&&AutoPilotProduction.ForJob(j2,s,out why).Restore.Deflicker,"Global restoration override isolation");
+                  s.VCodec="copy";Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Copy accepted");s.VCodec="ffv1";
+                  s.KeepVideo=true;Check(AutoPilotProduction.ForJob(j,s,out why)==null,"KeepVideo accepted");s.KeepVideo=false;
+                  s.SeqExport=1;Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Sequence accepted");s.SeqExport=0;
+                  File.SetLastWriteTimeUtc(input,File.GetLastWriteTimeUtc(input).AddMinutes(-2));
+                  Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Stale source plan accepted");
+                  j.AutoPilotRepair=null;Check(AutoPilotProduction.ForJob(j,s,out why).Restore.Deflicker,"Clear plan failed");
+                  string inter=Path.Combine(dir,"interlaced.mkv"),io=Path.Combine(dir,"interlaced fixed.mkv");Fixture(inter,true);
+                  var ij=Fx.Info(inter);Check(ij.IsInterlaced,"Interlace fixture tags");
+                  var ir=AutoPilot.Analyze(ij,Console.WriteLine,()=>false);Check(ir!=null&&ir.Complete&&ir.Interlaced,"Interlace diagnosis failed: "+(ir==null?"cancelled":ir.Error));
+                  s=S();ij.AutoPilotRepair=AutoPilotProduction.Create(ij,ir,new RestoreSettings{Enabled=true,AutoDeint=true},s,out why);Check(ij.AutoPilotRepair!=null,why);
+                  var de=AutoPilotProduction.ForJob(ij,s,out why);Check(de!=null&&Build(ij,de,io).Contains("bwdif=mode=send_frame"),"Same-rate bwdif not selected");
+                  Run(ij,de,io);Check(Fx.Info(io).FieldOrder=="progressive"&&Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(io)).Contains("nb_read_frames=100"),"Deinterlace output field order/count");
+                  Check(Hash(io,"0:a:0","-vn -c:a pcm_s16le")==Hash(inter,"0:a:0","-vn -c:a pcm_s16le"),"Deinterlace changed audio");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new AutoPilotForm(new Job{Path=Path.Combine(dir,"missing.mkv")})){
+                      f.Show();Application.DoEvents();
+                      var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                      typeof(AutoPilotForm).GetMethod("Show",flags).Invoke(f,new object[]{ir});
+                      typeof(AutoPilotForm).GetMethod("Collect",flags).Invoke(f,new object[0]);
+                      Check(f.Report.Restore.AutoDeint&&!f.Report.Restore.Stabilize,"Unsafe UI handoff");f.Close();
+                  }
+                  Console.WriteLine("PASS: actual sampled SDR analysis, source-bound reviewed plan and bwdif/repair encodes, no global leakage, stale source and route refusals, audio and frame count, STA handoff");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'AutoPilotSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/AutoPilotSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke compile failed' }
+          & dist/AutoPilotSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage32-autopilot
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error

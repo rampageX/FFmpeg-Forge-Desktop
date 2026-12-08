@@ -17,6 +17,9 @@ namespace FFmpegForge
     public class AutoPilotReport
     {
         public string File, Specs, Error;
+        public long SourceSize;
+        public DateTime SourceWrite;
+        public bool Complete;
         public int Noise, Blur, Compression, Instability, Color, Flicker;
         public bool Interlaced, Mono;
         public string SourceGuess = "custom", Notes = "", Raw = "";
@@ -145,6 +148,8 @@ namespace FFmpegForge
             var r = new AutoPilotReport { File = job.Path };
             try
             {
+                if (!File.Exists(job.Path)||!Path.IsPathRooted(job.Path)) { r.Error="AutoPilot requires a local source file.";return r; }
+                var source=new FileInfo(job.Path);r.SourceSize=source.Length;r.SourceWrite=source.LastWriteTimeUtc;
                 if (!job.Probed) Runner.Probe(job);
                 if (!job.HasVideo || job.Width <= 0 || job.Height <= 0) { r.Error = "This file has no video picture."; return r; }
                 if (job.IsHdr || job.Is10Bit) { r.Error = "Current diagnostic thresholds are calibrated for 8-bit SDR. HDR / high bit depth not enabled."; return r; }
@@ -231,6 +236,8 @@ namespace FFmpegForge
                 if (jit.Count > 0) r.Instability = Clamp(jit.Average() * 25);
 
                 Recommend(job, r);
+                source.Refresh();if(!source.Exists||source.Length!=r.SourceSize||source.LastWriteTimeUtc!=r.SourceWrite)throw new InvalidOperationException("Source changed during diagnostics.");
+                r.Complete=true;
             }
             catch (OperationCanceledException) { return null; }
             catch (Exception ex) { r.Error = ex.Message; }
@@ -273,6 +280,56 @@ namespace FFmpegForge
             r.Notes = (r.Interlaced ? "Interlaced source" : "Progressive source") + (r.Mono ? ", black & white" : "") +
                       (r.Noise >= 60 ? ", heavy noise" : r.Noise >= 35 ? ", noticeable noise" : "") + (r.Compression >= 60 ? ", strong compression" : "") +
                       (r.Instability >= 50 ? ", shaky" : "") + (r.Flicker >= 40 ? ", flicker" : "");
+        }
+    }
+
+    // A confirmed plan applies to one source only; ordinary global restoration
+    // settings remain unchanged for every other queue entry.
+    public sealed class AutoPilotPlan
+    {
+        readonly string path;readonly long size;readonly DateTime write;
+        readonly RestoreSettings restore;
+        internal AutoPilotPlan(AutoPilotReport r,RestoreSettings settings){path=r.File;size=r.SourceSize;write=r.SourceWrite;restore=settings.Clone();}
+        public string Summary {get{return (restore.AutoDeint?"deinterlace; ":"")+restore.Summary();}}
+        internal bool Matches(Job j){
+            if(j==null||!string.Equals(path,j.Path,StringComparison.OrdinalIgnoreCase))return false;
+            try{var f=new FileInfo(j.Path);return f.Exists&&f.Length==size&&f.LastWriteTimeUtc==write;}catch{return false;}
+        }
+        internal RestoreSettings Settings(){return restore.Clone();}
+    }
+    public static class AutoPilotProduction
+    {
+        static string Validate(Job j,ConvSettings s)
+        {
+            if(j==null||!j.Probed||j.Kind!=MediaKind.Video||!j.HasVideo||j.IsHdr||j.PixFmt!="yuv420p"||
+                !(j.FieldOrder=="progressive"||j.IsInterlaced)||j.ColorTransfer=="smpte2084"||j.ColorTransfer=="arib-std-b67")
+                return "AutoPilot production requires probed 8-bit SDR yuv420p with known field order.";
+            if(s.Format==null||s.SeqExport!=0||s.KeepVideo||s.Restore==null||!s.Restore.Enabled)
+                return "AutoPilot requires a real video encode with enabled restoration.";
+            if(s.Restore.AutoDeint!=j.IsInterlaced)
+                return "Selected deinterlace must agree with source field-order metadata; resolve ambiguous field order manually.";
+            if(!s.Restore.AnyFfmpeg&&!s.Restore.AutoDeint)return "No production repair is selected.";
+            if(s.Restore.Stabilize)return "AutoPilot stabilisation remains a separate manual two-pass workflow.";
+            return RestorationProduction.Check(j,s)??ColorProduction.Check(j,s)??AudioLabProduction.Check(j,s)??LoudnessProduction.Check(j,s);
+        }
+        public static AutoPilotPlan Create(Job j,AutoPilotReport report,RestoreSettings reviewed,ConvSettings current,out string error){
+            error=null;
+            if(report==null||!report.Complete||!string.IsNullOrEmpty(report.Error)||reviewed==null||current==null){error="A complete source diagnosis and reviewed repair selection are required.";return null;}
+            var plan=new AutoPilotPlan(report,reviewed);
+            if(!plan.Matches(j)){error="The diagnosed source changed; analyse it again.";return null;}
+            if(report.Interlaced!=j.IsInterlaced){error="Sampled interlace votes disagree with source metadata; resolve field order manually.";return null;}
+            var candidate=current.Clone();candidate.Restore=plan.Settings();
+            error=Validate(j,candidate);
+            return error==null?plan:null;
+        }
+        public static ConvSettings ForJob(Job j,ConvSettings current,out string error){
+            error=null;var s=current.Clone();
+            var plan=j.AutoPilotRepair;
+            if(plan==null)return s;
+            if(!plan.Matches(j)){error="AutoPilot source changed; clear the plan or analyse again.";return null;}
+            s.Restore=plan.Settings();
+            error=Validate(j,s);
+            return error==null?s:null;
         }
     }
 
@@ -336,7 +393,7 @@ namespace FFmpegForge
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            if (!File.Exists(job.Path)) return;
+            if (!File.Exists(job.Path)) { status.Text="Source file is missing.";return; }
             new Thread(() =>
             {
                 var r = AutoPilot.Analyze(job, t => { try { BeginInvoke((Action)(() => status.Text = t)); } catch { } }, () => cancel);

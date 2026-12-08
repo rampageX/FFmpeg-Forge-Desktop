@@ -1100,18 +1100,27 @@ namespace FFmpegForge
                 if (!ReadyForLiteTool()) return;
                 using (var f = new PipelineStudioForm(null,liteGrades)) f.ShowDialog(this);
             });
-            m.Items.Add("Forge AutoPilot (diagnostics)…", null, (s, e) =>
+            m.Items.Add("Forge AutoPilot (diagnostics / source repair)…", null, (s, e) =>
             {
-                if (!ReadyForLiteTool()) return;
+                if (running||!ReadyForLiteTool()) return;
                 var j = SelectedJob();
                 if (j == null || j.Kind != MediaKind.Video || !File.Exists(j.Path)) return;
                 using (var f = new AutoPilotForm(j))
                 {
                     if (f.ShowDialog(this) != DialogResult.OK || f.Report == null || f.Report.Error != null) return;
                     using (var preview = new RestorationStudioForm(j.Path, f.Report.Restore.Clone()))
-                        if (preview.ShowDialog(this) == DialogResult.OK) { liteRestore = preview.Result.Clone(); Log("Restoration enabled: "+liteRestore.Summary(),Theme.Accent1); }
+                    {
+                        if(preview.ShowDialog(this)!=DialogResult.OK)return;
+                        string reason;var plan=AutoPilotProduction.Create(j,f.Report,preview.Result,Snapshot(),out reason);
+                        if(plan==null){MessageBox.Show(this,reason,"AutoPilot — repair not applied",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged. Conversion will not start automatically.","AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                        j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);
+                    }
                 }
             });
+            var clearAutoPilot=new ToolStripMenuItem("Clear selected file AutoPilot repair"){Enabled=!running&&SelectedJob()!=null&&SelectedJob().AutoPilotRepair!=null};
+            clearAutoPilot.Click+=(s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.AutoPilotRepair=null;Log("AutoPilot source repair cleared: "+Path.GetFileName(j.Path),Theme.Muted);}};
+            m.Items.Add(clearAutoPilot);
             m.Items.Add("Restoration Studio…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
@@ -2229,8 +2238,9 @@ namespace FFmpegForge
         {
             var j = SelectedJob();
             if (j == null) { Log("Add a file first.", Theme.Accent1); return; }
-            var s = Snapshot();
-            double exp; string err;
+            string err;var s=AutoPilotProduction.ForJob(j,Snapshot(),out err);
+            if(s==null){Log("Impossible: "+err,Theme.Error);return;}
+            double exp;
             string exe, args;
             BuildJobCommand(j, s, MakeOutPath(j, s, IsSequence(j, s)), out exe, out args, out exp, out err);
             if (args == null) { Log("Impossible: " + err, Theme.Error); return; }
@@ -2271,6 +2281,7 @@ namespace FFmpegForge
             var targets = list.SelectedItems.Count > 1 ? list.SelectedItems.Cast<ListViewItem>() : list.Items.Cast<ListViewItem>();
             foreach (var it in targets) { var j = (Job)it.Tag; j.Status = StQueued; j.Progress = 0; j.Error = null; jobs.Add(j); }
             list.Invalidate();
+            foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null))Log("AutoPilot per-file override: "+Path.GetFileName(j.Path)+" — "+j.AutoPilotRepair.Summary,Theme.Accent1);
 
             running = true; cancelRequested = false;
             btnConvert.Enabled = false; btnCancel.Enabled = true;
@@ -2306,6 +2317,7 @@ namespace FFmpegForge
                 }
                 else seqKind = 0;
             }
+            var queueSettings=s;
             int ok = 0, fail = 0;
             var sw = Stopwatch.StartNew();
             for (int i = 0; i < jobs.Count; i++)
@@ -2314,6 +2326,8 @@ namespace FFmpegForge
                 var job = jobs[i];
                 int index = i;
                 if (!job.Probed && !string.IsNullOrEmpty(Runner.FFprobe)) Runner.Probe(job);
+                string autoError;s=AutoPilotProduction.ForJob(job,queueSettings,out autoError);
+                if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ AutoPilot: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
 
                 bool seq = IsSequence(job, s);
                 string outPath = MakeOutPath(job, s, seq);
