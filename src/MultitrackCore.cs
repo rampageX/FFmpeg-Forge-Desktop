@@ -211,7 +211,10 @@ namespace FFmpegForge
                             string local="(t*"+fps+"-"+clip.Start+")";
                             place="x='(main_w-overlay_w)/2+("+MtAnimation.Expr(clip,2,local)+")':y='(main_h-overlay_h)/2+("+MtAnimation.Expr(clip,3,local)+")':eval=frame:";
                         }
-                        graph.Append("[base"+k+"]["+lab+"]overlay="+place+"eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start-0.5)/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")'[base"+(k+1)+"];");k++;
+                        // Even a zero-alpha YUV overlay can round chroma by one code value.
+                        // Bypass the overlay entirely at zero opacity.
+                        string opacityGate=MtAnimation.Has(clip,0)?"*gte("+MtAnimation.Expr(clip,0,"(t*"+fps+"-"+clip.Start+")")+",1/255)":"";
+                        graph.Append("[base"+k+"]["+lab+"]overlay="+place+"eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start-0.5)/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")"+opacityGate+"'[base"+(k+1)+"];");k++;
                     }
                     for(int n=1;n<clips.Count;n++){
                         var clip=clips[n];if(clip.Transition==0)continue;var prev=clips[n-1];int len=clip.Overlap;string lab="tr"+serial++;
