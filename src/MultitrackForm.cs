@@ -300,7 +300,7 @@ namespace FFmpegForge
                 var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=2,RowCount=6};
                 table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
                 var kind=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text,Dock=DockStyle.Fill};kind.Items.AddRange(MtProject.TransitionNames);kind.SelectedIndex=c.Transition;
-                var overlap=Numeric(0,project.Fps*10,c.Overlap),fi=Numeric(0,c.Length,c.FadeIn),fo=Numeric(0,c.Length,c.FadeOut);
+                DarkNumeric overlap=Numeric(0,project.Fps*10,c.Overlap),fi=Numeric(0,c.Length,c.FadeIn),fo=Numeric(0,c.Length,c.FadeOut);
                 var controls=new Control[]{kind,overlap,fi,fo};var names=new[]{"Transition from preceding clip","Overlap (frames)","Fade in from black (frames)","Fade out to black (frames)"};
                 for(int i=0;i<4;i++){table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));table.Controls.Add(new Label{Text=names[i],Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=Theme.Muted},0,i);controls[i].Dock=DockStyle.Fill;table.Controls.Add(controls[i],1,i);}
                 var hint=new Label{Text="Overlap repositions this clip. Audio gains remain explicit; no automatic audio crossfade.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,4);table.SetColumnSpan(hint,2);
