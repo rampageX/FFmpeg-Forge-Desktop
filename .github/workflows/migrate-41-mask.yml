@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - graphic mask
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/GraphicMask.cs','src/MaskEditorForm.cs','.github/workflows/migrate-41-mask.yml']
+    paths: ['src/GraphicMask.cs','src/MaskEditorForm.cs','src/MulticamDelivery.cs','.github/workflows/migrate-41-mask.yml']
   workflow_dispatch:
 
 permissions:
@@ -110,6 +110,12 @@ jobs:
                               Check(Fx.Run("-xerror -i "+Fx.Q(output)+" -map 0:v:0 -vf "+Fx.Q("select='eq(n,10)'")+" -frames:v 1 -c:v png "+Fx.Q(reference),0,null,null,()=>false,out err)==0,"Preview reference decode");
                               using(var b=new Bitmap(reference))for(int y=0;y<h;y++)for(int x=0;x<w;x++)Check(b.GetPixel(x,y)==pv.GetPixel(x,y),"Preview differs from export");
                           }
+                      }
+                      for(int track=0;track<2;track++){
+                          string origPcm=Path.Combine(dir,"source-"+mode+"-"+track+".pcm"),outPcm=Path.Combine(dir,"result-"+mode+"-"+track+".pcm");
+                          var pcm1=Raw(src,"-map 0:a:"+track+" -c:a pcm_s16le -f s16le",origPcm);
+                          var pcm2=Raw(output,"-map 0:a:"+track+" -c:a pcm_s16le -f s16le",outPcm);
+                          Check(pcm1.Length==96000&&pcm1.SequenceEqual(pcm2),"Decoded audio differs: "+mode+" track "+track);
                       }
                       Console.WriteLine("PASS effect "+GraphicMask.Effects[mode]+" exact unselected samples and verified audio");
                   }
