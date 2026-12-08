@@ -143,7 +143,24 @@ jobs:
           & $csc /nologo /target:exe /out:dist/MaskSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
           if($LASTEXITCODE -ne 0){throw 'Mask smoke compile failed'}
           & dist/MaskSmoke.exe $ff.FullName $root
-          if($LASTEXITCODE -ne 0){throw 'Mask smoke failed'}
+          if($LASTEXITCODE -ne 0){
+            $mask=Join-Path $root 'diagnostic.yuv'
+            $src=Join-Path $root 'source.mkv'
+            $dst=Join-Path $root 'diagnostic.mkv'
+            [IO.File]::WriteAllBytes($mask,(New-Object byte[] 23040))
+            $graph="[0:v:0]split[orig][fx];[fx]gblur=sigma=28,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[processed];[orig][processed][1:v:0]maskedmerge=enable='gte(n,5)*lt(n,15)',setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[out]"
+            & $ff.FullName -v error -xerror -protocol_whitelist file -copyts -f matroska -noautorotate -i $src -f rawvideo -pixel_format yuv420p -video_size 160x96 -framerate 25 -i $mask -filter_complex_threads 1 -filter_complex $graph -map '[out]' -map '0:a?' -c:a copy -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -map_metadata 0 -map_chapters -1 -avoid_negative_ts disabled $dst
+            $probe=Join-Path $ff.DirectoryName 'ffprobe.exe'
+            if(Test-Path $dst){
+              foreach($i in 0,1){
+                $before=@(& $probe -v error -select_streams "a:$i" -show_packets -show_data_hash sha256 -show_entries 'packet=stream_index,pts,dts,duration,size,flags,data_hash' -of 'compact=p=0:nk=0' $src)
+                $after=@(& $probe -v error -select_streams "a:$i" -show_packets -show_data_hash sha256 -show_entries 'packet=stream_index,pts,dts,duration,size,flags,data_hash' -of 'compact=p=0:nk=0' $dst)
+                "Track $i before $($before.Count) after $($after.Count)"
+                Compare-Object $before $after | Format-List
+              }
+            }
+            throw 'Mask smoke failed'
+          }
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
