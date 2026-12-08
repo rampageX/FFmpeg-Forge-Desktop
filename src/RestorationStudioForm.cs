@@ -123,7 +123,7 @@ namespace FFmpegForge
             var n = new List<string>();
             var r = Get();
             n.Add("Treatments: " + r.Summary() + ".");
-            n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Other treatments remain preview-only and block conversion rather than being silently skipped.");
+            n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Tagged progressive Rec.709 10-bit: denoise/deband only with HEVC/AV1/FFV1. 10-bit preview is not yet available. Unsupported combinations block conversion.");
             notes.Text = string.Join(" ", n.ToArray());
         }
 

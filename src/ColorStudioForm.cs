@@ -437,7 +437,7 @@ namespace FFmpegForge
             var gap1 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side }; var gap2 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
             foot.Controls.Add(status); foot.Controls.Add(bLut); foot.Controls.Add(gap2); foot.Controls.Add(bCancel); foot.Controls.Add(gap1); foot.Controls.Add(bOk);
             bOk.Click += (s, e) => {
-                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit, wheels, curves, HSL and compatible LUTs. ACES/OCIO and colour-space conversion remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). ACES/OCIO and colour-space conversion remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
                 if(answer==DialogResult.Cancel)return;
                 ApplyToConversion=answer==DialogResult.Yes;DialogResult=DialogResult.OK;Close();
             };

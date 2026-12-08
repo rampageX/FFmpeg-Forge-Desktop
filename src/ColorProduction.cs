@@ -9,6 +9,9 @@ namespace FFmpegForge
     {
         public static bool Active(ConvSettings s){return s.Grade!=null&&s.Grade.Enabled&&!s.Grade.IsNeutral;}
         static bool Between(double v,double lo,double hi){return v>=lo&&v<=hi;}
+        public static bool Tagged10(Job j){return j.PixFmt=="yuv420p10le"&&j.ColorSpace=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorPrimaries=="bt709"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg")&&j.FieldOrder=="progressive";}
+        public static bool Codec10(string key){return new[]{"h265","av1","nvh265","nvav1","ffv1"}.Contains(key);}
+        public static bool Keep10(Job j,ConvSettings s){return Tagged10(j)&&(Active(s)||RestorationProduction.Active(s));}
         static bool Curve(string text)
         {
             if(string.IsNullOrWhiteSpace(text))return true;
@@ -46,9 +49,11 @@ namespace FFmpegForge
                 !new[]{"h264","h265","av1","nvh264","nvh265","nvav1","ffv1"}.Contains(codec)||
                 (s.Format.Ext=="mp4"&&codec=="ffv1"))
                 return "Color Studio requires H.264/HEVC/AV1 MKV or MP4, or FFV1 MKV; no stream copy.";
-            if(j.IsHdr||j.Is10Bit||j.PixFmt!="yuv420p"||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||
+            if(j.IsHdr||(!Tagged10(j)&&j.PixFmt!="yuv420p")||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||
                 j.ColorPrimaries!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||s.SdrHdr>0)
-                return "Grade production currently requires explicitly tagged limited-range Rec.709 8-bit video.";
+                return "Grade production requires explicitly tagged limited-range Rec.709 8-bit or progressive 10-bit 4:2:0 video.";
+            if(Tagged10(j)&&(!Codec10(codec)||Math.Abs(g.Saturation-1)>1e-6||g.Hsl.Any(h=>h.Any(v=>Math.Abs(v)>1e-6))||g.HdrMaxCll!=0||g.HdrMaxFall!=0))
+                return "10-bit SDR grade requires HEVC/AV1/FFV1, wheels, curves or LUT only; HSL, saturation and HDR metadata are gated.";
             if(j.IsInterlaced&&!(RestorationProduction.Active(s)&&s.Restore.AutoDeint))
                 return "Deinterlace interlaced sources via the supported Restoration route first.";
             if(s.RtxActive||s.ScaleActive||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled)||
@@ -71,8 +76,7 @@ namespace FFmpegForge
             var chain=ColorGrade.Chain(s.Grade,j,null,out error);
             if(error!=null)return null;
             if(string.IsNullOrEmpty(chain)){error="Enabled non-neutral grade produced no filter chain.";return null;}
-            // Restore 4:2:0 8-bit for the established encoder route (including FFV1).
-            return chain+",format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+            return chain+",format="+(Tagged10(j)?"yuv420p10le":"yuv420p")+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
         }
     }
 }

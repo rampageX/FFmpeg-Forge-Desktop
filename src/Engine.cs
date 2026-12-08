@@ -314,8 +314,13 @@ namespace FFmpegForge
                             if (va.Contains("libx265")) va += " -x265-params hdr10=1:repeat-headers=1";
                         }
                         if (scaleChain != null && !s.RtxHdr) va = Scaling.Fidelity(s, va, ref vf, scaleVk);
+                        bool keep10=ColorProduction.Keep10(job,s);
+                        if(keep10){
+                            string pix=va.Contains("_nvenc")?"p010le":"yuv420p10le";
+                            va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
+                        }
                         post.Add(va);
-                        if(!string.IsNullOrEmpty(grade))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
+                        if(keep10||!string.IsNullOrEmpty(grade))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
                     }
                     needVideoMap = true;
                 }

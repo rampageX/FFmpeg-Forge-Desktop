@@ -1,0 +1,153 @@
+name: Forge Lite 4.1 migration - 10-bit SDR studio production
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/ColorProduction.cs','src/RestorationProduction.cs','src/Engine.cs','.github/workflows/migrate-41-studio-10bit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-studio-10bit
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual Color Studio main conversion and colour metadata
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Color (stage23) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (709).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Rec.709 fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class ColorProductionSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac"};}
+              static string Build(Job j,ConvSettings s,string o){double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);return cmd;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported grade accepted");}
+              static void Run(Job j,ConvSettings s,string o){
+                  double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);
+                  int ec=Runner.Run(Runner.FFmpeg,cmd,dur,p=>{},Console.WriteLine,()=>false,out err);Check(ec==0&&File.Exists(o),"Actual grade failed: "+err);
+              }
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"Source & (709).mkv");
+                  var j=Fx.Info(src);Check(j.Probed&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709","Fixture tags: "+j.PixFmt+" "+j.ColorSpace+" "+j.ColorRange+" "+j.ColorPrimaries+" "+j.ColorTransfer);
+                  var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),o=Path.Combine(dir,"grade.mkv");
+                  string plain=Build(j,s,baseline);
+                  s.Grade=new GradeSettings{Enabled=true};Check(Build(j,s,baseline)==plain,"Neutral grade changes command");
+                  s.Grade.Contrast=1.2;s.Grade.Enabled=false;Check(Build(j,s,baseline)==plain,"Disabled grade changes command");
+                  Run(j,s,baseline);
+                  s.Grade.Enabled=true;s.Grade.Wheels[0][0]=0.1;s.Grade.Temperature=0.2;s.Grade.Saturation=1.15;
+                  s.Grade.CurveM="0/0 0.5/0.6 1/1";s.Grade.Hsl[0][0]=15;s.Grade.Hsl[0][1]=0.1;
+                  string lut=Path.Combine(dir,"测试 & (LUT).cube");
+                  ColorGrade.WriteCube(lut,2,(r,g,b)=>new[]{r*0.8,g,b*0.9},"Test grade");
+                  s.Grade.Lut=lut;
+                  string cmd=Build(j,s,o);
+                  Check(cmd.Contains("lutrgb=")&&cmd.Contains("curves=")&&cmd.Contains("huesaturation=")&&cmd.Contains("lut3d="),"Missing grade stages");
+                  Run(j,s,o);var result=Fx.Info(o);
+                  Check(result.Probed&&result.PixFmt=="yuv420p"&&result.ColorRange=="tv"&&result.ColorSpace=="bt709"&&result.ColorPrimaries=="bt709"&&result.ColorTransfer=="bt709"&&result.HasAudio,"Output colour tags or audio");
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")!=Hash(baseline,"0:v:0","-an -c:v rawvideo"),"Grade has no effect");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")==Hash(baseline,"0:a:0","-vn -c:a pcm_s16le"),"Grade changed audio");
+                  var frames=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                  Check(frames.Contains("nb_read_frames=50"),"Grade changed frame count");
+                  s.Restore=new RestoreSettings{Enabled=true,Denoise=true,Grain=2};s.ResW=160;s.ResH=120;
+                  cmd=Build(j,s,o);Check(cmd.IndexOf("hqdn3d=")<cmd.IndexOf("lutrgb=")&&cmd.IndexOf("lutrgb=")<cmd.IndexOf("noise=c0s="),"Combined repair/grade/grain order");
+                  string combo=Path.Combine(dir,"combined.mkv");Run(j,s,combo);Check(Fx.Info(combo).Width==160&&Fx.Info(combo).Height==120,"Combined resize");
+                  s.Restore=null;s.ResW=s.ResH=0;
+                  s.Grade.MatchLut=Path.Combine(dir,"missing.cube");Reject(j,s,o);s.Grade.MatchLut=null;
+                  s.Grade.Lut=null;s.Grade.CurveM="0/0 0.5/0.6 0.4/1";Reject(j,s,o);s.Grade.CurveM="";
+                  s.Grade.CmOut="pq";Reject(j,s,o);s.Grade.CmOut="auto";
+                  s.Grade.Aces=1;Reject(j,s,o);s.Grade.Aces=0;
+                  s.Grade.OcioOn=true;Reject(j,s,o);s.Grade.OcioOn=false;
+                  s.VCodec="copy";Reject(j,s,o);s.VCodec="ffv1";
+                  s.KeepVideo=true;Reject(j,s,o);s.KeepVideo=false;
+                  s.FilterComplex="[0:v]null[vout]";Reject(j,s,o);s.FilterComplex="";
+                  j.ColorSpace="unknown";Reject(j,s,o);j.ColorSpace="bt709";
+                  j.ColorTransfer="smpte2084";Reject(j,s,o);j.ColorTransfer="bt709";
+                  s.VCodec="nvh265";Check(Build(j,s,o).Contains("-c:v hevc_nvenc"),"NVENC selection changed");
+                  var clone=s.Grade.Clone();clone.Wheels[0][0]=0.5;Check(s.Grade.Wheels[0][0]!=clone.Wheels[0][0],"Grade snapshot isolation");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ColorStudioForm(j,new[]{s.Grade,new GradeSettings(),new GradeSettings(),new GradeSettings()},0)){f.Show();Application.DoEvents();f.Close();}
+                  string hi=Path.Combine(dir,"Source 10bit.mkv"),why;
+                  int ec=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("format=yuv420p10le,geq=lum='64+mod(X+Y+N,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(hi),2,null,null,()=>false,out why);
+                  Check(ec==0,"10-bit fixture failed: "+why);var hj=Fx.Info(hi);Check(ColorProduction.Tagged10(hj),"10-bit tags missing: "+hj.PixFmt);
+                  var hs=S();hs.VCodec="ffv1";hs.Grade=new GradeSettings{Enabled=true,Contrast=1.05,Lut=lut};hs.Grade.Wheels[2][0]=0.03;hs.Grade.CurveM="0/0 0.5/0.52 1/1";
+                  string ho=Path.Combine(dir,"graded 10bit.mkv");
+                  string hc=Build(hj,hs,ho);Check(hc.Contains("format=yuv420p10le")&&hc.Contains("-pix_fmt yuv420p10le"),"10-bit grade command lost depth");
+                  Run(hj,hs,ho);Check(ColorProduction.Tagged10(Fx.Info(ho)),"10-bit grade output lost depth or tags");
+                  Check(Hash(ho,"0:a:0","-vn -c:a pcm_s16le")==Hash(hi,"0:a:0","-vn -c:a pcm_s16le"),"10-bit grade changed audio");
+                  hs.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deband=true};
+                  string hco=Path.Combine(dir,"restored graded 10bit.mkv");Run(hj,hs,hco);Check(ColorProduction.Tagged10(Fx.Info(hco)),"Combined 10-bit output metadata");
+                  Check(Hash(hco,"0:v:0","-an -c:v rawvideo")!=Hash(hi,"0:v:0","-an -c:v rawvideo"),"Combined 10-bit grade had no effect");
+                  hs.Grade=null;string hr=Path.Combine(dir,"restored 10bit.mkv");Run(hj,hs,hr);Check(ColorProduction.Tagged10(Fx.Info(hr)),"10-bit restore output metadata");
+                  hs.Restore.Deblock=true;Reject(hj,hs,hr);hs.Restore.Deblock=false;
+                  hs.Grade=new GradeSettings{Enabled=true,Saturation=1.2};Reject(hj,hs,hr);hs.Grade.Saturation=1;hs.Grade.Contrast=1.05;
+                  hs.VCodec="nvh264";Reject(hj,hs,hr);hs.VCodec="nvh265";Check(Build(hj,hs,hr).Contains("-pix_fmt p010le"),"10-bit NVENC selection");
+                  hs.VCodec="h265";string he=Path.Combine(dir,"encoded 10bit.mkv");Run(hj,hs,he);Check(ColorProduction.Tagged10(Fx.Info(he)),"HEVC 10-bit output metadata");
+                  hs.VCodec="ffv1";hj.ColorTransfer="smpte2084";Reject(hj,hs,hr);
+                  Console.WriteLine("PASS: previous color regressions plus actual 10-bit SDR FFV1 grade/restore/combined and HEVC, tagged outputs, original audio, no HSL/HDR/8-bit encoder fallthrough");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'ColorProductionSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/ColorProductionSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke compile failed' }
+          & dist/ColorProductionSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage23-studio-10bit
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
