@@ -262,6 +262,10 @@ namespace FFmpegForge
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
                     if(i.Channels>0) {
+                        // Recent FFmpeg may deliver a whole short loudnorm clip as one huge audio frame.
+                        // FLAC cannot encode a frame larger than its maximum block size. Resample first,
+                        // then bound frame size without padding the last frame or changing duration.
+                        if(fmt.ACodec=="flac") { r.A.Add("aresample="+i.Rate); r.A.Add("asetnsamples=n=4096:p=0"); }
                         if(r.A.Count>0)args+=" -af "+Fx.Q(string.Join(",",r.A.ToArray()));
                         args+=" "+CommandBuilder.AudioArgs(fmt.ACodec,n.Int("akbps",0))+" -ar "+i.Rate;
                     } else args+=" -an";
