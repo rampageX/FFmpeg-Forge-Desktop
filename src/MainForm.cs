@@ -1083,6 +1083,18 @@ namespace FFmpegForge
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Forge AutoPilot (diagnostics)…", null, (s, e) =>
+            {
+                if (!ReadyForLiteTool()) return;
+                var j = SelectedJob();
+                if (j == null || j.Kind != MediaKind.Video || !File.Exists(j.Path)) return;
+                using (var f = new AutoPilotForm(j))
+                {
+                    if (f.ShowDialog(this) != DialogResult.OK || f.Report == null || f.Report.Error != null) return;
+                    using (var preview = new RestorationStudioForm(j.Path, f.Report.Restore.Clone()))
+                        if (preview.ShowDialog(this) == DialogResult.OK) liteRestore = preview.Result.Clone();
+                }
+            });
             m.Items.Add("Restoration Studio (preview)…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
