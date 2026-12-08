@@ -1,6 +1,6 @@
 # Forge Lite 3.0.0 — upstream 4.1 migration (preflight)
  
-Status: ten isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
+Status: eleven isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
  
 - Lite base: `4a585bd2c56bbb5115373767d30a829a03cd3fa0` (v2.3.5).
 - Owner-provided Source.zip SHA256: `8b3d4aa8329c7eba51f2f54477d1c4aafe481a0248586c326a1099c2b0663a1e`.
@@ -24,8 +24,9 @@ All runs below completed successfully on the isolated migration branch. These ar
 | 8 | [47955607163](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47955607163) | Pipeline graph model/editor, strict imports, cycle guard |
 | 9 | [47958451800](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47958451800) | Bounded actual SDR multi-output Pipeline encoding, conditional routing, audio/video filters, trim, deinterlace, protection and failure cleanup |
 | 10 | [47959173591](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47959173591) | Toolbox UI, actual crop/scene/silence measurements, chapter list and technical inventory JSON |
+| 11 | [47960930929](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47960930929) | MKV chapter and common metadata editors, multi-audio/subtitle/attachment fixture, exact packet fingerprint and timestamp validation, output protection |
 
-All ten batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
+All eleven batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
 ### Outstanding gates
 
@@ -36,7 +37,7 @@ All ten batches also passed existing STA regressions and committed validated sou
 - Audio Lab: independent first-track float WAV export only; WPE, audition and main conversion integration remain pending. Initial CI failed on a PowerShell reflection parameter type; corrected test passed on run 47953335580, source commit 4ab6ade41696a556a5d350963a076630f95fad7c.
 - AutoPilot: SDR diagnostics and repair preview only; automatic conversion integration, HDR/high-bit-depth and stabilization remain gated. Field-order regression fixed multiple idet summaries (47955746130).
 - Pipeline: local SDR 8-bit yuv420p, single video plus optional mono/stereo audio, MP4/MKV outputs. Each output is separately decoded/encoded. Shared decode, cache, QTGMC, LUT/color/restoration execution, script nodes, advanced formats, HDR, multitrack preservation and CLI remain pending. FLAC block sizing after loudnorm fixed in successful run 47958451800; hardware encode still requires owner validation.
-- Toolbox: read-only crop suggestions, scene/silence CSV, chapter JSON, technical inventory JSON. Actual media editing, EDL/sheets, QC measurements/compliance, advanced tools, network/CLI and remaining workflow/UI are pending.
+- Toolbox: read-only crop suggestions, scene/silence CSV, chapter JSON, technical inventory JSON; MKV chapter and common global/track title/language editing via verified stream-copy output. Per-stream packet data hashes, PTS/DTS/duration/flags, attachment extradata hash, selected stream properties, dispositions and tags are checked before output is retained. The initial chapter-title escaping failure was fixed by passing titles via -metadata:c. MP4/MOV, advanced chapter editions/EBML properties, disposition editing, arbitrary tags, ExifTool, EDL/sheets, QC measurements/compliance, advanced tools, network/CLI and remaining workflow/UI are pending. No blanket bit-identical container guarantee.
 - No owner acceptance or release yet.
 
 ## Scope
