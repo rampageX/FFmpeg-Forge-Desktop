@@ -358,6 +358,11 @@ namespace FFmpegForge
                 .Add(TParam.Pick("kind","Codec",0,ToolkitMedia.ProxyKinds)).Add(TParam.Pick("h","Height",1,"360p","540p","720p","1080p")));
             l.Add(new TTool {Cat=M,No="EXR/DPX",Name="Professional image sequence",Desc="Tagged progressive Rec.709 8/10-bit video to linear RGB DPX 10-bit or OpenEXR float32. Full source frame order, timing manifest, no audio. No log DPX or scene-referred ACES.",Run=ProfessionalSequence.Export}
                 .Add(TParam.Pick("format","Image format",0,"DPX RGB 10-bit linear","OpenEXR RGB float32 linear")));
+            const string SY="Sync & editing";
+            l.Add(new TTool {Cat=SY,No="32",Name="Automatic audio / video sync",Desc="Camera MKV first, separate mono/stereo audio recording second. FFT onset correlation; reject ambiguous matches. Replace or add aligned FLAC, copy video without truncation. Constant offset only.",Input="multi",RunAll=AudioSync.Sync}
+                .Add(TParam.Pick("mode","Result",0,"Replace camera audio","Add as first track; keep camera audio")).Add(TParam.Num("win","Analysis window (s)",5,300,120,5)).Add(TParam.Num("lag","Maximum offset (s)",0.1,120,30,0.1,1)));
+            l.Add(new TTool {Cat=SY,No="33",Name="Multi-camera sync",Desc="Add 2-9 camera MKVs, reference first. Export verified offsets and confidence to CSV. Reject ambiguous or silent input; no drift correction. Trimmed copies and timeline integration not yet enabled.",Input="multi",RunAll=AudioSync.Multicam}
+                .Add(TParam.Num("win","Analysis window (s)",5,300,120,5)).Add(TParam.Num("lag","Maximum offset (s)",0.1,120,30,0.1,1)));
             l.Add(new TTool {Cat="Quality control",No="51",Name="Measured technical report",Desc="Full-file black/freeze/silence and loudness analysis. SDR 8-bit video, first audio track. Missing metrics explicitly marked.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,false)}
                 .Add(TParam.Pick("fmt","Format",2,"HTML","JSON","HTML + JSON")).Add(TParam.Bool("measure","Decode and measure",true)));
             l.Add(new TTool {Cat="Quality control",No="50",Name="Broadcast preset screening",Desc="Compare measured properties with upstream delivery presets. Not formal compliance certification; unsupported measurements remain incomplete.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,true)}
