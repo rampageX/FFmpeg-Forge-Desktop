@@ -346,6 +346,10 @@ namespace FFmpegForge
                 .Add(TParam.Num("n","Number of thumbnails",1,50,6)).Add(TParam.Num("w","Width (px)",160,3840,1280,16)).Add(TParam.Text("title","Optional title")));
             l.Add(new TTool {Cat=M,No="31",Name="Editing proxies",Desc="SDR editing copies in a Proxy folder; video and all audio tracks. No overwrite. Source timecode and subtitle preservation are not enabled.",Run=ToolkitMedia.Proxy}
                 .Add(TParam.Pick("kind","Codec",0,ToolkitMedia.ProxyKinds)).Add(TParam.Pick("h","Height",1,"360p","540p","720p","1080p")));
+            l.Add(new TTool {Cat="Quality control",No="51",Name="Measured technical report",Desc="Full-file black/freeze/silence and loudness analysis. SDR 8-bit video, first audio track. Missing metrics explicitly marked.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,false)}
+                .Add(TParam.Pick("fmt","Format",2,"HTML","JSON","HTML + JSON")).Add(TParam.Bool("measure","Decode and measure",true)));
+            l.Add(new TTool {Cat="Quality control",No="50",Name="Broadcast preset screening",Desc="Compare measured properties with upstream delivery presets. Not formal compliance certification; unsupported measurements remain incomplete.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,true)}
+                .Add(TParam.Pick("profile","Delivery preset",0,ToolkitQc.Profiles.Select(x=>x.Name).ToArray())));
             l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
             return l;
         }
