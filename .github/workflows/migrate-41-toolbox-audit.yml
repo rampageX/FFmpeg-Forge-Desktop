@@ -41,11 +41,10 @@ jobs:
           $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/ForgeToolkit.cs') })
           if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
           $root=Join-Path $dirs[0].FullName src
-          $src = Get-Content (Join-Path $root 'ForgeToolkit.cs')
-          $matches = Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'SyncOffset\('
-          foreach ($m in $matches) {
-            $from=[Math]::Max(0,$m.LineNumber-75); $to=[Math]::Min($src.Length-1,$m.LineNumber+95)
-            $src[$from..$to]
-          }
-          $tool = Get-Content (Join-Path $root 'ToolboxForm.cs')
-          $tool[665..755]
+          Get-ChildItem $root -Filter '*track*' | Select-Object Name,Length
+          Get-ChildItem $root -Filter '*timeline*' | Select-Object Name,Length
+          $p = Join-Path $root 'MultitrackForm.cs'
+          $src = Get-Content $p
+          "MultitrackForm.cs lines: $($src.Length)"
+          $src[0..([Math]::Min(210,$src.Length-1))]
+          Select-String -Path $p -Pattern 'Render|BuildGraph|LoadCameras|class Clip|class Track|Split\(' -Context 2,14
