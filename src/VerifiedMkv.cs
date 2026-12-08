@@ -205,7 +205,7 @@ namespace FFmpegForge
             return list==null?null:list.FirstOrDefault(v=>S(v,"side_data_type")=="DOVI configuration record");
         }
         static int DvVideo(object inventory){
-            var vs=Arr(inventory,"streams").Where(v=>S(v,"codec_type")=="video").ToList();
+            var vs=Arr(inventory,"streams").Where(stream=>S(stream,"codec_type")=="video").ToList();
             Need(vs.Count==1,"Dolby Vision removal requires exactly one video stream.");
             var v=vs[0];var record=DvRecord(v);
             Need(S(v,"codec_name")=="hevc"&&S(v,"pix_fmt")=="yuv420p10le"&&S(v,"color_primaries")=="bt2020"&&S(v,"color_transfer")=="smpte2084"&&S(v,"color_space")=="bt2020nc"&&S(v,"color_range")=="tv","Dolby Vision removal requires tagged limited-range PQ HEVC 10-bit 4:2:0.");
