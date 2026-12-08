@@ -40,6 +40,14 @@ namespace FFmpegForge
         static double Num(string s) { double v; return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : 0; }
         static string Q(string x) { return Fx.Q(x); }
         static int Clamp(double v) { return (int)Math.Round(Math.Max(0, Math.Min(100, v))); }
+
+        // Mixed TFF/BFF votes are often false positives on progressive fine detail.
+        // Require a stable dominant field order before suggesting deinterlacing.
+        internal static bool LikelyInterlaced(double tff, double bff, double progressive)
+        {
+            double interlaced = tff + bff, dominant = Math.Max(tff, bff);
+            return dominant > 10 && dominant >= 0.60 * (interlaced + progressive) && dominant >= 0.80 * interlaced;
+        }
         static byte[] RunBytes(string args, int timeout, Func<bool> cancel, out string error)
         {
             if (cancel()) throw new OperationCanceledException();
@@ -156,7 +164,7 @@ namespace FFmpegForge
                 status("Interlacing (idet)…");
                 string o = Capture(ss + "-i " + Q(job.Path) + " -map 0:v:0 -an -sn -vf idet -frames:v 600 -f null -", 120000, cancel);
                 var m = Regex.Match(o, @"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)");
-                if (m.Success) { double tff = Num(m.Groups[1].Value), bff = Num(m.Groups[2].Value), pr = Num(m.Groups[3].Value); r.Interlaced = tff + bff > 0.4 * (tff + bff + pr) && tff + bff > 10; }
+                if (m.Success) { double tff = Num(m.Groups[1].Value), bff = Num(m.Groups[2].Value), pr = Num(m.Groups[3].Value); r.Interlaced = LikelyInterlaced(tff, bff, pr); }
                 string fo = job.FieldOrder ?? "";
                 if (fo == "tt" || fo == "bb" || fo == "tb" || fo == "bt") r.Interlaced = true;
                 if (cancel()) return null;
