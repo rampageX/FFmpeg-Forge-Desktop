@@ -169,6 +169,9 @@ namespace FFmpegForge
             for(int i=0;i<c.Files.Count;i++){
                 b.Append("\""+c.Files[i].Replace("\"","\"\"")+"\","+Num(matches[i].Offset)+","+Num(matches[i].Offset-first)+","+Num(matches[i].Score)+","+Num(matches[i].RunnerUp)+"\n");
             }
+            if(c.B("copies")||c.B("mosaic"))return MulticamDelivery.Export(c,matches,b.ToString(),()=>{
+                foreach(var s in snapshots){s.Item1.Refresh();Need(s.Item1.Length==s.Item2&&s.Item1.LastWriteTimeUtc==s.Item3,"Camera changed during delivery.");}
+            });
             string dest=Fx.OutPath(c.Files[0],"multicam offsets",".csv"),tmp=Path.Combine(Path.GetDirectoryName(dest),".forge-sync-"+Guid.NewGuid().ToString("N")+".csv");
             try{
                 File.WriteAllText(tmp,b.ToString(),new UTF8Encoding(true));
