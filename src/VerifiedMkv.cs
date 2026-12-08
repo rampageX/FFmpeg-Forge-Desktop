@@ -64,6 +64,25 @@ namespace FFmpegForge
             Need(d!=null&&Arr(d,"streams")!=null,"Invalid or oversized stream inventory.");return d;
         }
         static bool Mutable(int index,string key){return (index<0?Global:Track).Contains(key);}
+        // Dispositions are stream flags, not Matroska text metadata.
+        static string FlagName(string key){
+            if(string.Equals(key,"disposition:default",StringComparison.OrdinalIgnoreCase))return "default";
+            if(string.Equals(key,"disposition:forced",StringComparison.OrdinalIgnoreCase))return "forced";
+            return null;
+        }
+        static bool EditableFlag(string kind,string flag){
+            return flag=="default"&&(kind=="video"||kind=="audio"||kind=="subtitle")||flag=="forced"&&kind=="subtitle";
+        }
+        static Dictionary<string,object> Dispositions(object stream,int index,List<Tag> edits){
+            var result=new Dictionary<string,object>(Obj(Get(stream,"disposition")));
+            foreach(var t in edits.Where(t=>t.Stream==index&&FlagName(t.Key)!=null)){
+                string flag=FlagName(t.Key);
+                Need(EditableFlag(S(stream,"codec_type"),flag)&&result.ContainsKey(flag),"Unsupported disposition for this track.");
+                Need(t.Value=="0"||t.Value=="1","Disposition values must be 0 or 1.");
+                result[flag]=t.Value=="1"?1:0;
+            }
+            return result;
+        }
         static bool Generated(string k){return k.Equals("encoder",StringComparison.OrdinalIgnoreCase)||k.Equals("duration",StringComparison.OrdinalIgnoreCase);}
         static Dictionary<string,string> Tags(object o)
         {
@@ -79,6 +98,8 @@ namespace FFmpegForge
                 streams.Add("#"+i+" "+kind+" ("+S(s,"codec_name")+")");
                 if(kind=="attachment")continue;
                 foreach(var kv in Tags(s).Where(kv=>Track.Contains(kv.Key)))r.Add(new Tag{Stream=i,Key=kv.Key.ToLowerInvariant(),Value=kv.Value,Type=kind});
+                foreach(var kv in Obj(Get(s,"disposition")).Where(kv=>EditableFlag(kind,kv.Key)))
+                    r.Add(new Tag{Stream=i,Key="disposition:"+kv.Key,Value=Convert.ToString(kv.Value,Fx.IC),Type=kind});
             }return r;
         }
         public static double ParseTime(string text)
@@ -173,7 +194,7 @@ namespace FFmpegForge
         static void EqualTags(object before,object after,int index,List<Tag> edits)
         {
             var expected=Tags(before);var actual=Tags(after);
-            foreach(var t in edits.Where(t=>t.Stream==index)){if(t.Value=="")expected.Remove(t.Key);else expected[t.Key]=t.Value;}
+            foreach(var t in edits.Where(t=>t.Stream==index&&FlagName(t.Key)==null)){if(t.Value=="")expected.Remove(t.Key);else expected[t.Key]=t.Value;}
             foreach(var kv in expected)if(!Generated(kv.Key)){
                 string val;Need(actual.TryGetValue(kv.Key,out val)&&val==kv.Value,"Tag changed or missing: "+index+" "+kv.Key);
             }
@@ -185,7 +206,7 @@ namespace FFmpegForge
             for(int i=0;i<x.Count;i++){
                 foreach(var k in new[]{"index","codec_name","codec_type","time_base","extradata_hash","pix_fmt","width","height","sample_rate","channels","channel_layout","color_range","color_space","color_transfer","color_primaries","field_order"})
                     if(i!=changedVideo||k!="extradata_hash")Need(S(x[i],k)==S(y[i],k),"Stream "+i+" changed: "+k);
-                var da=Obj(Get(x[i],"disposition"));var db=Obj(Get(y[i],"disposition"));
+                var da=Dispositions(x[i],i,edits);var db=Obj(Get(y[i],"disposition"));
                 Need(da.Count==db.Count&&da.All(v=>db.ContainsKey(v.Key)&&Convert.ToString(v.Value)==Convert.ToString(db[v.Key])),"Stream dispositions changed.");
                 if(S(x[i],"codec_type")=="attachment")Need(S(x[i],"extradata_hash")!="","Attachment hash unavailable.");
                 EqualTags(x[i],y[i],i,edits);
@@ -375,7 +396,14 @@ namespace FFmpegForge
             var targetChapters=chapters==null?oldChapters:ValidateChapters(chapters,duration);
             var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var args=new StringBuilder("-copyts -protocol_whitelist file -f matroska -i "+Fx.Q(input));
             foreach(var t in edits){
-                Need(t.Stream>=-1&&t.Stream<streams.Count&&Mutable(t.Stream,t.Key)&&keys.Add(t.Stream+":"+t.Key),"Invalid or duplicate editable tag: "+t.Key);
+                Need(t.Stream>=-1&&t.Stream<streams.Count&&keys.Add(t.Stream+":"+t.Key),"Invalid or duplicate editable tag: "+t.Key);
+                string flag=FlagName(t.Key);
+                if(flag!=null){
+                    Need(t.Stream>=0&&EditableFlag(S(streams[t.Stream],"codec_type"),flag)&&Obj(Get(streams[t.Stream],"disposition")).ContainsKey(flag),"Unsupported disposition for this track.");
+                    Need(t.Value=="0"||t.Value=="1","Disposition values must be 0 or 1.");
+                    continue;
+                }
+                Need(Mutable(t.Stream,t.Key),"Invalid editable tag: "+t.Key);
                 Need(t.Value!=null&&t.Value.Length<=4096&&t.Value.IndexOf('\0')<0,"Invalid tag value.");
                 if(t.Stream>=0)Need(S(streams[t.Stream],"codec_type")!="attachment","Attachment tags cannot be edited.");
                 if(t.Key.Equals("language",StringComparison.OrdinalIgnoreCase)&&t.Value!="")Need(Regex.IsMatch(t.Value,@"^[A-Za-z]{3}$"),"Use a three-letter language code.");
@@ -387,10 +415,10 @@ namespace FFmpegForge
                 if(stripDv)args.Append(" -bsf:v:0 dovi_rpu=strip=1");
                 if(stripHdr)args.Append(" -write_crc32 0");
                 if(chapters!=null)for(int k=0;k<targetChapters.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+targetChapters[k].Title));
-                foreach(var t in edits)args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
+                foreach(var t in edits.Where(t=>FlagName(t.Key)==null))args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                 foreach(var s in streams){
                     int index=(int)MiniJson.Num(s,"index",-1);Need(index>=0,"Invalid stream index.");
-                    var flags=Obj(Get(s,"disposition")).Where(x=>Convert.ToString(x.Value)=="1").Select(x=>x.Key).ToArray();
+                    var flags=Dispositions(s,index,edits).Where(x=>Convert.ToString(x.Value)=="1").Select(x=>x.Key).ToArray();
                     args.Append(" -disposition:"+index+" "+(flags.Length==0?"0":string.Join("+",flags)));
                 }
                 Need(args.Length<24000,"Too many metadata arguments for a Windows command line.");
