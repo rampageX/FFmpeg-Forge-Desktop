@@ -282,10 +282,10 @@ namespace FFmpegForge
         public static List<Pipeline> Templates()
         {
             var r=new List<Pipeline>();
-            var p=new Pipeline { Name="Conventional cleanup", Description="Edit-only: source, denoise, scale and output." };
+            var p=new Pipeline { Name="Conventional cleanup", Description="Conventional source, denoise, Lanczos scale and output." };
             var a=p.Add("source",60,60); var b=p.Add("denoise",60,170); var c=p.Add("scale",60,280); var d=p.Add("output",60,390);
             p.Link(a,b); p.Link(b,c); p.Link(c,d); r.Add(p);
-            p=new Pipeline { Name="Conditional deinterlace", Description="Edit-only: select a branch according to the source field order." };
+            p=new Pipeline { Name="Conditional deinterlace", Description="Select a branch according to the source field order." };
             a=p.Add("source",160,60); b=p.Add("condition",160,170,"prop","4","op","4","value","1");
             c=p.Add("deint",40,280); d=p.Add("join",160,390); var e=p.Add("output",160,500);
             p.Link(a,b);p.Link(b,c,0);p.Link(c,d,0,0);p.Link(b,d,1,1);p.Link(d,e);r.Add(p);

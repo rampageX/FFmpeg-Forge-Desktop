@@ -249,6 +249,7 @@ namespace FFmpegForge
         readonly ListBox files;
         readonly TextBox logBox;
         readonly GradientBar bar;
+        readonly FlatBtn runButton, stopButton;
         readonly Stack<string> undo = new Stack<string>();
         string path;
         volatile bool busy, cancel;
@@ -263,7 +264,7 @@ namespace FFmpegForge
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9.5f); KeyPreview = true;
             StartPosition = FormStartPosition.CenterParent; var area = Screen.FromPoint(Cursor.Position).WorkingArea; ClientSize = new Size(Math.Min(Theme.S(1380),area.Width-40),Math.Min(Theme.S(820),area.Height-80)); MinimumSize = new Size(Theme.S(900),Theme.S(560));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            var bar1 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(46), BackColor = Theme.Side, Padding = new Padding(Theme.S(8), Theme.S(7), Theme.S(8), 0), WrapContents = false };
+            var bar1 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoScroll = true, Height = Theme.S(60), BackColor = Theme.Side, Padding = new Padding(Theme.S(8), Theme.S(7), Theme.S(8), 0), WrapContents = false };
             Action<string, Action> tb = (t, a) => { var b = new FlatBtn(t) { Height = Theme.S(32), Width = TextRenderer.MeasureText(t, Font).Width + Theme.S(24), Margin = new Padding(0, 0, Theme.S(4), 0) }; b.Click += (s, e) => a(); bar1.Controls.Add(b); };
             tb("New", () => { if (Confirm()) SetPipeline(new Pipeline(), null); });
             tb("Templates ▾", () => TemplatesMenu());
@@ -294,15 +295,22 @@ namespace FFmpegForge
             fbtn("From the queue", () => { if (host != null) foreach (var f in host.QueueFiles()) if (!files.Items.Contains(f)) files.Items.Add(f); });
             fbtn("Remove", () => { foreach (var i in files.SelectedIndices.Cast<int>().OrderByDescending(x => x).ToList()) files.Items.RemoveAt(i); });
             fp.Controls.Add(files); fp.Controls.Add(fb);
-            fp.Controls.Add(new Label { Text = "Reference files (grade preview)", Dock = DockStyle.Top, Height = Theme.S(20), ForeColor = Theme.Muted });
+            fp.Controls.Add(new Label { Text = "Input files (local SDR video)", Dock = DockStyle.Top, Height = Theme.S(20), ForeColor = Theme.Muted });
             logBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             bar = new GradientBar { Dock = DockStyle.Bottom, Height = Theme.S(8) };
-            bottom.Controls.Add(logBox); bottom.Controls.Add(bar); bottom.Controls.Add(fp);
+            var runRow = new FlowLayoutPanel {Dock=DockStyle.Top, Height=Theme.S(38),WrapContents=false};
+            runButton = new FlatBtn("Run pipeline…") {Width=Theme.S(132),Height=Theme.S(30),Primary=true};
+            stopButton = new FlatBtn("Stop") {Width=Theme.S(76),Height=Theme.S(30),Enabled=false};
+            runButton.Click += (s,e) => RunPipeline();
+            stopButton.Click += (s,e) => {cancel=true;stopButton.Enabled=false;Log("Cancelling…");};
+            runRow.Controls.Add(runButton);runRow.Controls.Add(stopButton);
+            var logs = new Panel {Dock=DockStyle.Fill};logs.Controls.Add(logBox);logs.Controls.Add(runRow);
+            bottom.Controls.Add(logs); bottom.Controls.Add(bar); bottom.Controls.Add(fp);
             Controls.Add(canvas); Controls.Add(inspector); Controls.Add(bottom); Controls.Add(bar1);
             if (host != null) foreach (var f in host.QueueFiles().Take(20)) files.Items.Add(f);
             SetPipeline(PipelineTemplates.Templates()[0], null);
-            Log("Pipeline Studio — editor only. Execution is not enabled in this candidate.");
-            Log("Open, edit, validate and save conventional .forgepipe graphs. Unsupported nodes are rejected.");
+            Log("Pipeline Studio — bounded local SDR execution. Unsupported routes are rejected.");
+            Log("One video + optional mono/stereo audio, MP4/MKV outputs. No overwrite. Each output has its own FFmpeg pass.");
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }
@@ -311,6 +319,7 @@ namespace FFmpegForge
 
         protected override bool ProcessCmdKey(ref Message msg, Keys k)
         {
+            if (busy) return base.ProcessCmdKey(ref msg,k);
             if (ActiveControl is TextBoxBase || ActiveControl is NumericUpDown || ActiveControl is ComboBox) return base.ProcessCmdKey(ref msg, k);
             if (k == Keys.Delete) { DeleteSelection(); return true; }
             if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
@@ -329,6 +338,35 @@ namespace FFmpegForge
         }
 
         IEnumerable<PNode> SelNodes { get { return P.Nodes.Where(n => canvas.Sel.Contains(n.Id)).ToList(); } }
+        void PostRun(Action a)
+        {
+            try { if(!IsDisposed && IsHandleCreated) BeginInvoke((Action)(()=>{if(!IsDisposed)a();})); } catch(InvalidOperationException) {}
+        }
+        void RunPipeline()
+        {
+            if(busy)return;
+            if(!File.Exists(Runner.FFmpeg)||!File.Exists(Runner.FFprobe)){Log("Choose FFmpeg and FFprobe first.");return;}
+            var inputs=files.Items.Cast<string>().ToArray();
+            if(inputs.Length==0){Log("Add input files first.");return;}
+            string destination;
+            using(var d=new FolderBrowserDialog {Description="Choose the output folder for this run; no files will be overwritten."})
+            {if(d.ShowDialog(this)!=DialogResult.OK)return;destination=d.SelectedPath;}
+            string err;var graph=Pipeline.FromJson(P.ToJson(),out err);
+            if(graph==null){Log(err);return;}
+            busy=true;cancel=false;bar.Value=0;runButton.Enabled=false;stopButton.Enabled=true;
+            new Thread(()=>{
+                try {
+                    var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel);
+                    if(cancel)throw new OperationCanceledException();
+                    Log("Preflight passed: "+plan.Count+" output(s), independently encoded.");
+                    PipelineExec.Execute(plan,p=>PostRun(()=>bar.Value=p),Log,()=>cancel);
+                    Log("Pipeline completed.");
+                } catch(OperationCanceledException){Log("Cancelled. Previously completed outputs are retained.");}
+                catch(Exception ex){Log("Pipeline failed: "+ex.Message);}
+                finally {PostRun(()=>{busy=false;runButton.Enabled=true;stopButton.Enabled=false;});}
+            }){IsBackground=true}.Start();
+        }
+
         void Snapshot() { undo.Push(P.ToJson()); while (undo.Count > 80) { var a = undo.ToArray().Take(80).Reverse().ToArray(); undo.Clear(); foreach (var x in a) undo.Push(x); } }
         void Undo() { if (undo.Count == 0) return; string e; var p = Pipeline.FromJson(undo.Pop(), out e); if (p != null) { P = p; canvas.P = p; canvas.Sel.Clear(); canvas.Invalidate(); ShowNode(); } }
         bool Confirm() { return P.Nodes.Count == 0 || MessageBox.Show(this, "Replace the current pipeline? (Save it first if you want to keep it.)", "FFmpeg Forge Lite", MessageBoxButtons.OKCancel) == DialogResult.OK; }

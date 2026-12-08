@@ -1083,9 +1083,10 @@ namespace FFmpegForge
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add("Pipeline Studio (editor only)…", null, (s, e) =>
+            m.Items.Add("Pipeline Studio…", null, (s, e) =>
             {
                 if (running) return;
+                if (!ReadyForLiteTool()) return;
                 using (var f = new PipelineStudioForm(null)) f.ShowDialog(this);
             });
             m.Items.Add("Forge AutoPilot (diagnostics)…", null, (s, e) =>
