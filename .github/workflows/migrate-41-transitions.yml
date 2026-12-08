@@ -1,0 +1,210 @@
+name: Forge Lite 4.1 migration - timeline transitions
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/migrate-41-transitions.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-transitions
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual layered video and sample-accurate audio timeline
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Timeline (stage47) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          foreach($colour in @('red','blue')){
+            $freq=if($colour -eq 'red'){400}else{800}
+            & $ff.FullName -v error -f lavfi -i "color=$($colour):size=160x96:rate=25:duration=2" -f lavfi -i "sine=frequency=$($freq):sample_rate=48000:duration=2" -map 0:v -map 1:a -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a flac (Join-Path $root "$colour.mkv")
+            if($LASTEXITCODE -ne 0){throw 'Timeline fixture failed'}
+          }
+          & $ff.FullName -v error -f lavfi -i 'sine=frequency=600:sample_rate=48000:duration=2' -c:a flac (Join-Path $root 'music.mkv')
+          if($LASTEXITCODE -ne 0){throw 'Audio fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          using System.Drawing;
+          using System.Windows.Forms;
+          using System.Reflection;
+          class TimelineSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid timeline accepted");}
+              static TCtx C(){return new TCtx{Log=Console.WriteLine};}
+              static byte[] Raw(string path,string args,string dst){string err;int rc=Fx.Run("-xerror -i "+Fx.Q(path)+" "+args+" "+Fx.Q(dst),0,null,null,()=>false,out err);Check(rc==0,"Raw decode failed: "+err);return File.ReadAllBytes(dst);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],red=Path.Combine(dir,"red.mkv"),blue=Path.Combine(dir,"blue.mkv"),music=Path.Combine(dir,"music.mkv");
+                  var p=new MtProject{W=160,H=96,Fps=25};
+                  p.Tracks.Add(new MtTrack{Name="V2"});p.Tracks.Add(new MtTrack{Name="V1"});p.Tracks.Add(new MtTrack{Name="A1",Video=false,Gain=0.5});
+                  var lower=new MtClip{Path=red,Track=1,Start=5,In=3,Length=30,Gain=0.5};
+                  p.Clips.Add(lower);p.Clips.Add(new MtClip{Path=blue,Track=0,Start=15,In=8,Length=10,MuteAudio=true});p.Clips.Add(new MtClip{Path=music,Track=2,Start=10,In=5,Length=30});
+                  p.Split(lower,20);Check(p.Clips.Count==4&&lower.Length==15&&p.Frames==40,"Split or duration incorrect");
+                  string json=p.Save();var restored=MtProject.Load(json);Check(restored.Save()==json,"Project roundtrip mismatch");
+                  Reject(()=>MtProject.Load(json.Replace("\"schema\": 2","\"schema\": 999")));
+                  var bad=MtProject.Load(json);bad.Clips[1].Start=6;bad.Clips[1].Track=1;Reject(()=>bad.Validate());
+                  bad=MtProject.Load(json);bad.Tracks[2].Gain=1;Reject(()=>MultitrackRender.Render(bad,Path.Combine(dir,"bad.mkv"),C()));
+                  string output=MultitrackRender.Render(restored,Path.Combine(dir,"timeline.mkv"),C());
+                  byte[] rv=Raw(red,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"red.yuv"));
+                  byte[] bv=Raw(blue,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"blue.yuv"));
+                  byte[] ov=Raw(output,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"out.yuv"));
+                  int size=160*96*3/2;Check(ov.Length==size*40,"Video length mismatch");
+                  for(int f=0;f<40;f++){
+                      var frame=ov.Skip(f*size).Take(size);
+                      if(f<5||f>=35)Check(frame.Take(160*96).All(x=>x==16)&&frame.Skip(160*96).All(x=>x==128),"Black gap mismatch "+f);
+                      else if(f>=15&&f<25)Check(frame.SequenceEqual(bv.Take(size)),"Upper track mismatch "+f);
+                      else Check(frame.SequenceEqual(rv.Take(size)),"Lower track mismatch "+f);
+                  }
+                  byte[] ra=Raw(red,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"red.pcm"));
+                  byte[] ma=Raw(music,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"music.pcm"));
+                  byte[] oa=Raw(output,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"out.pcm"));
+                  int spf=1920;Check(oa.Length==40*spf*4,"Stereo duration mismatch");
+                  for(int i=0;i<40*spf;i++){
+                      double expected=0;
+                      if(i>=5*spf&&i<35*spf)expected+=BitConverter.ToInt16(ra,(i-5*spf+3*spf)*2)*0.5;
+                      if(i>=10*spf)expected+=BitConverter.ToInt16(ma,(i-10*spf+5*spf)*2)*0.5;
+                      short l=BitConverter.ToInt16(oa,i*4),r=BitConverter.ToInt16(oa,i*4+2);
+                      Check(l==r&&Math.Abs(l-expected)<=1,"Audio mix mismatch at sample "+i);
+                  }
+                  Reject(()=>MultitrackRender.Render(restored,output,C()));
+                  var cancel=C();cancel.Cancel=()=>true;
+                  try{MultitrackRender.Render(restored,Path.Combine(dir,"cancel.mkv"),cancel);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFiles(dir,".forge-timeline-*").Any()&&!File.Exists(Path.Combine(dir,"bad.mkv")),"Failed render retained files");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var tool=Toolbox.All().Single(x=>x.No=="34");Check(tool.Open!=null,"Toolbox editor launcher missing");
+                  using(var ed=new MultitrackForm(null)){
+                      ed.Show();Application.DoEvents();
+                      ed.SetCanvas(160,96,25);
+                      ed.AddMedia(new[]{red},1,0);
+                      Check(ed.Project.Clips.Count==1&&ed.Project.Clips[0].Length==50,"Import length");
+                      ed.TrimSelected(-1,5);ed.TrimSelected(1,-10);
+                      Check(ed.Project.Clips[0].Start==5&&ed.Project.Clips[0].In==5&&ed.Project.Clips[0].Length==35,"Trim model");
+                      var field=typeof(MultitrackForm).GetField("timeline",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var tl=(MtTimeline)field.GetValue(ed);tl.Snap=false;
+                      var down=typeof(MtTimeline).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var up=typeof(MtTimeline).GetMethod("OnMouseUp",BindingFlags.NonPublic|BindingFlags.Instance);
+                      down.Invoke(tl,new object[]{new MouseEventArgs(MouseButtons.Left,1,226,73,0)});
+                      up.Invoke(tl,new object[]{new MouseEventArgs(MouseButtons.Left,1,286,43,0)});
+                      Check(ed.Project.Clips[0].Start==15&&ed.Project.Clips[0].Track==0,"Mouse drag did not move clip across tracks");
+                      ed.Seek(25);ed.SplitAt(25);
+                      Check(ed.Project.Clips.Count==2&&ed.Project.Clips[0].Length==10&&ed.Project.Clips[1].In==15&&ed.Project.Clips[1].Length==25,"Editor split");
+                      ed.Undo();Check(ed.Project.Clips.Count==1&&ed.Project.Clips[0].Length==35,"Editor undo");
+                      ed.SelectClip(0);ed.SetClip(15,5,35,0.5,false);
+                      ed.AddMedia(new[]{music},2,0);
+                      ed.SetTrack(false,0.5);
+                      Reject(()=>ed.MoveSelected(0,0));
+                      string projectFile=Path.Combine(dir,"actual.forgetimeline");ed.SaveTo(projectFile);
+                      string saved=ed.Project.Save();ed.DeleteSelected();ed.LoadFrom(projectFile);Check(ed.Project.Save()==saved,"Editor save/open mismatch");
+                      ed.SaveTo(projectFile);Check(File.ReadAllText(projectFile)==saved,"Atomic replacement mismatch");
+                      using(var img=MultitrackForm.RenderPreview(ed.Project,20,C())){
+                          Color px=img.GetPixel(80,48);Check(img.Width==160&&img.Height==96&&px.R>180&&px.G<50&&px.B<50,"Rendered preview colour");
+                      }
+                      using(var img=MultitrackForm.RenderPreview(ed.Project,0,C())){Check(img.GetPixel(80,48).ToArgb()==Color.Black.ToArgb(),"Black gap preview");}
+                      string uiOut=ed.RenderTo(Path.Combine(dir,"editor-output.mkv"),C());Check(File.Exists(uiOut),"Editor actual output");
+                      foreach(var sz in new[]{new Size(860,570),new Size(1280,800),new Size(1500,880)}){
+                          ed.Size=sz;Application.DoEvents();
+                          Check(tl.Width>200&&tl.Height>100&&tl.Visible,"Timeline layout invalid");
+                          using(var bitmap=new Bitmap(tl.Width,tl.Height))tl.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));
+                      }
+                      ed.Close();
+                  }
+                  Check(Toolbox.All().Single(x=>x.No=="35").Open!=null,"Transition tool missing");
+                  string[] effects={"","fade","fadeblack","fadewhite","wipeleft","wiperight","wipeup","wipedown","slideleft","slideright","slideup","slidedown","circleopen","zoomin","diagtl"};
+                  for(int mode=1;mode<effects.Length;mode++){
+                      var tp=new MtProject{W=160,H=96,Fps=25};
+                      tp.Tracks.Add(new MtTrack{Name="V1"});
+                      tp.Clips.Add(new MtClip{Path=red,Track=0,Start=0,In=0,Length=25,MuteAudio=true});
+                      tp.Clips.Add(new MtClip{Path=blue,Track=0,Start=15,In=0,Length=25,MuteAudio=true,Transition=mode,Overlap=10});
+                      string outp=MultitrackRender.Render(tp,Path.Combine(dir,"transition-"+mode+".mkv"),C());
+                      byte[] pixels=Raw(outp,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"transition-"+mode+".yuv"));
+                      Check(pixels.Length==40*size,"Transition frame count");
+                      for(int f=0;f<15;f++)Check(pixels.Skip(f*size).Take(size).SequenceEqual(rv.Take(size)),"Pre-transition pixels changed");
+                      for(int f=25;f<40;f++)Check(pixels.Skip(f*size).Take(size).SequenceEqual(bv.Take(size)),"Post-transition pixels changed");
+                      string graph="[0:v]trim=start_frame=15:end_frame=25,settb=1/25,setpts=N,format=yuv444p[a];[1:v]trim=end_frame=10,settb=1/25,setpts=N,format=yuv444p[b];[a][b]xfade=transition="+effects[mode]+":duration=0.4:offset=0,trim=end_frame=10,format=yuv420p[out]";
+                      string refer=Path.Combine(dir,"reference-"+mode+".yuv"),err;
+                      int rc=Fx.Run("-xerror -i "+Fx.Q(red)+" -i "+Fx.Q(blue)+" -filter_complex_threads 1 -filter_complex "+Fx.Q(graph)+" -map \"[out]\" -c:v rawvideo -pix_fmt yuv420p -f rawvideo "+Fx.Q(refer),0,null,null,()=>false,out err);
+                      Check(rc==0&&File.ReadAllBytes(refer).Length==10*size,"Reference transition failed: "+err);
+                      Check(pixels.Skip(15*size).Take(10*size).SequenceEqual(File.ReadAllBytes(refer)),"Transition reference mismatch "+mode);
+                      if(mode==1){
+                          string range=MultitrackRender.RenderRange(tp,Path.Combine(dir,"transition-range.mkv"),C(),20,1);
+                          Check(Raw(range,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"range.yuv")).SequenceEqual(pixels.Skip(20*size).Take(size)),"Single-frame range differs from full render");
+                          using(var img=MultitrackForm.RenderPreview(tp,20,C())){var px=img.GetPixel(80,48);Check(px.R>50&&px.B>50,"Preview not blended");}
+                          var invalid=MtProject.Load(tp.Save());invalid.Clips[1].Overlap=9;Reject(()=>invalid.Validate());
+                      }
+                      Console.WriteLine("PASS transition "+effects[mode]);
+                  }
+                  var fp=new MtProject{W=160,H=96,Fps=25};fp.Tracks.Add(new MtTrack());
+                  fp.Clips.Add(new MtClip{Path=red,Length=25,MuteAudio=true,FadeIn=5,FadeOut=5});
+                  string fo=MultitrackRender.Render(fp,Path.Combine(dir,"fades.mkv"),C());
+                  var fv=Raw(fo,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"fades.yuv"));
+                  Check(fv.Take(160*96).All(x=>x==16)&&fv.Skip(24*size).Take(160*96).All(x=>x==16),"Black fade endpoints");
+                  Check(fv.Skip(10*size).Take(size).SequenceEqual(rv.Take(size)),"Unfaded middle pixels changed");
+                  using(var ed2=new MultitrackForm(null)){
+                      ed2.Show();Application.DoEvents();ed2.SetCanvas(160,96,25);ed2.AddMedia(new[]{red,blue},1,0);
+                      ed2.SetEffects(1,10,0,0);Check(ed2.Project.Clips[1].Start==40&&ed2.Project.Clips[1].Overlap==10,"Transition positioning");
+                      ed2.SetEffects(0,0,5,5);Check(ed2.Project.Clips[1].Start==50&&ed2.Project.Clips[1].FadeOut==5,"Transition removal/fades");
+                      ed2.Undo();Check(ed2.Project.Clips[1].Transition==1,"Transition undo");
+                      ed2.Close();
+                  }
+                  Console.WriteLine("PASS: fourteen transition pixel references, unchanged non-overlap frames, fade endpoints, shared range/preview and editor effects");
+                  Check(!Directory.GetFiles(dir,".forge-project-*").Any(),"Project temporary leaked");
+                  Console.WriteLine("PASS: STA editor import, trim, actual mouse drag, split, undo, save/replace/open, rendered frame preview, actual output and resized timeline painting");
+                  Console.WriteLine("PASS: project roundtrip, split, black gaps, top-layer precedence, exact FFV1 pixels, stereo sample-level explicit gain mix, unsafe overlap and overwrite rejection");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP TimelineSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/TimelineSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Timeline smoke compile failed'}
+          & dist/TimelineSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Timeline smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage47-transitions
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
