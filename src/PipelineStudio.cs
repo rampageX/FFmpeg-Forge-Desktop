@@ -360,7 +360,7 @@ namespace FFmpegForge
                 try {
                     var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel,mainGrades);
                     if(cancel)throw new OperationCanceledException();
-                    Log("Preflight passed: "+plan.Count+" output(s), independently encoded.");
+                    Log("Preflight passed: "+plan.Count+" output(s), "+(plan.Any(x=>x.Cache!=null)?"shared verified cache where selected.":"independently encoded."));
                     PipelineExec.Execute(plan,p=>PostRun(()=>bar.Value=p),Log,()=>cancel);
                     Log("Pipeline completed.");
                 } catch(OperationCanceledException){Log("Cancelled. Previously completed outputs are retained.");}
@@ -560,7 +560,7 @@ namespace FFmpegForge
             if (t0.Inputs > 0 && n.Type != "join") add(byp);
             if (t0.Engine)
             {
-                var cache = new CheckBox { Text = "Cache the result (reused while nothing upstream changes)", Dock = DockStyle.Top, Height = Theme.S(28), Checked = n.Cache, ForeColor = Theme.Text };
+                var cache = new CheckBox { Text = "Cache the result (reuse within the current run)", Dock = DockStyle.Top, Height = Theme.S(28), Checked = n.Cache, ForeColor = Theme.Text };
                 cache.CheckedChanged += (s, e) => { if (!loading) { n.Cache = cache.Checked; canvas.Invalidate(); } };
                 add(cache);
             }

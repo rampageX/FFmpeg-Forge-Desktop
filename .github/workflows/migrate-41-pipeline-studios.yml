@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - Pipeline studio nodes
+name: Forge Lite 4.1 migration - Pipeline studio nodes and cache
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg test binary missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'Pipeline (stage19) & tests'
+          $root = Join-Path $env:RUNNER_TEMP 'Pipeline (stage20) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $in = Join-Path $root 'Source & (SDR).mkv'
           & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4' -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -shortest -y $in
@@ -126,8 +126,8 @@ jobs:
                   Reject(()=>Plan(p,input,dir),"output collision");out2.P["suffix"]=" (B)";
                   Reject(()=>Plan(p,Path.Combine(dir,"HDR10.mkv"),dir),"HDR input");
                   Reject(()=>Plan(p,Path.Combine(dir,"Multi.mkv"),dir),"extra audio stream");
-                  var unsupported=new Pipeline();var a0=unsupported.Add("source",0,0);var cache=unsupported.Add("cache",0,0);unsupported.Link(a0,cache);Output(unsupported,cache," (cache)");
-                  Reject(()=>Plan(unsupported,input,dir),"unverified cache node");
+                  var unsupported=new Pipeline();var a0=unsupported.Add("source",0,0);var cache=unsupported.Add("qtgmc",0,0);unsupported.Link(a0,cache);Output(unsupported,cache," (cache)");
+                  Reject(()=>Plan(unsupported,input,dir),"unverified QTGMC node");
                   try{PipelineExec.Execute(plans,null,Console.WriteLine,()=>true);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
                   Check(plans.All(x=>!File.Exists(x.Destination)),"Cancelled plan produced output");
                   File.WriteAllText(plans[0].Destination,"do not overwrite");
@@ -170,7 +170,35 @@ jobs:
                   string hashes="-select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=data_hash -of csv=p=0 ";
                   var changed=Fx.Probe(hashes+Fx.Q(sp[0].Destination));var original=Fx.Probe(hashes+Fx.Q(sp[1].Destination));
                   Check(!string.IsNullOrWhiteSpace(changed)&&!string.IsNullOrWhiteSpace(original)&&changed!=original,"Studio filters did not change encoded video");
-                  Console.WriteLine("PASS: stage 9 regression and actual composed Restoration, Color Studio, LUT, isolated baseline, main grade selection and fail-closed gates");
+                  var cp=new Pipeline();var cs=cp.Add("source",0,0);
+                  var eqc=cp.Add("ffmpeg",0,0,"chain","eq=contrast=1.08");cp.Link(cs,eqc);
+                  var cn=cp.Add("cache",0,0);cp.Link(eqc,cn);
+                  var sa=cp.Add("sharpen",0,0);cp.Link(cn,sa);Output(cp,sa," (cache A)");
+                  Output(cp,cn," (cache B)");
+                  var sb=cp.Add("sharpen",0,0);cp.Link(eqc,sb);Output(cp,sb," (direct A)");
+                  Output(cp,eqc," (direct B)");
+                  var cplans=Plan(cp,input,dir);
+                  Check(cplans.Count==4&&cplans[0].Cache!=null&&Object.ReferenceEquals(cplans[0].Cache,cplans[1].Cache)&&cplans[2].Cache==null&&cplans[3].Cache==null,"Cache plan not shared or isolated");
+                  Check(cplans[0].Cache.Arguments.Contains("eq=contrast=1.08")&&!cplans[0].Arguments.Contains("eq=contrast")&&cplans[2].Arguments.Contains("eq=contrast"),"Cache prefix not separated");
+                  cn.Cache=false;Check(Plan(cp,input,dir).All(x=>x.Cache==null),"Disabled cache not inline");cn.Cache=true;
+                  cs.P["start"]="1";Reject(()=>Plan(cp,input,dir),"trim before cache");cs.P["start"]="0";
+                  var af=cp.Add("ffaudio",0,0,"chain","volume=volume=0.5");cp.Links.RemoveAll(l=>l.To==cn.Id);cp.Link(eqc,af);cp.Link(af,cn);
+                  Reject(()=>Plan(cp,input,dir),"audio filter before cache");cp.Links.RemoveAll(l=>l.To==cn.Id||l.To==af.Id);cp.Nodes.Remove(af);cp.Link(eqc,cn);
+                  var cf=Plan(cp,input,dir);cf[0].Arguments+=" -c:v nonexistent_test_encoder";
+                  Reject(()=>PipelineExec.Execute(cf,null,Console.WriteLine,()=>false),"failure after caching");
+                  Check(!Directory.GetFiles(dir,".forge-*").Any()&&!File.Exists(cf[0].Destination),"Cache failure leaked files");
+                  var logs=new List<string>();PipelineExec.Execute(cplans,null,l=>{logs.Add(l);Console.WriteLine(l);},()=>false);
+                  Check(logs.Count(l=>l.StartsWith("Caching node "))==1&&logs.Count(l=>l.StartsWith("Reusing cache node "))==1,"Cache was not reused exactly once");
+                  for(int k=0;k<2;k++){
+                      string va="-v error -i "+Fx.Q(cplans[k].Destination)+" -map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p -f framemd5 -";
+                      string vb="-v error -i "+Fx.Q(cplans[k+2].Destination)+" -map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p -f framemd5 -";
+                      Check(Fx.Capture(va)==Fx.Capture(vb),"Cached video frame or timestamp mismatch");
+                      string aa="-v error -i "+Fx.Q(cplans[k].Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -";
+                      string ab="-v error -i "+Fx.Q(cplans[k+2].Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -";
+                      Check(Fx.Capture(aa)==Fx.Capture(ab),"Cached decoded audio mismatch");
+                  }
+                  Check(!Directory.GetFiles(dir,".forge-*").Any(),"Cache cleanup failed");
+                  Console.WriteLine("PASS: previous Pipeline regressions plus verified single-run cache, shared materialization, exact decoded frames/timestamps and PCM hashes, fail-closed guards and cleanup");
               }
           }
           '@
@@ -184,6 +212,6 @@ jobs:
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage19-pipeline-studios
+          name: forge41-stage20-pipeline-cache
           path: dist/FFmpegForge.exe
           if-no-files-found: error

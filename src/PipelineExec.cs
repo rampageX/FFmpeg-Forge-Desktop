@@ -13,6 +13,13 @@ namespace FFmpegForge
         public int NodeId;
         public long InputSize;
         public DateTime InputWriteTime;
+        public PipelineCache Cache;
+    }
+
+    public sealed class PipelineCache
+    {
+        public string Path, Arguments;
+        public int NodeId;
     }
 
     // The first executable slice is deliberately bounded: local SDR 8-bit, one video
@@ -20,7 +27,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
@@ -80,7 +87,7 @@ namespace FFmpegForge
         }
         sealed class Info
         {
-            public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range;
+            public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range, TimeBase, AudioTimeBase, AudioCodec;
             public int W,H,Channels,Rate;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
@@ -90,7 +97,7 @@ namespace FFmpegForge
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
             var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demuxer+
-                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,avg_frame_rate,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
+                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,avg_frame_rate,time_base,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Could not probe source.");
             var chapters=ArrayAt(root,"chapters");
@@ -105,7 +112,7 @@ namespace FFmpegForge
             Require(pix=="yuv420p" && (trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28") &&
                 !prim.StartsWith("bt2020") && !matrix.StartsWith("bt2020"),"Only SDR 8-bit yuv420p is enabled; HDR, wide gamut and high bit depth remain gated.");
             var i=new Info {Path=p,Demuxer=demuxer,W=(int)N(video,"width"),H=(int)N(video,"height"),Field=S(video,"field_order"),Codec=S(video,"codec_name"),
-                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
+                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),TimeBase=S(video,"time_base"),AudioTimeBase=a.Count==0?"":S(a[0],"time_base"),AudioCodec=a.Count==0?"":S(a[0],"codec_name"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
             Require(i.W>0 && i.H>0 && i.Duration>0 && !double.IsInfinity(i.Duration),"Invalid source dimensions or duration.");
             var fps=S(video,"avg_frame_rate").Split('/');
             i.Fps=fps.Length==2?Fx.D(fps[0])/Fx.D(fps[1]):double.NaN;
@@ -116,14 +123,16 @@ namespace FFmpegForge
         sealed class Route
         {
             public List<string> V=new List<string>(), A=new List<string>();
-            public bool Deinterlaced;
-            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced}; }
+            public bool Deinterlaced, TimingChanged;
+            public PipelineCache Cache;
+            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,Cache=Cache}; }
         }
         sealed class Evaluator
         {
             readonly Pipeline p; readonly Info i; readonly GradeSettings[] grades;
+            readonly string destination;readonly double start,duration;
             readonly Dictionary<int,Route[]> memo=new Dictionary<int,Route[]>();
-            public Evaluator(Pipeline p,Info i,GradeSettings[] grades) {this.p=p;this.i=i;this.grades=grades;}
+            public Evaluator(Pipeline p,Info i,GradeSettings[] grades,string destination,double start,double duration) {this.p=p;this.i=i;this.grades=grades;this.destination=destination;this.start=start;this.duration=duration;}
             Route Input(PNode n,int port)
             {
                 var l=p.Links.FirstOrDefault(x=>x.To==n.Id && x.ToPort==port);
@@ -168,6 +177,23 @@ namespace FFmpegForge
                 Require(error==null,error);
                 if(!string.IsNullOrEmpty(chain))r.V.Add(chain);
             }
+            void Cache(Route r,PNode n)
+            {
+                if(!n.Cache)return; // explicitly disabled cache is an inline route
+                Require(r.Cache==null,"Only one active cache point per route is enabled.");
+                Require(Formats.ExtOf(i.Path)=="mkv"&&i.TimeBase=="1/1000"&&i.Field=="progressive"&&
+                    (i.Fps==25||i.Fps==50)&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709"&&
+                    (i.Range=="tv"||i.Range=="mpeg"),"Cache currently requires tagged limited-range progressive Rec.709 MKV, 25 or 50 fps, millisecond video time base.");
+                Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&!r.TimingChanged&&r.A.Count==0,
+                    "Cache requires full source duration, no preceding frame-rate changes, deinterlacing or audio filters.");
+                Require(i.Channels==0||i.AudioTimeBase=="1/1000","Cache requires a millisecond audio time base.");
+                var path=Path.Combine(destination,".forge-cache-"+Guid.NewGuid().ToString("N")+".mkv");
+                string args="-protocol_whitelist file -f matroska -i "+Fx.Q(i.Path)+" -map 0:v:0 -map 0:a:0? -sn -dn";
+                if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
+                args+=" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a copy -map_metadata 0 -map_chapters -1";
+                r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id};
+                r.V.Clear();r.A.Clear();
+            }
             Route[] Eval(PNode n)
             {
                 Route[] old;if(memo.TryGetValue(n.Id,out old))return old;
@@ -186,7 +212,7 @@ namespace FFmpegForge
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;
-                            case "deint":r.V.Add("bwdif=mode="+(n.Int("mode",0)==0?"send_field":"send_frame")+":parity=auto:deint=all");r.Deinterlaced=true;break;
+                            case "deint":r.V.Add("bwdif=mode="+(n.Int("mode",0)==0?"send_field":"send_frame")+":parity=auto:deint=all");r.Deinterlaced=true;r.TimingChanged=true;break;
                             case "denoise":
                                 int k=n.Int("str",1);
                                 r.V.Add(n.Int("algo",0)==0? "hqdn3d="+new[]{"2","4","6"}[k] : "nlmeans=s="+new[]{"2","4","7"}[k]);break;
@@ -196,9 +222,10 @@ namespace FFmpegForge
                                 r.V.Add("scale=-2:"+h+":flags=lanczos");break;
                             case "fps":
                                 Require(n.Int("mode",0)==0,"Motion interpolation is not yet enabled.");
-                                r.V.Add("fps="+J(n.Num("fps",60)));break;
+                                r.V.Add("fps="+J(n.Num("fps",60)));r.TimingChanged=true;break;
                             case "sharpen":r.V.Add("cas=strength="+J(n.Num("str",0.4)));break;
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
+                            case "cache":Cache(r,n);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
                                 Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"),
@@ -288,9 +315,9 @@ namespace FFmpegForge
                 var i=Inspect(path); double start=src.Num("start",0),dur=src.Num("dur",0);
                 Require(start<i.Duration,"Trim starts beyond EOF: "+path);
                 dur=dur>0?Math.Min(dur,i.Duration-start):i.Duration-start;
-                var e=new Evaluator(p,i,grades);int count=0;
+                var e=new Evaluator(p,i,grades,destination,start,dur);int count=0;
                 foreach(var n in outputs) {
-                    Cancel(cancel);var r=e.Output(n);if(r==null)continue;
+                    Cancel(cancel);var r=e.Output(n);if(r==null)continue;r=r.Copy(); // output-specific audio filters must not mutate a memoized route
                     Require(!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before output.");
                     Require(r.A.Count==0||i.Channels>0,"Active audio filters require an audio track.");
                     var fmt=outputFormats[n.Int("format",0)];
@@ -298,7 +325,7 @@ namespace FFmpegForge
                     string target=Path.GetFullPath(Path.Combine(destination,Path.GetFileNameWithoutExtension(path)+n.Get("suffix")+"."+fmt.Ext));
                     Require(occupied.Add(target)&&!File.Exists(target)&&!Directory.Exists(target),"Output exists or conflicts with another source/output: "+target);
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
-                    string args="-protocol_whitelist file -f "+i.Demuxer+" -ss "+J(start)+" -t "+J(dur)+" -i "+Fx.Q(path)+
+                    string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+" -ss "+J(start)+" -t "+J(dur)+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         " -map 0:v:0 -map 0:a:0? -sn -dn";
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
@@ -312,7 +339,7 @@ namespace FFmpegForge
                     } else args+=" -an";
                     args+=" -map_metadata 0 -map_chapters -1"+(fmt.Ext=="mp4"?" -movflags +faststart":"");
                     var info=new FileInfo(path);
-                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=info.Length,InputWriteTime=info.LastWriteTimeUtc});
+                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=info.Length,InputWriteTime=info.LastWriteTimeUtc,Cache=r.Cache});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -320,13 +347,63 @@ namespace FFmpegForge
             return plans;
         }
 
+        static string VideoTimes(string path,double fps)
+        {
+            string raw=Fx.Probe("-protocol_whitelist file -f matroska -select_streams v:0 -show_packets -show_entries packet=pts,duration -of csv=p=0 "+Fx.Q(path),120000);
+            var pts=new List<long>();long step=(long)(1000/fps);
+            foreach(string line in raw.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)) {
+                var kv=line.Trim().Split(',');long p,d;
+                Require(kv.Length==2&&long.TryParse(kv[0],out p)&&long.TryParse(kv[1],out d)&&p>=0&&d==step,"Cache requires exact CFR video packet timestamps and durations.");
+                pts.Add(long.Parse(kv[0],Fx.IC));
+            }
+            pts.Sort();Require(pts.Count>0,"Cache video contains no packets.");
+            for(int k=0;k<pts.Count;k++)Require(pts[k]==k*step,"Cache requires a zero-based uninterrupted CFR video timeline.");
+            return string.Join(",",pts.Select(x=>x.ToString(Fx.IC)).ToArray());
+        }
+        static string AudioFingerprint(string path)
+        {
+            return Fx.Probe("-protocol_whitelist file -f matroska -select_streams a:0 -show_packets -show_data_hash sha256 -show_entries packet=pts,dts,duration,size,data_hash -of compact=p=0 "+Fx.Q(path),120000).Trim();
+        }
+        static void VerifyCache(PipelineOutput p,Func<bool> cancel)
+        {
+            var a=Inspect(p.Source);var b=Inspect(p.Cache.Path);
+            Require(b.Codec=="ffv1"&&b.TimeBase==a.TimeBase&&b.Field=="progressive"&&b.Fps==a.Fps&&
+                b.Matrix==a.Matrix&&b.Primaries==a.Primaries&&b.Transfer==a.Transfer&&b.Range==a.Range&&
+                b.Channels==a.Channels&&b.Rate==a.Rate&&b.AudioCodec==a.AudioCodec&&b.AudioTimeBase==a.AudioTimeBase,
+                "Cache stream format or color metadata changed.");
+            Cancel(cancel);
+            Require(VideoTimes(p.Source,a.Fps)==VideoTimes(p.Cache.Path,b.Fps),"Cache video timeline changed.");
+            Cancel(cancel);
+            if(a.Channels>0) {
+                string source=AudioFingerprint(p.Source);Cancel(cancel);
+                Require(!string.IsNullOrWhiteSpace(source)&&source==AudioFingerprint(p.Cache.Path),"Cache audio packet data or timestamps changed.");
+            }
+            Cancel(cancel);
+        }
         public static void Execute(List<PipelineOutput> plans,Action<double> progress,Action<string> log,Func<bool> cancel)
         {
             int done=0;
+            var ready=new HashSet<PipelineCache>();
+            var owned=new List<string>();
+            try {
             foreach(var p in plans) {
                 Cancel(cancel);var source=new FileInfo(p.Source);
                 Require(source.Exists&&source.Length==p.InputSize&&source.LastWriteTimeUtc==p.InputWriteTime,"Source changed after planning: "+p.Source);
                 Require(!File.Exists(p.Destination)&&!Directory.Exists(p.Destination),"Output exists: "+p.Destination);
+                if(p.Cache!=null && !ready.Contains(p.Cache)) {
+                    Require(!File.Exists(p.Cache.Path)&&!Directory.Exists(p.Cache.Path),"Cache path already exists.");
+                    owned.Add(p.Cache.Path);
+                    string ce;
+                    if(log!=null)log("Caching node "+p.Cache.NodeId+" (once for this run).");
+                    Cancel(cancel);
+                    int cc=Fx.Run(p.Cache.Arguments+" "+Fx.Q(p.Cache.Path),p.Duration,null,log,cancel,out ce);
+                    Cancel(cancel);
+                    Require(cc==0&&File.Exists(p.Cache.Path)&&new FileInfo(p.Cache.Path).Length>0,"Cache encoding failed ("+cc+"): "+ce);
+                    VerifyCache(p,cancel);
+                    source.Refresh();Require(source.Exists&&source.Length==p.InputSize&&source.LastWriteTimeUtc==p.InputWriteTime,"Source changed while caching.");
+                    ready.Add(p.Cache);
+                    if(log!=null)log("Cache verified: node "+p.Cache.NodeId+".");
+                } else if(p.Cache!=null&&log!=null)log("Reusing cache node "+p.Cache.NodeId+".");
                 string temp=Path.Combine(Path.GetDirectoryName(p.Destination),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(p.Destination));
                 try {
                     string error;if(log!=null)log("Encoding "+p.Encoder+" → "+p.Destination);
@@ -337,6 +414,7 @@ namespace FFmpegForge
                     if(log!=null)log("Written: "+p.Destination);
                 } finally {try{File.Delete(temp);}catch{}}
             }
+            } finally {foreach(string path in owned)try{File.Delete(path);}catch(Exception ex){if(log!=null)log("Cache cleanup failed: "+path+" ("+ex.Message+")");}}
         }
     }
 }
