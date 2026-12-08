@@ -99,7 +99,7 @@ namespace FFmpegForge
                 Need(probe.Contains("width="+side+"\n")||probe.Contains("width="+side+"\r\n"),"Sticker width mismatch.");
                 Need(probe.Contains("height="+side+"\n")||probe.Contains("height="+side+"\r\n"),"Sticker height mismatch.");
                 var m=System.Text.RegularExpressions.Regex.Match(probe,@"nb_read_frames=(\d+)");
-                int count;Need(m.Success&&int.TryParse(m.Groups[1].Value,out count)&&count>=2&&count<=Math.Ceiling(cap*fps)+1,"Sticker decoded frame count invalid.");
+                int count=0;Need(m.Success&&int.TryParse(m.Groups[1].Value,out count)&&count>=2&&count<=Math.Ceiling(cap*fps)+1,"Sticker decoded frame count invalid.");
                 if(k==0){
                     Need(probe.Contains("codec_name=vp9"),"Not VP9.");
                     Need(probe.IndexOf("alpha_mode=1",StringComparison.OrdinalIgnoreCase)>=0,"VP9 alpha track missing.");
