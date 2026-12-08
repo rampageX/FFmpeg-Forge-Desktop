@@ -1108,16 +1108,19 @@ namespace FFmpegForge
                 {
                     if (f.ShowDialog(this) != DialogResult.OK || f.Report == null || f.Report.Error != null) return;
                     using (var preview = new RestorationStudioForm(j.Path, f.Report.Restore.Clone()))
-                        if (preview.ShowDialog(this) == DialogResult.OK) liteRestore = preview.Result.Clone();
+                        if (preview.ShowDialog(this) == DialogResult.OK) { liteRestore = preview.Result.Clone(); Log("Restoration enabled: "+liteRestore.Summary(),Theme.Accent1); }
                 }
             });
-            m.Items.Add("Restoration Studio (preview)…", null, (s, e) =>
+            m.Items.Add("Restoration Studio…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
                 var j = SelectedJob();
                 using (var f = new RestorationStudioForm(j != null && j.Kind == MediaKind.Video ? j.Path : null, liteRestore.Clone()))
-                    if (f.ShowDialog(this) == DialogResult.OK) liteRestore = f.Result.Clone();
+                    if (f.ShowDialog(this) == DialogResult.OK) { liteRestore = f.Result.Clone(); Log("Restoration enabled: "+liteRestore.Summary(),Theme.Accent1); }
             });
+            var repairToggle = new ToolStripMenuItem("Restoration enabled for conversion") { Checked=liteRestore.Enabled, CheckOnClick=true, Enabled=!running };
+            repairToggle.CheckedChanged += (s,e) => { if(!running) { liteRestore.Enabled=repairToggle.Checked; Log("Restoration: "+(liteRestore.Enabled?liteRestore.Summary():"disabled"),Theme.Accent1); } };
+            m.Items.Add(repairToggle);
             m.Items.Add("Color Studio (preview / LUT export)…", null, (s, e) => OpenLiteColorStudio());
             m.Items.Add("HDR10+ / Dolby Vision tools…", null, (s, e) =>
             {
@@ -1823,6 +1826,8 @@ namespace FFmpegForge
         {
             exe = Runner.FFmpeg;
             plan = null;
+            err=RestorationProduction.Check(job,s);
+            if(err!=null){args=null;expected=0;return false;}
             string why;
             {
                 string ak = s.ACodec == "auto" ? s.Format.ACodec : s.ACodec;
@@ -2074,6 +2079,7 @@ namespace FFmpegForge
         ConvSettings Snapshot()
         {
             var s = new ConvSettings();
+            s.Restore=liteRestore.Clone();
             s.Format = CurrentFormat;
             s.VCodec = cbVCodec.SelectedItem is Choice ? ((Choice)cbVCodec.SelectedItem).Key : "auto";
             s.QualityIdx = cbQuality.SelectedIndex;
@@ -2224,6 +2230,7 @@ namespace FFmpegForge
             if (list.Items.Count == 0) { AddFilesDialog(); if (list.Items.Count == 0) return; }
             var s = Snapshot();
             if (s.Format == null) return;
+            if(RestorationProduction.Active(s)) Log("Restoration enabled for this queue: "+s.Restore.Summary(),Theme.Accent1);
             if (s.OutDir != null)
             {
                 if (s.OutDir.Length == 0) { MessageBox.Show(this, "Please choose a destination folder.", "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }

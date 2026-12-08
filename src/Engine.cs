@@ -44,7 +44,7 @@ namespace FFmpegForge
 
     public class ConvSettings
     {
-        public RestoreSettings Restore; // staged core; not active in production graph yet
+        public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
         public OutFormat Format;
         // video
         public string VCodec = "auto";
@@ -154,7 +154,8 @@ namespace FFmpegForge
         /// Builds the FFmpeg argument line. Returns null + error when the conversion is impossible.
         public static string Build(Job job, ConvSettings s, string outPath, out double expected, out string error)
         {
-            expected = 0; error = null;
+            expected = 0; error = RestorationProduction.Check(job,s);
+            if(error!=null)return null;
             var pre = new List<string>();
             var post = new List<string>();
             var fmt = s.Format;
@@ -276,7 +277,7 @@ namespace FFmpegForge
                     {
                         bool even = NeedsEven(vkey);
                         string[] rule = FormatRules.Video(Tail(MapCodec(vkey, true)), fmt.Muxer);
-                        vf = Join(rtxChain, rotChain, userV, dnChain, scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), rule != null ? rule[0] : null,
+                        vf = Join(rtxChain, rotChain, userV, dnChain, RestorationProduction.BeforeScale(job,s), scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), RestorationProduction.AfterScale(s), rule != null ? rule[0] : null,
                             vkey.StartsWith("dnxhr") ? "scale='max(256,trunc(iw/2)*2)':'max(120,trunc(ih/2)*2)'" : null);   // DNxHR minimum 256x120
                         if (fps > 0 && !fromStill) post.Add("-r " + Formats.Rate(fps));
                         if (rule != null && rule[2] != null) { post.Add(rule[2]); vkey = "__replaced"; }

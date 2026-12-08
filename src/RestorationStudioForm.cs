@@ -55,7 +55,7 @@ namespace FFmpegForge
             compare = Combo("Show", 0, "Before | after (drag the line)", "After only", "Before only");
             // the two main buttons stay visible at the bottom right, whatever the scroll position of the options
             var acts = new Panel { Dock = DockStyle.Right, Width = Theme.S(330), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), 0, 0, 0) };
-            var bUse = new FlatBtn("Keep preview settings") { Dock = DockStyle.Top, Height = Theme.S(40), Primary = true };
+            var bUse = new FlatBtn("Apply to conversion") { Dock = DockStyle.Top, Height = Theme.S(40), Primary = true };
             var bCancel = new FlatBtn("Cancel") { Dock = DockStyle.Top, Height = Theme.S(34) };
             bUse.Click += (s, e) => { Result = Get(); DialogResult = DialogResult.OK; Close(); };
             bCancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
@@ -123,7 +123,7 @@ namespace FFmpegForge
             var n = new List<string>();
             var r = Get();
             n.Add("Treatments: " + r.Summary() + ".");
-            n.Add("Preview only. Stabilisation is not shown; production two-pass stabilization is not integrated yet.");
+            n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Other treatments remain preview-only and block conversion rather than being silently skipped.");
             notes.Text = string.Join(" ", n.ToArray());
         }
 
