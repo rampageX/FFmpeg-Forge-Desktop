@@ -102,9 +102,11 @@ namespace FFmpegForge
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
             var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demuxer+
-                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,avg_frame_rate,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -of json "+Fx.Q(p),30000));
+                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,avg_frame_rate,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Could not probe source.");
+            var chapters=ArrayAt(root,"chapters");
+            Require(chapters==null||chapters.Count==0,"Chapter preservation is not enabled in this slice.");
             var v=streams.Where(x=>S(x,"codec_type")=="video").ToList();
             var a=streams.Where(x=>S(x,"codec_type")=="audio").ToList();
             Require(v.Count==1 && a.Count<=1 && streams.Count==v.Count+a.Count,"Pipeline execution currently requires one video and at most one audio track; subtitles, attachments and extra tracks are not yet supported.");
