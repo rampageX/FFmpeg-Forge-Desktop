@@ -372,6 +372,7 @@ namespace FFmpegForge
             l.Add(new TTool {Cat="Quality control",No="50",Name="Broadcast preset screening",Desc="Compare measured properties with upstream delivery presets. Not formal compliance certification; unsupported measurements remain incomplete.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,true)}
                 .Add(TParam.Pick("profile","Delivery preset",0,ToolkitQc.Profiles.Select(x=>x.Name).ToArray())));
             l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
+            l.Add(new TTool {Cat="Performance",No="39",Name="CPU / GPU benchmark",Desc="18 fixed upstream encoder, scaling and decoder tests; 1080p or 4K generated video. Explicit hardware routes, verified frame counts, cancellable, saved history.",Input="none",Open=(w,h,f)=>{using(var d=new BenchmarkForm())d.ShowDialog(w);}});
             return l;
         }
     }
