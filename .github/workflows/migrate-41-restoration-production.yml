@@ -1,0 +1,156 @@
+name: Forge Lite 4.1 migration - Restoration production
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-restoration-production.py', '.github/workflows/migrate-41-restoration-production.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-restoration-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-restoration-production.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual main conversion with Restoration and route guards
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Restore (stage15) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=3,noise=c0s=15:c0f=t+u' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=3' -map 0:v -map 1:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Source fixture failed' }
+          $inter = Join-Path $root 'DVD.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=50:duration=2' -vf 'tinterlace=interleave_top,setfield=tff' -c:v mpeg2video -flags +ildct+ilme -field_order tt -pix_fmt yuv420p -y $inter
+          if ($LASTEXITCODE -ne 0) { throw 'Interlaced fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class RestoreProductionSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings {Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac",Restore=new RestoreSettings()};}
+              static string Build(Job j,ConvSettings s,string output){
+                  double dur;string error;var cmd=CommandBuilder.Build(j,s,output,out dur,out error);Check(cmd!=null,error);return cmd;
+              }
+              static void Reject(Job j,ConvSettings s,string output){
+                  double dur;string error;Check(CommandBuilder.Build(j,s,output,out dur,out error)==null&&!string.IsNullOrEmpty(error),"Unsupported restoration route accepted");
+              }
+              static void Run(Job j,ConvSettings s,string output){
+                  double dur;string error;var cmd=CommandBuilder.Build(j,s,output,out dur,out error);Check(cmd!=null,error);
+                  int ec=Runner.Run(Runner.FFmpeg,cmd,dur,p=>{},Console.WriteLine,()=>false,out error);
+                  Check(ec==0&&File.Exists(output),"Actual export failed: "+error);
+              }
+              static string Hash(string p){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map 0:v:0 -an -c:v rawvideo -f hash -hash sha256 -").Trim();}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  var dir=args[1];var j=Fx.Info(Path.Combine(dir,"Source & (SDR).mkv"));
+                  var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),output=Path.Combine(dir,"restored.mkv");
+                  Check(j.Probed&&j.HasVideo,"Source probe failed");
+                  var disabled=Build(j,s,baseline);s.Restore=null;Check(Build(j,s,baseline)==disabled,"Disabled settings changed baseline command");
+                  Run(j,s,baseline);
+                  s.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deblock=true,Deband=true,Deflicker=true,Grain=2};
+                  var cmd=Build(j,s,output);Check(cmd.Contains("hqdn3d=")&&cmd.Contains("deblock=")&&cmd.Contains("noise=c0s="),"Repair filters missing");
+                  Run(j,s,output);
+                  var result=Fx.Info(output);Check(result.Probed&&result.Width==320&&result.Height==240&&result.HasAudio&&Math.Abs(result.Duration-3)<0.1,"Output shape");
+                  Check(Hash(output)!=Hash(baseline),"Repair has no effect");
+                  var count=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(output));
+                  Check(count.Contains("nb_read_frames=75"),"Restoration changed frame count: "+count);
+                  s.ResW=160;s.ResH=120;
+                  cmd=Build(j,s,output);Check(cmd.IndexOf("hqdn3d=")<cmd.IndexOf("scale=")&&cmd.IndexOf("scale=")<cmd.IndexOf("noise=c0s="),"Repair/resize/grain order");
+                  string resized=Path.Combine(dir,"resized.mkv");Run(j,s,resized);Check(Fx.Info(resized).Width==160&&Fx.Info(resized).Height==120,"Resize result");
+                  s.ResW=s.ResH=0;
+                  foreach(var name in new[]{"Dust","Repair","ChromaAb","Color","Stabilize"}){
+                      var field=typeof(RestoreSettings).GetField(name);field.SetValue(s.Restore,true);Reject(j,s,output);field.SetValue(s.Restore,false);
+                  }
+                  s.VCodec="copy";Reject(j,s,output);s.VCodec="ffv1";
+                  s.KeepVideo=true;Reject(j,s,output);s.KeepVideo=false;
+                  s.Deint=1;Reject(j,s,output);s.Deint=0;
+                  s.FilterComplex="[0:v]null[vout]";Reject(j,s,output);s.FilterComplex="";
+                  s.CustomArgs="-vf null";Reject(j,s,output);s.CustomArgs="";
+                  s.DnEnabled=true;Reject(j,s,output);s.DnEnabled=false;
+                  s.ScaleEnabled=true;Reject(j,s,output);s.ScaleEnabled=false;
+                  string pix=j.PixFmt;j.PixFmt="yuv420p10le";Reject(j,s,output);j.PixFmt=pix;
+                  var dvd=Fx.Info(Path.Combine(dir,"DVD.mkv"));Check(dvd.IsInterlaced,"Interlaced fixture not detected");
+                  s.Restore=new RestoreSettings{Enabled=true,AutoDeint=true,Deblock=true};
+                  string deint=Path.Combine(dir,"deinterlaced.mkv");
+                  Check(Build(dvd,s,deint).Contains("bwdif=mode=send_frame"),"Auto deinterlace missing");
+                  Run(dvd,s,deint);Check(!Fx.Info(deint).IsInterlaced,"Output remains interlaced");
+                  s.Restore.AutoDeint=false;Reject(dvd,s,deint);
+                  // Hardware command selection is unchanged; actual GPU encoding is owner acceptance.
+                  s.Restore.AutoDeint=true;s.VCodec="nvh265";
+                  Check(Build(dvd,s,deint).Contains("-c:v hevc_nvenc"),"NVENC selection changed");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new RestorationStudioForm(null,s.Restore)){f.Show();Application.DoEvents();f.Close();}
+                  Console.WriteLine("PASS: main conversion FFV1 repair, resize ordering, full duration/frame count, automatic deinterlacing, disabled equivalence and incompatible-route guards");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'RestoreProductionSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/RestoreProductionSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Restoration production smoke compile failed' }
+          & dist/RestoreProductionSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Restoration production smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage15-restore-production
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/RestorationProduction.cs src/Engine.cs src/MainForm.cs src/RestorationStudioForm.cs
+          git commit -m "feat: integrate bounded traditional Restoration into main conversion"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
