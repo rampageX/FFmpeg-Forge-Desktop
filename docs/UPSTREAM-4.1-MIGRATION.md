@@ -47,6 +47,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All thirty batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 31 candidate (CI pending)
+
+Optional isolated OpenColorIO 2.4.2 with fixed ACES 1.3 Studio built-in config. Official processor transforms baked to 65³ cube, checked against CPU processor anchors. Main conversion limited to the same tagged Rec.709 8/10-bit wheels/curves route as built-in ACES. Unit-domain integer processing may clip out-of-range values; not a full scene-linear ACES pipeline. No automatic install/network access or external configuration files. Generic built-in OCIO remains preview-only; custom config support gated. Actual FFV1/HEVC, audio/frame count and preview tests added.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Standalone tagged limited-range progressive Rec.709 ↔ Rec.2020 SDR (BT.709 transfer) conversion verified for native-size/rate 8/10-bit 4:2:0, with source tag validation and monitor display transform. Standalone PQ/HLG → Rec.709 Hable tone mapping verified on full-duration, native-size/rate 10-bit MKV sources without mastering/CLL/dynamic HDR side data; source and output scans required; still preview uses the same chain and live encoding preview is disabled to prevent double tone mapping. Built-in ACES approximation verified for native-size/rate progressive tagged limited-range Rec.709 8/10-bit with wheels/curves, two generated 65³ LUTs and process-isolated generation. This is display-referred gamma 2.4/Hill fit, not official ACES. Other HDR/SDR colour-space conversions, combined creative grading/restoration with colour management, official ACES/OCIO, 10-bit HSL/saturation and HDR metadata writing remain gated. HDR visual quality and physical GPU acceptance remain pending.

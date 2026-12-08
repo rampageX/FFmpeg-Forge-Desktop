@@ -112,12 +112,13 @@ namespace FFmpegForge
                 !string.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0||
                 s.Filters.Any(f=>f.Enabled&&f.Kind=='V'&&!string.IsNullOrWhiteSpace(f.Expr)))
                 return "Color Studio cannot yet be combined with separate AI/Scale/deinterlace stages, audio track editing, rotation, image sequences or custom video graphs/arguments.";
-            if(g.Aces<0||g.Aces>1||g.OcioOn||g.HdrMaxCll!=0||g.HdrMaxFall!=0)
-                return "Official ACES/OCIO and HDR metadata writing are not enabled in production.";
-            if(g.Aces==1){
+            if(g.Aces<0||g.Aces>2||g.OcioOn||g.HdrMaxCll!=0||g.HdrMaxFall!=0)
+                return "Generic OCIO and HDR metadata writing are not enabled in production.";
+            if(g.Aces==2&&!ColorTools.OcioReady)return "Official ACES requires OpenColorIO 2.4.2 in Tools/ocio-venv.";
+            if(g.Aces==1||g.Aces==2){
                 if(SdrSpace(j)!="709"||Managed(s)||RestorationProduction.Active(s)||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.CoverMode!=0||
                     !string.IsNullOrEmpty(g.Lut)||!string.IsNullOrEmpty(g.MatchLut)||Math.Abs(g.Saturation-1)>1e-6||g.Hsl.Any(h=>h.Any(v=>Math.Abs(v)>1e-6)))
-                    return "Built-in ACES approximation requires tagged progressive Rec.709 at native size/rate; wheels and curves only, no other colour-space transform, HSL, saturation, external LUT or Restoration.";
+                    return "ACES requires tagged progressive Rec.709 at native size/rate; wheels and curves only, no other colour-space transform, HSL, saturation, external LUT or Restoration.";
             }
             if(Managed(s))return ManagedCheck(j,s);
             if(!Between(g.Saturation,0,2)||!Between(g.Contrast,0.5,1.5)||!Between(g.Temperature,-1,1)||

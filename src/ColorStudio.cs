@@ -162,7 +162,7 @@ namespace FFmpegForge
             string mtx = space == "pq" || space == "hlg" || space == "2020sdr" ? "bt2020" : "bt709";
             c.Add("scale=in_color_matrix=" + mtx + ":in_range=auto,format=gbrp16le");
             if (!string.IsNullOrEmpty(match) && File.Exists(match)) c.Add("lut3d=file='" + Esc(match) + "':interp=tetrahedral");
-            if (g.OcioOn && !string.IsNullOrEmpty(g.OcioConfig))
+            if (g.OcioOn)
             {
                 // generic OpenColorIO transform: input space → output space / display-view (baked to a 65³ LUT)
                 string lut = ColorTools.BakeOcio(g.OcioConfig, g.OcioIn, g.OcioOut, g.OcioDisplay, g.OcioView, out error);
@@ -171,6 +171,7 @@ namespace FFmpegForge
             }
             else if (g.Aces > 0)
             {
+                if(g.Aces>2){error="Unknown ACES mode.";return null;}
                 string idt, odt;
                 if (!AcesLuts(g.Aces == 2, out idt, out odt, out error)) return null;
                 c.Add("lut3d=file='" + Esc(idt) + "':interp=tetrahedral");
@@ -264,8 +265,8 @@ namespace FFmpegForge
             if (ocio)
             {
                 // the grade happens on ACEScct values (log, inside the 0-1 range of the pipeline)
-                idt = ColorTools.BakeOcio("ocio://studio-config-latest", "Rec.1886 Rec.709 - Display", "ACEScct", null, null, out error);
-                odt = idt == null ? null : ColorTools.BakeOcio("ocio://studio-config-latest", "ACEScct", null, "Rec.1886 Rec.709 - Display", "ACES 1.0 - SDR Video", out error);
+                idt = ColorTools.BakeOcio(ColorTools.StudioConfig, "Rec.1886 Rec.709 - Display", "ACEScct", null, null, out error);
+                odt = idt == null ? null : ColorTools.BakeOcio(ColorTools.StudioConfig, "ACEScct", null, "Rec.1886 Rec.709 - Display", "ACES 1.0 - SDR Video", out error);
                 return idt != null && odt != null;
             }
             lock(AcesLock){
@@ -503,13 +504,13 @@ namespace FFmpegForge
             }
         }
 
+        public const string StudioConfig="ocio://studio-config-v2.2.0_aces-v1.3_ocio-v2.4";
         public static string Python
         {
             get
             {
-                foreach (var p in new[] { Path.Combine(Root, "venv", "Scripts", "python.exe"), Path.Combine(Root, "venv", "bin", "python") })
-                    if (File.Exists(p)) return p;
-                return null;
+                string p=Path.Combine(Root,"ocio-venv","Scripts","python.exe");
+                return File.Exists(p)?p:null;
             }
         }
 
@@ -517,10 +518,7 @@ namespace FFmpegForge
         {
             get
             {
-                if (Python == null) return false;
-                foreach (var d in new[] { Path.Combine(Root, "venv", "Lib", "site-packages", "PyOpenColorIO") }) if (Directory.Exists(d)) return true;
-                try { string lib = Path.Combine(Root, "venv", "lib"); if (Directory.Exists(lib)) foreach (var py in Directory.GetDirectories(lib)) if (Directory.Exists(Path.Combine(py, "site-packages", "PyOpenColorIO"))) return true; } catch { }
-                return false;
+                return Python!=null&&Directory.Exists(Path.Combine(Root,"ocio-venv","Lib","site-packages","PyOpenColorIO"));
             }
         }
 
@@ -549,54 +547,73 @@ namespace FFmpegForge
             sb.Append('\\', bs * 2); sb.Append('"'); return sb.ToString();
         }
 
+        static readonly object OcioLock=new object();
+        static string ocioDir;
         static string Script()
         {
-            string p = Path.Combine(Root, "forge_ocio.py");
-            Directory.CreateDirectory(Root);
-            using (var s = typeof(ColorTools).Assembly.GetManifestResourceStream("forge_ocio.py"))
-            using (var r = new StreamReader(s, Encoding.UTF8)) File.WriteAllText(p, r.ReadToEnd().Replace("\r\n", "\n"), new UTF8Encoding(false));
+            if(ocioDir==null){
+                ocioDir=Path.Combine(ColorGrade.LutDir,"ocio-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(ocioDir);
+                AppDomain.CurrentDomain.ProcessExit+=(sender,e)=>{try{Directory.Delete(ocioDir,true);}catch{}};
+            }
+            string p=Path.Combine(ocioDir,"forge_ocio.py");
+            using(var stream=typeof(ColorTools).Assembly.GetManifestResourceStream("forge_ocio.py"))
+            using(var reader=new StreamReader(stream,Encoding.UTF8))
+                File.WriteAllText(p,reader.ReadToEnd().Replace("\r\n","\n"),new UTF8Encoding(false));
             return p;
         }
-
-        static string RunPy(string args, out string error)
+        static string RunPy(string args,out string error)
         {
-            error = null;
-            if (!OcioReady) { error = "OpenColorIO is not installed in the optional Tools environment."; return null; }
-            var psi = new ProcessStartInfo(Python, "-u " + Q(Script()) + " " + args)
-            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = Root };
-            using (var p = Process.Start(psi))
-            {
-                var errT = p.StandardError.ReadToEndAsync();
-                var outT = p.StandardOutput.ReadToEndAsync();
-                if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } error = "OpenColorIO timed out."; return null; }
-                string o = outT.Result;
-                if (p.ExitCode != 0) { error = "OpenColorIO: " + errT.Result.Trim(); return null; }
-                return o;
+            error=null;
+            if(!OcioReady){error="Install OpenColorIO 2.4.2 in Tools/ocio-venv (see docs/OCIO.md). No automatic install.";return null;}
+            try{
+                string script=Script();
+                var psi=new ProcessStartInfo(Python,"-I -B -u "+Q(script)+" "+args)
+                {UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,WorkingDirectory=ocioDir};
+                foreach(string k in psi.EnvironmentVariables.Keys.Cast<string>().Where(k=>k.StartsWith("OCIO",StringComparison.OrdinalIgnoreCase)).ToArray())
+                    psi.EnvironmentVariables.Remove(k);
+                using(var proc=Process.Start(psi)){
+                    var err=proc.StandardError.ReadToEndAsync();var output=proc.StandardOutput.ReadToEndAsync();
+                    if(!proc.WaitForExit(120000)){try{proc.Kill();}catch{}proc.WaitForExit();error="OpenColorIO timed out.";return null;}
+                    if(proc.ExitCode!=0){error="OpenColorIO: "+err.Result.Trim();return null;}
+                    return output.Result;
+                }
+            }catch(Exception ex){error="OpenColorIO: "+ex.Message;return null;}
+        }
+        static bool AllowedConfig(string config){
+            return config==StudioConfig||config=="ocio://studio-config-latest";
+        }
+        static bool Token(string s){return !string.IsNullOrWhiteSpace(s)&&s.Length<=256&&s.IndexOfAny(new[]{'\r','\n','\0','|'})<0;}
+        public static List<string> List(string config,out string error)
+        {
+            lock(OcioLock){
+                if(!AllowedConfig(config)){error="Only the pinned built-in ACES studio config is enabled; external configs are gated.";return null;}
+                string o=RunPy("-config "+Q(StudioConfig)+" -list",out error);
+                return o==null?null:o.Split('\n').Select(l=>l.Trim()).Where(l=>l.StartsWith("cs:")||l.StartsWith("dv:")).ToList();
             }
         }
-
-        /// Colour spaces, displays and views of an OCIO config ("cs:<name>", "dv:<display>|<view>" lines).
-        public static List<string> List(string config, out string error)
+        static readonly Dictionary<Tuple<string,string,string,string>,string> baked=new Dictionary<Tuple<string,string,string,string>,string>();
+        public static string BakeOcio(string config,string inSpace,string outSpace,string display,string view,out string error)
         {
-            string o = RunPy("-config " + Q(config) + " -list", out error);
-            return o == null ? null : o.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
-        }
-
-        static readonly Dictionary<string, string> baked = new Dictionary<string, string>();
-
-        /// Bakes an OCIO transform to a 65³ .cube (cached). Either outSpace, or display + view.
-        public static string BakeOcio(string config, string inSpace, string outSpace, string display, string view, out string error)
-        {
-            error = null;
-            string key = config + "|" + inSpace + "|" + outSpace + "|" + display + "|" + view;
-            string cached;
-            if (baked.TryGetValue(key, out cached) && File.Exists(cached)) return cached;
-            if (string.IsNullOrEmpty(inSpace) || (string.IsNullOrEmpty(outSpace) && (string.IsNullOrEmpty(display) || string.IsNullOrEmpty(view)))) { error = "OpenColorIO: choose the input and the output colour spaces."; return null; }
-            string path = Path.Combine(ColorGrade.LutDir, "ocio_" + ((uint)key.GetHashCode()).ToString("x8") + ".cube");
-            string args = "-config " + Q(config) + " -in " + Q(inSpace) + (string.IsNullOrEmpty(outSpace) ? " -display " + Q(display) + " -view " + Q(view) : " -out " + Q(outSpace)) + " -size 65 -o " + Q(path);
-            if (RunPy(args, out error) == null || !File.Exists(path)) return null;
-            baked[key] = path;
-            return path;
+            lock(OcioLock){
+                error=null;
+                if(!AllowedConfig(config)){error="Only the pinned built-in ACES studio config is enabled.";return null;}
+                bool toSpace=Token(outSpace)&&string.IsNullOrEmpty(display)&&string.IsNullOrEmpty(view);
+                bool toView=string.IsNullOrEmpty(outSpace)&&Token(display)&&Token(view);
+                if(!Token(inSpace)||(!toSpace&&!toView)){error="OpenColorIO: choose exactly one output colour space or display/view.";return null;}
+                if(!OcioReady){error="Install OpenColorIO 2.4.2 in Tools/ocio-venv.";return null;}
+                var key=Tuple.Create(inSpace,outSpace??"",display??"",view??"");string cached;
+                if(baked.TryGetValue(key,out cached)&&File.Exists(cached))return cached;
+                string temp=null;
+                try{
+                    Script();string path=Path.Combine(ocioDir,Guid.NewGuid().ToString("N")+".cube");
+                    temp=path+".tmp";
+                    string args="-config "+Q(StudioConfig)+" -in "+Q(inSpace)+(toSpace?" -out "+Q(outSpace):" -display "+Q(display)+" -view "+Q(view))+" -size 65 -o "+Q(temp);
+                    if(RunPy(args,out error)==null||!File.Exists(temp)){error=error??"OpenColorIO did not produce a validated LUT.";return null;}
+                    File.Move(temp,path);baked[key]=path;return path;
+                }catch(Exception ex){error="OpenColorIO LUT bake: "+ex.Message;return null;}
+                finally{if(temp!=null)try{File.Delete(temp);}catch{}}
+            }
         }
     }
 }

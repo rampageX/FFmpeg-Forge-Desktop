@@ -1,0 +1,131 @@
+name: Forge Lite 4.1 migration - Official ACES OpenColorIO
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/ColorProduction.cs','src/ColorStudio.cs','src/ColorStudioForm.cs','tools/forge_ocio.py','.github/workflows/migrate-41-ocio.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-ocio
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Create isolated OCIO environment (CI only)
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Path dist/portable.txt -Force | Out-Null
+          python -m venv dist/Tools/ocio-venv
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO venv failed' }
+          & dist/Tools/ocio-venv/Scripts/python.exe -m pip install opencolorio==2.4.2
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO install failed' }
+      - name: Actual OCIO bake and official ACES conversion
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'OCIO (stage31) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          class OcioSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac",Grade=new GradeSettings{Enabled=true,Aces=2}};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);return c;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported OCIO route accepted");}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);int rc=Runner.Run(Runner.FFmpeg,c,d,p=>{},Console.WriteLine,()=>false,out e);Check(rc==0&&File.Exists(o),e);}
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              static string Esc(string p){return p.Replace("\\","/").Replace(":","\\:");}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],why;
+                  Check(ColorTools.OcioReady,"Optional OCIO runtime not recognized: "+ColorTools.Root);
+                  var list=ColorTools.List(ColorTools.StudioConfig,out why);Check(list!=null,why);
+                  Check(list.Contains("cs:ACEScct")&&list.Contains("cs:Rec.1886 Rec.709 - Display")&&list.Contains("dv:Rec.1886 Rec.709 - Display|ACES 1.0 - SDR Video"),"Pinned config names not found: "+string.Join(";",list.ToArray()));
+                  Check(ColorTools.List("https://example.invalid/config.ocio",out why)==null&&!string.IsNullOrEmpty(why),"Remote config accepted");
+                  Check(ColorTools.List(Path.Combine(dir,"external.ocio"),out why)==null,"External config accepted");
+                  string idt,odt;Check(ColorGrade.AcesLuts(true,out idt,out odt,out why),"Official ACES bake: "+why);
+                  string i2,o2;Check(ColorGrade.AcesLuts(true,out i2,out o2,out why)&&i2==idt&&o2==odt,"Official ACES cache");
+                  foreach(string f in new[]{idt,odt})Check(File.ReadAllLines(f).Count(l=>l.Length>0&&(char.IsDigit(l[0])||l[0]=='-'))==65*65*65,"LUT rows");
+                  Check(ColorTools.BakeOcio(ColorTools.StudioConfig,"invalid source","ACEScct",null,null,out why)==null&&!string.IsNullOrEmpty(why),"Invalid source accepted");
+                  Check(ColorTools.BakeOcio(ColorTools.StudioConfig,"ACEScct","ACEScg","Rec.1886 Rec.709 - Display","ACES 1.0 - SDR Video",out why)==null,"Conflicting destination accepted");
+                  foreach(string pix in new[]{"yuv420p","yuv420p10le"}){
+                      string input=Path.Combine(dir,"source "+pix+".mkv"),output=Path.Combine(dir,"OCIO "+pix+".mkv"),reference=Path.Combine(dir,"reference "+pix+".mkv");
+                      int rc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+" -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+" -map 0:v -map 1:a -vf "+Fx.Q("format="+pix+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -c:v ffv1 -pix_fmt "+pix+" -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(input),2,null,null,()=>false,out why);
+                      Check(rc==0,"OCIO source fixture: "+why);
+                      var j=Fx.Info(input);var s=S();var cmd=Build(j,s,output);Check(cmd.Split(new[]{"lut3d="},StringSplitOptions.None).Length==3,"Missing OCIO LUT pair");
+                      Run(j,s,output);Check(Fx.Info(output).PixFmt==pix&&ColorProduction.SdrSpace(Fx.Info(output))=="709","OCIO output tags");
+                      string filter="scale=in_color_matrix=bt709:in_range=auto,format=gbrp16le,lut3d=file='"+Esc(idt)+"':interp=tetrahedral,lut3d=file='"+Esc(odt)+"':interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv444p16le,format="+pix;
+                      rc=Fx.Run("-i "+Fx.Q(input)+" -map 0:v:0 -an -vf "+Fx.Q(filter)+" -c:v ffv1 -pix_fmt "+pix+" "+Fx.Q(reference),2,null,null,()=>false,out why);
+                      Check(rc==0&&Hash(output,"0:v:0","-an -c:v rawvideo")==Hash(reference,"0:v:0","-an -c:v rawvideo"),"OCIO output differs from reference: "+why);
+                      Check(Hash(output,"0:v:0","-an -c:v rawvideo")!=Hash(input,"0:v:0","-an -c:v rawvideo"),"OCIO no pixel change");
+                      Check(Hash(output,"0:a:0","-vn -c:a pcm_s16le")==Hash(input,"0:a:0","-vn -c:a pcm_s16le"),"OCIO audio changed");
+                      Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(output)).Contains("nb_read_frames=50"),"OCIO frame count");
+                      s.Grade.Wheels[1][0]=0.05;s.Grade.CurveM="0/0 0.5/0.52 1/1";string graded=Path.Combine(dir,"graded "+pix+".mkv");
+                      cmd=Build(j,s,graded);Check(cmd.IndexOf("lut3d=")<cmd.IndexOf("lutrgb=")&&cmd.IndexOf("curves=")<cmd.LastIndexOf("lut3d="),"OCIO grading order");
+                      Run(j,s,graded);Check(Hash(graded,"0:v:0","-an -c:v rawvideo")!=Hash(output,"0:v:0","-an -c:v rawvideo"),"OCIO grading no effect");
+                      s.VCodec="h265";string hevc=Path.Combine(dir,"HEVC "+pix+".mkv");Run(j,s,hevc);Check(Fx.Info(hevc).PixFmt==pix&&ColorProduction.SdrSpace(Fx.Info(hevc))=="709","OCIO HEVC tags");
+                      s.VCodec="ffv1";s.Grade.OcioOn=true;Reject(j,s,output);s.Grade.OcioOn=false;
+                      s.Grade.CmOut="2020sdr";Reject(j,s,output);s.Grade.CmOut="auto";
+                      s.Grade.Saturation=1.1;Reject(j,s,output);s.Grade.Saturation=1;
+                      string pe;Check(ColorGrade.Frame(input,0.5,ColorGrade.Chain(s.Grade,j,null,out pe),160,120,out pe)!=null,"OCIO preview: "+pe);
+                  }
+                  Console.WriteLine("PASS: fixed OCIO runtime and config, validated 65-cube CPU processor anchors, actual 8/10-bit FFV1 reference and HEVC metadata, grade order, audio and preview");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'OcioSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/OcioSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO smoke compile failed' }
+          & dist/OcioSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage31-ocio
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error

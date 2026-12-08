@@ -437,7 +437,7 @@ namespace FFmpegForge
             var gap1 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side }; var gap2 = new Panel { Dock = DockStyle.Right, Width = Theme.S(8), BackColor = Theme.Side };
             foot.Controls.Add(status); foot.Controls.Add(bLut); foot.Controls.Add(gap2); foot.Controls.Add(bCancel); foot.Controls.Add(gap1); foot.Controls.Add(bOk);
             bOk.Click += (s, e) => {
-                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. PQ/HLG to Rec.709: Hable tone mapping, native 10-bit MKV, no HDR side data. HDR source/output validation required. Built-in ACES (Hill approximation): tagged progressive Rec.709 at native size/rate, wheels/curves only. Official ACES/OCIO, other HDR transforms and combined colour management remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+                var answer=MessageBox.Show(this,"Apply grade "+G.Name+" to the conversion queue?\nProduction: tagged Rec.709 SDR 8-bit (wheels, curves, HSL and LUT), or progressive 10-bit HEVC/AV1/FFV1 (wheels, curves and LUT only). Rec.709 to/from Rec.2020 SDR (BT.709 transfer): standalone tagged progressive 8/10-bit conversion at native size/rate. PQ/HLG to Rec.709: Hable tone mapping, native 10-bit MKV, no HDR side data. HDR source/output validation required. Built-in ACES (Hill approximation): tagged progressive Rec.709 at native size/rate, wheels/curves only. Official ACES 1.3 Studio config uses the same restricted grade route and optional OCIO 2.4.2. Generic OCIO and other HDR transforms remain preview-only.\nYes = enable; No = keep for preview only.","Color Studio",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
                 if(answer==DialogResult.Cancel)return;
                 ApplyToConversion=answer==DialogResult.Yes;DialogResult=DialogResult.OK;Close();
             };
@@ -581,11 +581,11 @@ namespace FFmpegForge
             var aces = Combo(p, "ACES", new[] { "Off", "ACES — built in (Rec.709 in / out)", "ACES — OpenColorIO studio config (Rec.709 in / out)" });
             aces.SelectedIndexChanged += (s, e) => { G.Aces = aces.SelectedIndex; Dirty(); };
             Head(p, "OpenColorIO");
-            Note(p, "Any OCIO config (a .ocio file, or the built-in ACES studio config): input colour space → output colour space or display / view, baked into a 65³ LUT.");
+            Note(p, "Pinned ACES 1.3 Studio config: input space → output space or display / view, baked into a 65³ LUT for preview. Install OCIO 2.4.2 in Tools/ocio-venv; external config files are gated.");
             var chk = Add(p, new CheckBox { Text = "Use an OpenColorIO transform", ForeColor = Theme.Text, Height = Theme.S(26) });
             var cfgRow = Add(p, new FlowLayoutPanel { Height = Theme.S(42), BackColor = Theme.Panel });
             var bStudio = new FlatBtn("ACES studio config") { Width = Theme.S(160), Height = Theme.S(32) };
-            var bFile = new FlatBtn("Config file…") { Width = Theme.S(120), Height = Theme.S(32) };
+            var bFile = new FlatBtn("Config file…") { Width = Theme.S(120), Height = Theme.S(32), Enabled=false };
             var cfgLbl = new Label { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(Theme.S(6), Theme.S(9), 0, 0) };
             cfgRow.Controls.Add(bStudio); cfgRow.Controls.Add(bFile); cfgRow.Controls.Add(cfgLbl);
             var oin = Combo(p, "Input colour space", new string[0]);
@@ -602,8 +602,8 @@ namespace FFmpegForge
                 string sel = G.OcioOut ?? (G.OcioDisplay != null ? "Display: " + G.OcioDisplay + " / " + G.OcioView : null);
                 if (sel != null) oout.SelectedItem = sel;
             };
-            bStudio.Click += (s, e) => { G.OcioConfig = "ocio://studio-config-latest"; load(); };
-            bFile.Click += (s, e) => { using (var d = new OpenFileDialog { Filter = "OpenColorIO config (*.ocio)|*.ocio" }) if (d.ShowDialog(this) == DialogResult.OK) { G.OcioConfig = d.FileName; load(); } };
+            bStudio.Click += (s, e) => { G.OcioConfig = ColorTools.StudioConfig; load(); };
+
             chk.CheckedChanged += (s, e) => { G.OcioOn = chk.Checked; if (chk.Checked && !ColorTools.OcioReady) status.Text = "OpenColorIO is not installed in the optional Tools environment."; Dirty(); };
             oin.SelectedIndexChanged += (s, e) => { G.OcioIn = oin.SelectedItem as string; Dirty(); };
             oout.SelectedIndexChanged += (s, e) =>
