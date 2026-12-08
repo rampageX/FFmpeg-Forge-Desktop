@@ -67,7 +67,7 @@ jobs:
           & $ff.FullName -hide_banner -loglevel error -i $in -map 0:v -map 0:a -map 0:a -c copy -y $multi
           if ($LASTEXITCODE -ne 0) { throw 'Multi-audio fixture failed' }
           $inter = Join-Path $root 'Interlaced.mkv'
-          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=50:duration=2' -vf 'tinterlace=interleave_top' -c:v mpeg2video -flags +ildct+ilme -top 1 -pix_fmt yuv420p -y $inter
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=50:duration=2' -vf 'tinterlace=interleave_top,setfield=tff' -c:v mpeg2video -flags +ildct+ilme -field_order tt -pix_fmt yuv420p -y $inter
           if ($LASTEXITCODE -ne 0) { throw 'Interlaced fixture failed' }
           $code = @'
           using System;
