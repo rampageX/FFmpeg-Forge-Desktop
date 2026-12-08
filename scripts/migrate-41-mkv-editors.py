@@ -233,7 +233,7 @@ namespace FFmpegForge
         static string ChapterFile(List<Chapter> list)
         {
             var b=new StringBuilder(";FFMETADATA1\n");
-            foreach(var c in list)b.Append("[CHAPTER]\nTIMEBASE=1/1000\nSTART="+(long)Math.Round(c.Start*1000)+"\nEND="+(long)Math.Round(c.End*1000)+"\ntitle="+Esc(c.Title)+"\n");
+            foreach(var c in list)b.Append("[CHAPTER]\nTIMEBASE=1/1000\nSTART="+(long)Math.Round(c.Start*1000)+"\nEND="+(long)Math.Round(c.End*1000)+"\n");
             return b.ToString();
         }
         static void EqualChapters(List<Chapter> a,List<Chapter> b)
@@ -320,6 +320,7 @@ namespace FFmpegForge
             try{
                 if(chapters!=null&&targetChapters.Count>0){meta=Fx.Temp("toolbox",".ffmeta");File.WriteAllText(meta,ChapterFile(targetChapters),new UTF8Encoding(false));args.Append(" -protocol_whitelist file -f ffmetadata -i "+Fx.Q(meta));}
                 args.Append(" -map 0 -map_metadata 0 -map_chapters "+(chapters==null?"0":meta==null?"-1":"1")+" -c copy -copy_unknown -avoid_negative_ts disabled");
+                if(chapters!=null)for(int k=0;k<targetChapters.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+targetChapters[k].Title));
                 foreach(var t in edits)args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                 foreach(var s in streams){
                     int index=(int)MiniJson.Num(s,"index",-1);Need(index>=0,"Invalid stream index.");
