@@ -119,7 +119,7 @@ namespace FFmpegForge
             var save = new FlatBtn("Write into a copy") { Width = Theme.S(216), Height = Theme.S(38), Primary = true, Margin = new Padding(0, Theme.S(12), 0, 0) };
             save.Click += (s, e) => { if (!Busy) Guard(Write); }; side.Controls.Add(save);
             var stop = new FlatBtn("Cancel write") { Width = save.Width, Height = Theme.S(32), Enabled = false }; stop.Click += (s,e) => CancelWrite(); side.Controls.Add(stop); BindEditor(grid, top, save, stop);
-            side.Controls.Add(new Label { Text = "Common file tags and track title/language. Other tags and dispositions stay unchanged. Writes a verified MKV copy.", Width = Theme.S(216), Height = Theme.S(110), ForeColor = Theme.Muted });
+            side.Controls.Add(new Label { Text = "Common file tags and track title/language. Set disposition:default and disposition:forced to 0 or 1; deleting those rows leaves flags unchanged. Writes a verified MKV copy.", Width = Theme.S(216), Height = Theme.S(160), ForeColor = Theme.Muted });
             logBox = new TextBox { Dock = DockStyle.Bottom, Height = Theme.S(90), Multiline = true, ReadOnly = true, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             Controls.Add(grid); Controls.Add(side); Controls.Add(logBox); Controls.Add(top);
             if (file != null) Shown += (s, e) => Guard(() => LoadFile(file));
@@ -173,7 +173,7 @@ namespace FFmpegForge
             if(path==null)throw new InvalidOperationException("Choose an MKV source.");
             grid.EndEdit();var tags=Rows();var source=path;
             var removed=original.Where(t=>!tags.Any(x=>x.Stream==t.Stream&&string.Equals(x.Key,t.Key,StringComparison.OrdinalIgnoreCase))).ToList();
-            foreach(var t in removed)tags.Add(new VerifiedMkv.Tag {Stream=t.Stream,Key=t.Key,Value=""});
+            foreach(var t in removed.Where(x=>!x.Key.StartsWith("disposition:",StringComparison.OrdinalIgnoreCase)))tags.Add(new VerifiedMkv.Tag {Stream=t.Stream,Key=t.Key,Value=""});
             var output=Fx.OutPath(source,"tagged",".mkv");
             StartWrite((log,cancel)=>VerifiedMkv.WriteTags(source,tags,output,log,cancel));
         }
