@@ -41,12 +41,6 @@ jobs:
           $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/ForgeToolkit.cs') })
           if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
           $root=Join-Path $dirs[0].FullName src
-          Get-ChildItem $root -Recurse -Filter '*.cs' | Select-String -Pattern 'class .*Mask|class .*Shape|Mask editor|Mask Designer|MaskEditor|MaskForm|MaskStudio' | Select-Object Path,LineNumber,Line
-          $tool = Get-Content (Join-Path $root 'ToolboxForm.cs')
-          $tool[740..([Math]::Min(815,$tool.Length-1))]
-          $masks = @(Get-ChildItem $root -Recurse -Filter '*.cs' | Where-Object { $_.Name -match 'Mask|Shape' })
-          foreach($p in $masks) {
-            "Mask file: $($p.FullName)"
-            $src=Get-Content $p.FullName
-            $src[0..([Math]::Min(230,$src.Length-1))]
-          }
+          $src=Get-Content (Join-Path $root 'EditorForms.cs')
+          $src[0..100]
+          $src[409..([Math]::Min(640,$src.Length-1))]
