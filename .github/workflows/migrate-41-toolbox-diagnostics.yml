@@ -1,0 +1,132 @@
+name: Forge Lite 4.1 migration - Toolbox diagnostics
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['scripts/migrate-41-toolbox-diagnostics.py', '.github/workflows/migrate-41-toolbox-diagnostics.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forge41-toolbox-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import from verified official release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          $dirs = @(Get-ChildItem "$dir/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          python scripts/migrate-41-toolbox-diagnostics.py (Join-Path $dirs[0].FullName 'src')
+          if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+          git diff --stat
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Toolbox actual diagnostics and report validation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg test binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Toolbox (stage10) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Scene & (source).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'color=c=white:size=320x180:rate=25:d=2' -f lavfi -i 'color=c=gray:size=320x180:rate=25:d=2' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4,volume=0:enable=between(t\,1\,3)' -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,pad=320:240:0:30[v]' -map '[v]' -map 2:a -c:v ffv1 -pix_fmt yuv420p -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
+          $meta = Join-Path $root 'chapter.ffmeta'
+          [IO.File]::WriteAllText($meta,";FFMETADATA1`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=0`nEND=2000`ntitle=First chapter`n[CHAPTER]`nTIMEBASE=1/1000`nSTART=2000`nEND=4000`ntitle=Second chapter`n",(New-Object System.Text.UTF8Encoding($false)))
+          $chap = Join-Path $root 'Chapters.mkv'
+          & $ff.FullName -hide_banner -loglevel error -i $in -f ffmetadata -i $meta -map 0 -map_chapters 1 -c copy -y $chap
+          if ($LASTEXITCODE -ne 0) { throw 'Chapter fixture generation failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class ToolboxSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              [STAThread] static void Main(string[] args) {
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string input=Path.Combine(args[1],"Scene & (source).mkv"),chap=Path.Combine(args[1],"Chapters.mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ToolboxForm(null,null)){f.AddFile(input);f.Show();Application.DoEvents();f.Close();}
+                  var tools=Toolbox.All();Check(tools.Count==5,"Unexpected catalogue");
+                  var j=Fx.Info(input);int w,h,x,y;
+                  Check(Toolkit.CropDetect(j,out w,out h,out x,out y)&&w==320&&h==180&&x==0&&y==30,"Wrong crop: "+w+":"+h+":"+x+":"+y);
+                  var scenes=Toolkit.Scenes(input,10,0.5,()=>false,null);
+                  Check(scenes.Any(s=>Math.Abs(s.Key-2)<0.15),"Scene at 2 seconds missing");
+                  var sil=Toolkit.Silences(input,-40,0.8,()=>false,null);
+                  Check(sil.Any(s=>Math.Abs(s.Key-1)<0.15&&Math.Abs(s.Value-3)<0.15),"Expected silence interval missing");
+                  var chapters=Toolkit.ReadChapters(chap);Check(chapters.Count==2&&chapters[1].Title=="Second chapter"&&Math.Abs(chapters[1].Start-2)<0.01,"Wrong chapter data");
+                  foreach(var tool in tools) {
+                      var ctx=new TCtx {Log=Console.WriteLine};
+                      foreach(var p in tool.P)ctx.V[p.Key]=p.Kind=="num"?(object)p.Def:p.Kind=="bool"?(object)p.DefB:p.Kind=="choice"?(object)p.DefI:p.DefS;
+                      string result=tool.Run(ctx,tool.No=="C"?chap:input);
+                      if(tool.No!="1")Check(File.Exists(result)&&new FileInfo(result).Length>0,"Tool output missing: "+tool.Name);
+                  }
+                  var inventory=tools.Single(t=>t.No=="49");
+                  string a=inventory.Run(new TCtx(),input),b=inventory.Run(new TCtx(),input);
+                  Check(a!=b&&File.Exists(a)&&File.Exists(b),"Inventory overwrite");
+                  var doc=MiniJson.Parse(File.ReadAllText(a)) as Dictionary<string,object>;
+                  Check(doc!=null&&doc.ContainsKey("streams")&&doc.ContainsKey("format"),"Invalid inventory");
+                  try{Toolkit.Scenes(input,10,0.5,()=>true,null);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  try{Toolkit.Silences(Path.Combine(args[1],"missing.wav"),-40,0.8,()=>false,null);throw new Exception("Unreadable source accepted");}catch(InvalidOperationException){}
+                  Console.WriteLine("PASS: upstream Toolbox UI, actual crop/scene/silence analysis, chapter and metadata reports, cancellation and no overwrite");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'ToolboxSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/ToolboxSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Toolbox smoke compile failed' }
+          & dist/ToolboxSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Toolbox smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage10-toolbox-diagnostics
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+      - name: Commit validated sources to isolated migration branch
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src/ToolkitDiagnostics.cs src/ToolboxForm.cs src/MainForm.cs
+          git commit -m "feat: import upstream Toolbox UI and read-only diagnostics"
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/test/upstream-4.1-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed (branch changed or permission denied)' }
