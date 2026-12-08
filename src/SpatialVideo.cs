@@ -107,7 +107,8 @@ namespace FFmpegForge
             string dest=Fx.OutPath(path,vr?"VR projection":"stereo layout",".mkv");
             string tmp=Path.Combine(Path.GetDirectoryName(dest),".forge-spatial-"+Guid.NewGuid().ToString("N")+".mkv");
             try{
-                string filter=p.Complex?"-filter_complex "+Fx.Q(p.Filter)+" -map \"[out]\"":"-map 0:v:0 -vf "+Fx.Q("sidedata=mode=delete:type=STEREO3D,"+p.Filter);
+                string colour="setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+                string filter=p.Complex?"-filter_complex "+Fx.Q(p.Filter.Replace("[out]",","+colour+"[out]"))+" -map \"[out]\"":"-map 0:v:0 -vf "+Fx.Q("sidedata=mode=delete:type=STEREO3D,"+p.Filter+","+colour);
                 string args="-xerror -copyts -protocol_whitelist file -f matroska -noautorotate -i "+Fx.Q(path)+" "+filter+" -map 0:a? -c:a copy "+(enc==0?"-c:v libx264 -crf 17 -preset medium":"-c:v ffv1")+" -pix_fmt yuv420p -fps_mode passthrough -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -map_metadata 0 -map_chapters -1 -metadata:s:v:0 stereo_mode="+p.Tag+" -avoid_negative_ts disabled "+Fx.Q(tmp);
                 c.Log("Explicit "+p.W+"x"+p.H+" "+p.Tag+" output; "+(enc==0?"H.264 CRF17":"FFV1 lossless")+"; audio stream copy.");
                 string err;int rc=c.Ff(args,0,out err);Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Spatial conversion failed: "+err);
