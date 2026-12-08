@@ -68,6 +68,7 @@ namespace FFmpegForge
         public int SampleRate;
         public string ChLayout = "";
         public int UpmixStyle;        // 0 auto, 1 music, 2 cinema, 3 live, 4 off
+        public int SourceAudioRate;
         public int SourceChannels;    // filled per job (for the immersive upmix)
         public double SourceDuration; // filled per job: audio length after trimming (s), 0 = unknown
         public bool SourceIsVideo;  // "" original, "copy" = passthrough (Atmos / DTS:X), or a layout key
@@ -172,6 +173,7 @@ namespace FFmpegForge
             if (animated) src = MediaKind.Video;
 
             s.SourceChannels = job.AudioChannels;
+            s.SourceAudioRate = job.AudioRate;
             s.SourceIsVideo = job.Kind == MediaKind.Video;
             s.SourceDsd = job.IsDsdAudio;
             { string ak = s.ACodec == "auto" ? fmt.ACodec : s.ACodec; s.DsdTargetRate = HiResPcm(ak) ? 176400 : 48000; }
@@ -609,7 +611,9 @@ namespace FFmpegForge
             if(LoudnessProduction.Active(s))af.Add(LoudnessProduction.Filter(s));
             else if (s.Normalize) af.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
             if(AudioLabProduction.Active(s)||LoudnessProduction.Active(s)){
-                af.Add("aresample=48000");
+                int rate=LoudnessProduction.Active(s)?48000:AudioLabProduction.OutputRate(s);
+                if(!AudioLabProduction.SupportedRate(rate))throw new InvalidOperationException("Audio Lab output sample rate not validated.");
+                af.Add("aresample="+rate);
                 if(codec=="flac")af.Add("asetnsamples=n=4096:p=0");
             }
             return af.Count > 0 ? string.Join(",", af.ToArray()) : null;
@@ -627,6 +631,7 @@ namespace FFmpegForge
             if (!reencode) return "";
             var parts = new List<string>();
             if (s.SampleRate > 0) parts.Add("-ar " + s.SampleRate);
+            else if (AudioLabProduction.Active(s)) parts.Add("-ar " + AudioLabProduction.OutputRate(s));
             else if (s.Normalize) parts.Add("-ar 48000"); // loudnorm outputs 192 kHz otherwise
             return string.Join(" ", parts.ToArray());
         }

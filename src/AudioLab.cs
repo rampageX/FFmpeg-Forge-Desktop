@@ -67,10 +67,10 @@ namespace FFmpegForge
             }
         }
 
-        /// Magnitude (dB) at frequency fr (RBJ cookbook biquads, 48 kHz) — for the EQ display.
-        public double Response(double fr)
+        /// Magnitude (dB) at frequency fr (RBJ cookbook biquads) — for the EQ display.
+        public double Response(double fr,double fs=48000)
         {
-            double fs = 48000, w0 = 2 * Math.PI * F / fs, A = Math.Pow(10, G / 40), al = Math.Sin(w0) / (2 * Q), cs = Math.Cos(w0);
+            double w0 = 2 * Math.PI * F / fs, A = Math.Pow(10, G / 40), al = Math.Sin(w0) / (2 * Q), cs = Math.Cos(w0);
             double b0, b1, b2, a0, a1, a2;
             switch (Type)
             {

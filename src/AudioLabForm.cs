@@ -14,6 +14,7 @@ namespace FFmpegForge
     class EqEditor : Control
     {
         public List<EqBand> Bands;
+        public int Rate=48000;
         public double[] Spectrum;       // average spectrum of the file (dB, log bands 20 Hz - 20 kHz)
         public event EventHandler Changed;
         int sel = -1; bool drag;
@@ -81,7 +82,7 @@ namespace FFmpegForge
                 using (var b = new SolidBrush(Color.FromArgb(45, Theme.Cyan))) g.FillPolygon(b, pts.ToArray());
             }
             var curve = new List<PointF>();
-            for (int i = 0; i <= 300; i++) { double fr = 20 * Math.Pow(1000, i / 300.0); double db = Bands.Sum(b => b.Response(fr)); curve.Add(new PointF(X(fr), Y(Math.Max(-18, Math.Min(18, db))))); }
+            for (int i = 0; i <= 300; i++) { double fr = 20 * Math.Pow(1000, i / 300.0); double db = Bands.Sum(b => b.Response(fr,Rate)); curve.Add(new PointF(X(fr), Y(Math.Max(-18, Math.Min(18, db))))); }
             using (var pen = new Pen(Theme.Cyan, 2.2f)) g.DrawLines(pen, curve.ToArray());
             for (int i = 0; i < Bands.Count; i++)
             {
@@ -221,7 +222,7 @@ namespace FFmpegForge
                 btns.Add(b); tabsBar.Controls.Add(b);
             }
             // EQ
-            eq = new EqEditor(Bands) { Dock = DockStyle.Top };
+            eq = new EqEditor(Bands) { Dock = DockStyle.Top, Rate=AudioLabProduction.SupportedRate(job.AudioRate)?job.AudioRate:48000 };
             var eqBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(46), BackColor = Theme.Bg };
             Action<string, Action> preset = (n, a) => { var b = new FlatBtn(n) { Width = Theme.S(150), Height = Theme.S(32), Margin = new Padding(0, Theme.S(6), Theme.S(6), 0) }; b.Click += (s, e) => { a(); eq.Invalidate(); }; eqBar.Controls.Add(b); };
             preset("Flat (reset)", () => Bands.Clear());
@@ -270,7 +271,7 @@ namespace FFmpegForge
             applyButton=new FlatBtn("Apply to conversion"){Dock=DockStyle.Right,Width=Theme.S(178),Primary=true};
             applyButton.Click+=(s,e)=>{
                 if(exporting)return;
-                if(MessageBox.Show(this,"Apply these treatments to the conversion queue? Production requires one 48 kHz mono/stereo track and a compatible output codec.","Audio Lab",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,"Apply these treatments to the conversion queue? Production requires one 44.1/48/88.2/96 kHz mono/stereo track and a compatible output codec. Multiband compression requires at least 48 kHz source audio.","Audio Lab",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
                 DialogResult=DialogResult.OK;Close();
             };
             bOk.Primary=false;

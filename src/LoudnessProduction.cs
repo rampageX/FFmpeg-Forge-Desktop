@@ -22,6 +22,7 @@ namespace FFmpegForge
             if(!Active(s))return null;
             if(s.LoudnessTarget>=Names.Length)return "Invalid loudness target.";
             if(s.Normalize)return "Disable single-pass normalization while measured linear loudness is enabled.";
+            if(j.AudioRate!=48000||(s.SampleRate!=0&&s.SampleRate!=48000))return "Measured linear loudness remains limited to 48 kHz source and output.";
             if(s.Overwrite||s.CoverMode!=0)return "Measured loudness requires a new output file and no cover/thumbnail postprocessing.";
             if(s.TrimEnd>0&&s.TrimEnd<=Math.Max(0,s.TrimStart)||!Fin(s.TrimStart)||!Fin(s.TrimEnd)||j.Duration<=Math.Max(0,s.TrimStart))
                 return "Invalid measured loudness trim range.";
