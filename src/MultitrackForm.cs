@@ -175,7 +175,7 @@ namespace FFmpegForge
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(82)));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(182)));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(64)));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(32)));
             layout.Controls.Add(toolbar,0,0);layout.Controls.Add(body,0,1);layout.Controls.Add(lower,0,2);layout.Controls.Add(log,0,3);layout.Controls.Add(status,0,4);Controls.Add(layout);
-            timeline.Changed+=()=>{selectedIndex=project.Clips.IndexOf(timeline.Selected);RefreshFields();};
+            timeline.Changed+=()=>{selectedIndex=project.Clips.IndexOf(timeline.Selected);ClearPreview();RefreshFields();};
             timeline.DragEdit+=(i,d,t)=>Safe(()=>{SelectClip(i);MoveSelected(project.Clips[i].Start+d,t);});
             timeline.TrimEdit+=(edge,d)=>Safe(()=>TrimSelected(edge,d));
             timeline.FilesDropped+=(paths,at,t)=>ImportAsync(paths,t,at);
@@ -254,10 +254,11 @@ namespace FFmpegForge
         MtClip GetSelected(MtProject p){if(selectedIndex<0||selectedIndex>=p.Clips.Count)throw new InvalidOperationException("Select a clip first.");return p.Clips[selectedIndex];}
         public void TrimSelected(int edge,int delta){
             var p=Project;var c=GetSelected(p);
-            // Dragging cannot extend past the current source interval. Explicit
-            // inspector edits can extend it only after decoded source validation.
-            if(edge==-1){delta=Math.Max(0,Math.Min(c.Length-1,delta));c.Start+=delta;c.In+=delta;c.Length-=delta;}
-            else if(edge==1)c.Length=Math.Max(1,c.Length+Math.Min(0,delta));
+            if(edge==-1){delta=Math.Max(-Math.Min(c.In,c.Start),Math.Min(c.Length-1,delta));c.Start+=delta;c.In+=delta;c.Length-=delta;}
+            else if(edge==1){
+                if(delta>0){int available=MultitrackRender.SourceLength(c.Path,p.Fps,p.Tracks[c.Track].Video,()=>false);delta=Math.Min(delta,available-c.In-c.Length);}
+                c.Length=Math.Max(1,c.Length+delta);
+            }
             else throw new InvalidOperationException("Unknown trim edge.");
             Commit(p,selectedIndex,c.Track);
         }
@@ -283,10 +284,10 @@ namespace FFmpegForge
         public void Undo(){NeedIdle();if(undo.Count==0)return;var p=MtProject.Load(undo.Peek());undo.Pop();project=p;selectedIndex=-1;ClearPreview();RefreshFields();}
         void Zoom(double factor){timeline.PixelsPerFrame=Math.Max(0.05,Math.Min(50,timeline.PixelsPerFrame*factor));timeline.Invalidate();}
         public void SaveTo(string path){
-            NeedIdle();string s=project.Save();string p=Path.GetFullPath(path),tmp=Path.Combine(Path.GetDirectoryName(p),".forge-project-"+Guid.NewGuid().ToString("N")+".tmp");
+            NeedIdle();string s=project.Save();string p=Path.GetFullPath(path);if(!Path.GetExtension(p).Equals(".forgetimeline",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Use a .forgetimeline project file.");string tmp=Path.Combine(Path.GetDirectoryName(p),".forge-project-"+Guid.NewGuid().ToString("N")+".tmp");
             try{File.WriteAllText(tmp,s,new UTF8Encoding(false));if(File.Exists(p))File.Replace(tmp,p,null);else File.Move(tmp,p);}finally{try{File.Delete(tmp);}catch{}}
         }
-        public void LoadFrom(string path){NeedIdle();if(new FileInfo(path).Length>262144)throw new InvalidOperationException("Project exceeds size limit.");var p=MtProject.Load(File.ReadAllText(path));Commit(p,-1,0);}
+        public void LoadFrom(string path){NeedIdle();if(!Path.GetExtension(path).Equals(".forgetimeline",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Use a .forgetimeline project file.");if(new FileInfo(path).Length>262144)throw new InvalidOperationException("Project exceeds size limit.");var p=MtProject.Load(File.ReadAllText(path));Commit(p,-1,0);}
         void OpenProject(){using(var d=new OpenFileDialog{Filter="Forge timeline|*.forgetimeline"})if(d.ShowDialog(this)==DialogResult.OK)LoadFrom(d.FileName);}
         void SaveProject(){using(var d=new SaveFileDialog{Filter="Forge timeline|*.forgetimeline",DefaultExt="forgetimeline",AddExtension=true,OverwritePrompt=true})if(d.ShowDialog(this)==DialogResult.OK)SaveTo(d.FileName);}
         public string RenderTo(string path,TCtx c){NeedIdle();return MultitrackRender.Render(Project,path,c);}
