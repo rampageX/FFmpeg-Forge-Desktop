@@ -11,7 +11,7 @@ using System.Windows.Forms;
 namespace FFmpegForge
 {
     /// 4.1 HDR10+ and Dolby Vision tools on an HEVC video: dovi_tool (bundled, MIT) and hdr10plus_tool (MIT, optional external tool).
-    /// The HEVC stream is copied out of the file, processed, then muxed back with the other tracks into a new MKV.
+    /// Verified MKV removals preserve packet timing; other rewrites are restricted to raw HEVC.
     public class HdrToolsForm : Form
     {
         readonly TextBox tb, logBox;
@@ -63,7 +63,7 @@ namespace FFmpegForge
             foot.Controls.Add(bClose);
             Controls.Add(right); Controls.Add(buttons); Controls.Add(foot); Controls.Add(top);
             Log("dovi_tool: " + (Hdr.DoviTool ?? "not found (re-extract the archive)") + "\r\nhdr10plus_tool: " + (ColorTools.Hdr10Plus ?? "not installed (optional hdr10plus_tool.exe)"));
-            Log("New files are written next to the video; the original is never changed. MKV Dolby Vision 8.1 removal uses verified packet-preserving stream copy. Other rewrites require raw HEVC; containers support analysis and extraction.");
+            Log("New files are written next to the video; the original is never changed. MKV Dolby Vision 8.1 and dedicated HDR10+ SEI removal use verified packet-preserving stream copy. Mixed HDR10+ SEI is refused. Other rewrites require raw HEVC; containers support analysis and extraction.");
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }
@@ -274,6 +274,12 @@ namespace FFmpegForge
 
         void HpRemove(string f)
         {
+            if (Path.GetExtension(f).Equals(".mkv",StringComparison.OrdinalIgnoreCase)) {
+                string output=Out(f,"HDR10 base layer",".mkv");
+                VerifiedMkv.RemoveHdr10Plus(f,output,Log,()=>cancel);
+                Log("Verified: "+output);
+                return;
+            }
             if (!CanRewrite(f)) return;
             if (!Hp()) return;
             string h = Hevc(f); if (h == null) return;
