@@ -19,12 +19,15 @@ namespace FFmpegForge
         public string Path;
         public int Track, Start, In, Length;
         public bool MuteAudio;
+        public int Transition,Overlap,FadeIn,FadeOut;
         public double Gain=1;
         public int End {get{return checked(Start+Length);}}
         public MtClip Copy(){return (MtClip)MemberwiseClone();}
     }
     public sealed class MtProject
     {
+        public static readonly string[] TransitionNames={"None","Dissolve","Fade through black","Fade through white","Wipe left","Wipe right","Wipe up","Wipe down","Slide left","Slide right","Slide up","Slide down","Circle open","Zoom in","Diagonal wipe"};
+        internal static readonly string[] TransitionFilters={"","fade","fadeblack","fadewhite","wipeleft","wiperight","wipeup","wipedown","slideleft","slideright","slideup","slidedown","circleopen","zoomin","diagtl"};
         public int W=1920,H=1080,Fps=25;
         public List<MtTrack> Tracks=new List<MtTrack>();
         public List<MtClip> Clips=new List<MtClip>();
@@ -38,24 +41,29 @@ namespace FFmpegForge
             foreach(var c in Clips){
                 Need(c!=null&&!string.IsNullOrWhiteSpace(c.Path)&&c.Track>=0&&c.Track<Tracks.Count&&c.Start>=0&&c.Start<=18000&&c.In>=0&&c.In<=18000&&c.Length>=1&&c.Length<=18000&&c.End<=18000&&c.In+c.Length<=18000&&c.Gain>=0&&c.Gain<=1,"Invalid clip settings or frame bounds.");
                 VerifiedMkv.CheckPath(c.Path);
+                Need(c.Transition>=0&&c.Transition<TransitionNames.Length&&c.Overlap>=0&&c.Overlap<c.Length&&c.FadeIn>=0&&c.FadeOut>=0&&c.FadeIn+c.FadeOut<=c.Length&&(c.Transition==0?c.Overlap==0:c.Overlap>=2&&c.Overlap<=Fps*10),"Invalid transition or fade frame interval.");
+                Need(Tracks[c.Track].Video||(c.Transition==0&&c.FadeIn==0&&c.FadeOut==0),"Video transitions and fades require a video track.");
             }
             foreach(var t in Enumerable.Range(0,Tracks.Count)){
-                int end=0;
+                MtClip previous=null;int beforeEnd=0;
                 foreach(var c in Clips.Where(x=>x.Track==t).OrderBy(x=>x.Start)){
-                    Need(c.Start>=end,"Overlapping clips on one track require a transition; not enabled yet.");end=c.End;
+                    if(c.Transition==0)Need(previous==null||c.Start>=previous.End,"Overlapping clips on one track require an explicit transition.");
+                    else Need(previous!=null&&c.Start>previous.Start&&c.End>previous.End&&previous.End-c.Start==c.Overlap&&c.Start>=beforeEnd&&c.Overlap<previous.Length,"Transition must exactly overlap the preceding clip, without triple overlap.");
+                    beforeEnd=previous==null?0:previous.End;previous=c;
                 }
             }
         }
         public void Split(MtClip c,int frame){
             Need(Clips.Contains(c)&&frame>c.Start&&frame<c.End&&Clips.Count<32,"Split must lie inside the clip.");
+            Need(c.Transition==0&&c.FadeIn==0&&c.FadeOut==0&&!Clips.Any(x=>x.Track==c.Track&&x.Transition!=0&&x.Start<c.End&&x.Start>c.Start),"Clear transitions and fades before splitting this clip.");
             var b=c.Copy();int cut=frame-c.Start;b.Start=frame;b.In+=cut;b.Length-=cut;c.Length=cut;Clips.Add(b);
         }
         public string Save(){
             Validate();
             return MiniJson.Write(new Dictionary<string,object>{
-                {"schema",1},{"width",W},{"height",H},{"fps",Fps},
+                {"schema",2},{"width",W},{"height",H},{"fps",Fps},
                 {"tracks",Tracks.Select(t=>(object)new Dictionary<string,object>{{"video",t.Video},{"mute",t.Mute},{"name",t.Name},{"gain",t.Gain}}).ToList()},
-                {"clips",Clips.Select(c=>(object)new Dictionary<string,object>{{"path",c.Path},{"track",c.Track},{"start",c.Start},{"in",c.In},{"length",c.Length},{"mute_audio",c.MuteAudio},{"gain",c.Gain}}).ToList()}},true);
+                {"clips",Clips.Select(c=>(object)new Dictionary<string,object>{{"path",c.Path},{"track",c.Track},{"start",c.Start},{"in",c.In},{"length",c.Length},{"mute_audio",c.MuteAudio},{"gain",c.Gain},{"transition",c.Transition},{"overlap",c.Overlap},{"fade_in",c.FadeIn},{"fade_out",c.FadeOut}}).ToList()}},true);
         }
         static Dictionary<string,object> Obj(object o,params string[] keys){
             var d=o as Dictionary<string,object>;Need(d!=null&&d.Count==keys.Length&&keys.All(k=>d.ContainsKey(k)),"Unknown or missing project fields.");return d;
@@ -67,15 +75,15 @@ namespace FFmpegForge
         static List<object> Array(object o){var a=o as List<object>;Need(a!=null&&a.Count<=32,"Invalid project array.");return a;}
         public static MtProject Load(string json){
             Need(json!=null&&json.Length<=262144,"Project exceeds size limit.");
-            var d=Obj(MiniJson.Parse(json),"schema","width","height","fps","tracks","clips");Need(Integer(d["schema"])==1,"Unsupported project schema.");
+            var d=Obj(MiniJson.Parse(json),"schema","width","height","fps","tracks","clips");int schema=Integer(d["schema"]);Need(schema==1||schema==2,"Unsupported project schema.");
             var p=new MtProject{W=Integer(d["width"]),H=Integer(d["height"]),Fps=Integer(d["fps"])};
             foreach(var item in Array(d["tracks"])){
                 var t=Obj(item,"video","mute","name","gain");
                 p.Tracks.Add(new MtTrack{Video=Bool(t["video"]),Mute=Bool(t["mute"]),Name=Str(t["name"]),Gain=Number(t["gain"])});
             }
             foreach(var item in Array(d["clips"])){
-                var c=Obj(item,"path","track","start","in","length","mute_audio","gain");
-                p.Clips.Add(new MtClip{Path=Str(c["path"]),Track=Integer(c["track"]),Start=Integer(c["start"]),In=Integer(c["in"]),Length=Integer(c["length"]),MuteAudio=Bool(c["mute_audio"]),Gain=Number(c["gain"])});
+                var c=schema==1?Obj(item,"path","track","start","in","length","mute_audio","gain"):Obj(item,"path","track","start","in","length","mute_audio","gain","transition","overlap","fade_in","fade_out");
+                p.Clips.Add(new MtClip{Path=Str(c["path"]),Track=Integer(c["track"]),Start=Integer(c["start"]),In=Integer(c["in"]),Length=Integer(c["length"]),MuteAudio=Bool(c["mute_audio"]),Gain=Number(c["gain"]),Transition=schema==2?Integer(c["transition"]):0,Overlap=schema==2?Integer(c["overlap"]):0,FadeIn=schema==2?Integer(c["fade_in"]):0,FadeOut=schema==2?Integer(c["fade_out"]):0});
             }
             p.Validate();return p;
         }
@@ -121,13 +129,15 @@ namespace FFmpegForge
             Need(length>0,"Source has no complete timeline frame.");
             return length;
         }
-        public static string Render(MtProject project,string output,TCtx c){
+        public static string Render(MtProject project,string output,TCtx c){return RenderRange(project,output,c,0,project.Frames);}
+        public static string RenderRange(MtProject project,string output,TCtx c,int first,int count){
             Toolkit.CheckCancel(c.Cancel);project.Validate();
             Need(project.Frames>0&&project.Clips.Count>0,"Empty timeline.");
             output=Path.GetFullPath(output);
             Need(output.Length>=3&&output[1]==':'&&output[2]=='\\'&&output.Substring(2).IndexOf(':')<0&&Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase)&&Directory.Exists(Path.GetDirectoryName(output))&&!File.Exists(output)&&!Directory.Exists(output),"Choose a new local MKV destination.");
             var media=new Dictionary<string,Media>(StringComparer.OrdinalIgnoreCase);
             int fps=project.Fps,frames=project.Frames,spf=48000/fps;
+            Need(first>=0&&count>0&&first<=frames-count,"Invalid timeline render range.");
             long samples=(long)frames*spf;
             foreach(var clip in project.Clips){
                 string path=Path.GetFullPath(clip.Path);
@@ -155,13 +165,42 @@ namespace FFmpegForge
                     ids[clip]=id++;inputs.Append("-f matroska -i "+Fx.Q(clip.Path)+" ");
                 }
                 graph.Append("color=c=black:s="+project.W+"x"+project.H+":r="+fps+",trim=end_frame="+frames+",settb=1/"+fps+",setpts=N,"+ColorTags+"[base0];");
-                int k=0;
-                foreach(var clip in visible){
-                    int i=ids[clip];
-                    graph.Append("["+i+":v:0]trim=start_frame="+clip.In+":end_frame="+(clip.In+clip.Length)+",scale="+project.W+":"+project.H+":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad="+project.W+":"+project.H+":(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/"+fps+",setpts=N+"+clip.Start+","+ColorTags+"[v"+k+"];");
-                    graph.Append("[base"+k+"][v"+k+"]overlay=eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start-0.5)/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")'[base"+(k+1)+"];");k++;
+                int k=0,serial=0;
+                // Normalize each input once. Split off the two overlap segments
+                // before the opaque base overlay, so unaffected frames are not
+                // converted through xfade's 4:4:4 negotiation.
+                foreach(var group in visible.GroupBy(x=>x.Track)){
+                    var clips=group.ToList();
+                    var incoming=new Dictionary<MtClip,string>();var outgoing=new Dictionary<MtClip,string>();
+                    var labels=new Dictionary<MtClip,string>();
+                    for(int n=0;n<clips.Count;n++){
+                        var clip=clips[n];int i=ids[clip];string label="norm"+serial++;
+                        bool next=n+1<clips.Count&&clips[n+1].Transition!=0;
+                        string fade=(clip.FadeIn>0?",fade=t=in:s=0:n="+clip.FadeIn:"")+(clip.FadeOut>0?",fade=t=out:s="+(clip.Length-clip.FadeOut)+":n="+Math.Max(1,clip.FadeOut-1):"");
+                        graph.Append("["+i+":v:0]trim=start_frame="+clip.In+":end_frame="+(clip.In+clip.Length)+",scale="+project.W+":"+project.H+":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad="+project.W+":"+project.H+":(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/"+fps+",setpts=N"+fade+","+ColorTags+"["+label+"];");
+                        int parts=1+(clip.Transition!=0?1:0)+(next?1:0);
+                        labels[clip]=label;
+                        if(parts>1){
+                            graph.Append("["+label+"]split="+parts+"["+label+"base]");labels[clip]=label+"base";
+                            if(clip.Transition!=0){incoming[clip]=label+"in";graph.Append("["+label+"in]");}
+                            if(next){outgoing[clip]=label+"out";graph.Append("["+label+"out]");}
+                            graph.Append(";");
+                        }
+                    }
+                    foreach(var clip in clips){
+                        string lab="v"+serial++;
+                        graph.Append("["+labels[clip]+"]setpts=N+"+clip.Start+"["+lab+"];");
+                        graph.Append("[base"+k+"]["+lab+"]overlay=eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start-0.5)/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")'[base"+(k+1)+"];");k++;
+                    }
+                    for(int n=1;n<clips.Count;n++){
+                        var clip=clips[n];if(clip.Transition==0)continue;var prev=clips[n-1];int len=clip.Overlap;string lab="tr"+serial++;
+                        graph.Append("["+outgoing[prev]+"]trim=start_frame="+(prev.Length-len)+":end_frame="+prev.Length+",setpts=N,format=yuv444p["+lab+"a];");
+                        graph.Append("["+incoming[clip]+"]trim=end_frame="+len+",setpts=N,format=yuv444p["+lab+"b];");
+                        graph.Append("["+lab+"a]["+lab+"b]xfade=transition="+MtProject.TransitionFilters[clip.Transition]+":duration="+(len/(double)fps).ToString("0.000000",Fx.IC)+":offset=0,trim=end_frame="+len+",format=yuv420p,settb=1/"+fps+",setpts=N+"+clip.Start+","+ColorTags+"["+lab+"];");
+                        graph.Append("[base"+k+"]["+lab+"]overlay=eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start-0.5)/fps)+")*lt(t,"+Fx.F((clip.Start+len-0.5)/fps)+")'[base"+(k+1)+"];");k++;
+                    }
                 }
-                graph.Append("[base"+k+"]setsar=1,"+ColorTags+"[outv];");
+                graph.Append("[base"+k+"]trim=start_frame="+first+":end_frame="+(first+count)+",setpts=N,setsar=1,"+ColorTags+"[outv];");
                 graph.Append("anullsrc=r=48000:cl=stereo,atrim=end_sample="+samples+",asetpts=N/SR/TB[basea];");
                 k=0;
                 foreach(var clip in audible){
@@ -171,13 +210,13 @@ namespace FFmpegForge
                 }
                 graph.Append("[basea]");for(int i=0;i<k;i++)graph.Append("[a"+i+"]");
                 graph.Append(k==0?"anull":"amix=inputs="+(k+1)+":duration=first:normalize=0:dropout_transition=0");
-                graph.Append(",atrim=end_sample="+samples+",asetpts=N/SR/TB,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=stereo[outa]");
+                graph.Append(",atrim=start_sample="+((long)first*spf)+":end_sample="+((long)(first+count)*spf)+",asetpts=N/SR/TB,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=stereo[outa]");
                 string args="-xerror -protocol_whitelist file "+inputs+"-filter_complex_threads 1 -filter_complex "+Fx.Q(graph.ToString())+" -map \"[outv]\" -map \"[outa]\" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a flac -sample_fmt s16 -map_metadata -1 -map_chapters -1 "+Fx.Q(tmp);
                 Need(args.Length<30000,"Too many or too long source paths for Windows command line.");
-                c.Log("Rendering "+frames+" frames at "+fps+" fps, stereo 48 kHz FLAC, FFV1.");
-                string err;int rc=c.Ff(args,frames/(double)fps,out err);Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Timeline render failed: "+err);
+                c.Log("Rendering "+count+" frames at "+fps+" fps, stereo 48 kHz FLAC, FFV1.");
+                string err;int rc=c.Ff(args,count/(double)fps,out err);Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Timeline render failed: "+err);
                 var result=Inspect(tmp,fps,c.Cancel);
-                Need(result.Video&&result.Audio&&result.Frames==frames&&result.Samples==samples&&result.Channels==2,"Timeline output frame/sample count mismatch.");
+                Need(result.Video&&result.Audio&&result.Frames==count&&result.Samples==(long)count*spf&&result.Channels==2,"Timeline output frame/sample count mismatch.");
                 var j=Fx.Info(tmp);Need(j.Width==project.W&&j.Height==project.H,"Timeline output canvas mismatch.");
                 foreach(var entry in media){var f=new FileInfo(entry.Key);Need(f.Length==entry.Value.Size&&f.LastWriteTimeUtc==entry.Value.Stamp,"Source changed during rendering.");}
                 Toolkit.CheckCancel(c.Cancel);File.Move(tmp,output);c.Progress(1);return output;
