@@ -302,6 +302,137 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HDR raw smoke compile failed' }
           & dist/HdrRawSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'HDR raw smoke failed' }
+      - name: HDR10+ external tool and raw metadata injection
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'DV (stage35) & tests'
+          $name='hdr10plus_tool-1.7.2-x86_64-pc-windows-msvc.zip'
+          $release=gh api repos/quietvoid/hdr10plus_tool/releases/tags/1.7.2 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ release metadata fetch failed' }
+          $asset=@($release.assets | Where-Object name -eq $name)
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}
+        with:
+          name: forge41-stage38-hdr-tools
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
+) { throw 'HDR10+ asset digest unavailable' }
+          gh release download 1.7.2 -R quietvoid/hdr10plus_tool -p $name -D $root
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ tool download failed' }
+          $zip=Join-Path $root $name
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset[0].digest.Substring(7)) { throw 'HDR10+ archive digest mismatch' }
+          Write-Host "HDR10+ verified digest: $($asset[0].digest)"
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'hdr10plus-tool')
+          $hp=Get-ChildItem (Join-Path $root 'hdr10plus-tool') -Recurse -File -Filter hdr10plus_tool.exe | Select-Object -First 1
+          if (-not $hp) { throw 'HDR10+ executable missing' }
+          Copy-Item -LiteralPath $hp.FullName -Destination 'dist/hdr10plus_tool.exe'
+          & $hp.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ executable failed' }
+          $script=Join-Path $root 'inject_profile_a.py'
+          $py=@'
+          import sys, re
+          fields=[(8,1),(2,1),(27,0),(1,0),(17,10000),(17,10000),(17,10000),(17,5000),(4,9)]
+          for index in (1,5,10,25,50,75,90,95,99):
+              fields += [(7,index),(17,index*100)]
+          fields += [(10,0),(1,0),(1,0),(1,0)]
+          bits=''.join(format(v,'0%db'%n) for n,v in fields)
+          bits += '0'*(-len(bits)%8)
+          payload=bytes.fromhex('b5003c000104')+int(bits,2).to_bytes(len(bits)//8,'big')
+          rbsp=bytes([4,len(payload)])+payload+b'\x80'
+          ebsp=bytearray()
+          zeros=0
+          for b in rbsp:
+              if zeros>=2 and b<=3:
+                  ebsp.append(3)
+                  zeros=0
+              ebsp.append(b)
+              zeros=zeros+1 if b==0 else 0
+          nal=b'\x00\x00\x00\x01\x4e\x01'+ebsp
+          with open(sys.argv[1],'rb') as f:
+              src=f.read()
+          positions=[m.start() for m in re.finditer(rb'\x00\x00(?:\x00)?\x01',src) if ((src[m.end()]>>1)&63)<=31 and src[m.end()+2]&128]
+          assert len(positions)==50, len(positions)
+          for p in reversed(positions):
+              src=src[:p]+nal+src[p:]
+          with open(sys.argv[2],'wb') as f:
+              f.write(src)
+          '@
+          [IO.File]::WriteAllText($script,$py)
+          $profile=Join-Path $root 'profile-a.hevc'
+          python $script (Join-Path $root base.hevc) $profile
+          if ($LASTEXITCODE -ne 0) { throw 'Profile A fixture failed' }
+          $profileMkv=Join-Path $root 'profile-a.mkv'
+          & $ff.FullName -v error -fflags +genpts -framerate 25 -i $profile -map 0:v:0 -c copy -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv $profileMkv
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ MKV fixture failed' }
+          $reference=Join-Path $root 'reference-hdr10plus.json'
+          & $hp.FullName extract $profile -o $reference
+          if ($LASTEXITCODE -ne 0) { throw 'Independent HDR10+ extraction failed' }
+          $parsed=Get-Content -Raw -LiteralPath $reference | ConvertFrom-Json
+          if ($parsed.SceneInfo.Count -ne 50) { throw "Expected 50 HDR10+ frame records, got $($parsed.SceneInfo.Count)" }
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Reflection;
+          using System.Security.Cryptography;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class HdrInjectSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static object Call(HdrToolsForm f,string name,params object[] args){
+                  try{return typeof(HdrToolsForm).GetMethod(name,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(f,args);}
+                  catch(TargetInvocationException e){throw e.InnerException;}
+              }
+              static string Hash(string p){using(var s=File.OpenRead(p))using(var h=SHA256.Create())return Convert.ToBase64String(h.ComputeHash(s));}
+              static string Pixel(string p){return Fx.Capture("-v error -xerror -f hevc -i "+Fx.Q(p)+" -map 0:v:0 -c:v rawvideo -pix_fmt yuv420p10le -fps_mode passthrough -f hash -hash sha256 pipe:1").Trim();}
+              static string Side(string p){return Fx.Probe("-f hevc -select_streams v:0 -show_frames -show_entries frame_side_data -of json "+Fx.Q(p));}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string root=args[1],src=Path.Combine(root,"profile-a.hevc"),mkv=Path.Combine(root,"profile-a.mkv"),plain=Path.Combine(root,"base.hevc");
+                  string reference=Path.Combine(root,"reference-hdr10plus.json"),rawJson=Path.Combine(root,"profile-a (HDR10+).json"),mkvJson=Path.Combine(root,"profile-a (HDR10+ 2).json");
+                  string removed=Path.Combine(root,"profile-a (no HDR10+).hevc"),injected=Path.Combine(root,"base (HDR10+).hevc"),dvInjected=Path.Combine(root,"base (DV).hevc");
+                  string h=Hash(src),b=Hash(plain),pixels=Pixel(plain),work=Path.Combine(root,"inject-work");Directory.CreateDirectory(work);
+                  Check(ColorTools.Hdr10Plus!=null&&Hdr.DoviTool!=null,"Helper discovery failed");
+                  Check(pixels.StartsWith("SHA256=")&&pixels==Pixel(src),"Fixture pixels changed");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new HdrToolsForm(src)){
+                      f.Show();Application.DoEvents();typeof(HdrToolsForm).GetField("operationDir",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(f,work);
+                      Call(f,"HpExtract",src);Call(f,"HpExtract",mkv);
+                      Check(Hash(reference)==Hash(rawJson)&&Hash(reference)==Hash(mkvJson),"HDR10+ JSON extraction changed");
+                      Call(f,"HpInfo",src);
+                      var plot=(PictureBox)typeof(HdrToolsForm).GetField("plot",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(f);
+                      Check(plot.Image!=null&&plot.Image.Width>0,"HDR10+ plot missing");
+                      Call(f,"HpRemove",src);
+                      Call(f,"HpInjectFile",plain,rawJson);
+                      Call(f,"DvInjectFile",plain,Path.Combine(root,"reference-raw-rpu.bin"));
+                      Check(File.Exists(removed)&&File.Exists(injected)&&File.Exists(dvInjected),"Raw rewrite output missing");
+                      foreach(string p in new[]{removed,injected,dvInjected}){
+                          Check(Pixel(p)==pixels,"Decoded pixels changed: "+p);
+                          string m=Side(p);Check(m.Contains("Mastering display metadata")&&m.Contains("Content light level metadata"),"Static HDR missing: "+p);
+                      }
+                      Check(!Side(removed).Contains("HDR10+")&&Side(injected).Contains("HDR10+")&&Side(dvInjected).Contains("Dolby Vision"),"Dynamic metadata rewrite failed");
+                      string reinjected=(string)Call(f,"Meta",injected),rpu=(string)Call(f,"Rpu",dvInjected);
+                      Check(Hash(reinjected)==Hash(rawJson),"HDR10+ injection round trip mismatch");
+                      Check(Hash(rpu)==Hash(Path.Combine(root,"reference-raw-rpu.bin")),"DV injection round trip mismatch");
+                      Check(h==Hash(src)&&b==Hash(plain),"Source modified");
+                      Check(!Directory.GetFiles(root,".forge-hdr-*.tmp").Any(),"Temporary publication file leaked");
+                      f.Close();
+                  }
+                  Directory.Delete(work,true);
+                  Console.WriteLine("PASS: validated 50-frame HDR10+ profile A, raw/MKV JSON, plot, raw removal, HDR10+/DV injection round trip, unchanged decoded pixels and static HDR");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP HdrInjectSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/HdrInjectSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'HDR injection smoke compile failed' }
+          & dist/HdrInjectSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'HDR injection smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: forge41-stage37-hdr-tools
