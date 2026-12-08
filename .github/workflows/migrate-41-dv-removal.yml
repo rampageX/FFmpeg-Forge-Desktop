@@ -262,7 +262,7 @@ jobs:
                       Check(File.Exists(removed),"Raw removal output missing");
                       string p=Pixel(baseLayer);
                       Check(p.StartsWith("SHA256=")&&p==Pixel(raw)&&p==Pixel(removed),"Decoded base layer changed");
-                      string metadata=Fx.Probe("-f hevc -select_streams v:0 -read_intervals 0%+0.1 -show_frames -show_entries frame_side_data -of json "+Fx.Q(removed));
+                      string metadata=Fx.Probe("-f hevc -select_streams v:0 -show_frames -show_entries frame_side_data -of json "+Fx.Q(removed));
                       Check(metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata")&&!metadata.Contains("Dolby Vision")&&!metadata.Contains("DOVI"),"Raw HDR metadata changed");
                       Check(original==Hash(raw)&&originalMkv==Hash(mkv),"Source modified");
                       Reject(()=>Call(f,"DvExtract",baseLayer));
@@ -280,6 +280,8 @@ jobs:
               }
           }
           '@
+          if (-not $dv) { throw 'Verified dovi_tool fixture binary missing' }
+          Copy-Item -LiteralPath $dv.FullName -Destination 'dist/dovi_tool.exe' -Force
           $test = Join-Path $env:RUNNER_TEMP HdrRawSmoke.cs
           [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
