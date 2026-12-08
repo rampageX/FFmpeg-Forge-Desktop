@@ -2344,6 +2344,16 @@ namespace FFmpegForge
                     }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
                     catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
                 }
+                bool stabStudio=StabilizationProduction.Active(s);
+                if(stabStudio){
+                    try{
+                        UI(()=>statusLbl.Text="Analysing camera motion — "+Path.GetFileName(job.Path));
+                        StabilizationProduction.Prepare(job,s,()=>cancelRequested,p=>{});
+                        measuredDestination=outPath;
+                        outPath=Path.Combine(Path.GetDirectoryName(outPath),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(outPath));
+                    }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
+                }
                 bool hdrStudio=HdrStudioProduction.Active(job,s);
                 if(hdrStudio){
                     try{
@@ -2365,6 +2375,7 @@ namespace FFmpegForge
                 });
                 if (args == null)
                 {
+                    if(stabStudio)StabilizationProduction.Cleanup(s);
                     job.Status = StError; job.Error = err; fail++;
                     UI(() => { Log("✗ " + Path.GetFileName(job.Path) + ": " + err, Theme.Error); RefreshRow(job); });
                     continue;
@@ -2749,6 +2760,10 @@ namespace FFmpegForge
                                 UI(()=>statusLbl.Text="Verifying output HDR signal — "+Path.GetFileName(job.Path));
                                 HdrStudioProduction.Verify(job,s,outPath,()=>cancelRequested);
                                 verified="HDR signal, bit depth, metadata gate and frame count";
+                            }else if(stabStudio){
+                                UI(()=>statusLbl.Text="Verifying stabilised output — "+Path.GetFileName(job.Path));
+                                StabilizationProduction.Verify(job,s,outPath,()=>cancelRequested);
+                                verified="libvidstab output signal, size and decoded frame count";
                             }else{
                                 UI(()=>statusLbl.Text="Verifying output loudness — "+Path.GetFileName(job.Path));
                                 verified=LoudnessProduction.Verify(outPath,s.LoudnessTarget,()=>cancelRequested,p=>{}).ToString();
@@ -2762,6 +2777,7 @@ namespace FFmpegForge
                     catch(Exception ex){code=3;lastErr=ex.Message;}
                     if(code!=0){try{File.Delete(outPath);}catch{}}
                 }
+                if(stabStudio)StabilizationProduction.Cleanup(s);
                 if (code == 0 && seqKind == 0 && caiStage == null && aiStage == null && plan == null && exe == Runner.FFmpeg && s.Format.Kind == MediaKind.Video && (s.Vision == null || !s.Vision.Enabled) && (s.Seed == null || !s.Seed.Enabled))
                 {
                     string vk = s.VCodec == "auto" || string.IsNullOrEmpty(s.VCodec) ? s.Format.VCodec : s.VCodec;

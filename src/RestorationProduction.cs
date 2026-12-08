@@ -33,8 +33,9 @@ namespace FFmpegForge
                 return "Invalid Restoration settings.";
             if((ColorProduction.Tagged10(j)||hdr)&&(!ColorProduction.Codec10(codec)||r.Vhs||r.Deblock||r.Deflicker||r.Moire||r.Grain>=2))
                 return "10-bit restoration supports denoise/deband and HEVC/AV1/FFV1 only; other repair filters and grain addition remain gated.";
-            if(r.Stabilize||r.Repair||r.Dust||r.ChromaAb||r.Color)
-                return "Stabilisation, temporal spot repair, chromatic aberration and automatic colour repair are preview-only for now.";
+            if(r.Stabilize){string reason=StabilizationProduction.Check(j,s);if(reason!=null)return reason;}
+            if(r.Repair||r.Dust||r.ChromaAb||r.Color)
+                return "Temporal spot repair, chromatic aberration and automatic colour repair are preview-only for now.";
             if(j.IsInterlaced&&!r.AutoDeint)
                 return "Enable Restoration automatic deinterlacing for interlaced sources.";
             return null;
@@ -43,10 +44,91 @@ namespace FFmpegForge
         {
             if(!Active(s))return null;
             string d=j.IsInterlaced&&s.Restore.AutoDeint?"bwdif=mode=send_frame:parity=auto:deint=all":null;
-            string p=Restoration.PreChain(j,s,null);
+            string reason=StabilizationProduction.Prepared(j,s);if(reason!=null)throw new InvalidOperationException(reason);
+            string p=Restoration.PreChain(j,s,s.StabTransform);
             return string.Join(",",new[]{d,p}.Where(x=>!string.IsNullOrEmpty(x)).ToArray());
         }
         public static string AfterScale(ConvSettings s){return Active(s)?Restoration.PostChain(s):null;}
+    }
+
+    // Two-pass libvidstab. Only the bounded phone/ordinary SDR route is enabled:
+    // motion analysis sees the very same input frames as the transform filter.
+    public static class StabilizationProduction
+    {
+        public static bool Active(ConvSettings s){return RestorationProduction.Active(s)&&s.Restore.Stabilize;}
+        static void Need(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+        public static string Check(Job j,ConvSettings s)
+        {
+            if(!Active(s))return null;
+            if(j.IsHdr||j.PixFmt!="yuv420p"||j.FieldOrder!="progressive"||j.ColorPrimaries!="bt709"||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.Width<64||j.Height<64||j.Width%2!=0||j.Height%2!=0)
+                return "Two-pass stabilisation requires tagged limited-range progressive Rec.709 8-bit video with even dimensions.";
+            if(s.Format.Ext!="mkv"||s.Overwrite||s.CoverMode!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||LoudnessProduction.Active(s))
+                return "Two-pass stabilisation currently requires new MKV, original resolution/rate and full duration, without cover or measured loudness.";
+            var r=s.Restore;
+            if(r.Vhs||r.Deblock||r.Deflicker||r.Repair||r.Dust||r.Color||r.ChromaAb||r.Moire)
+                return "Stabilisation currently combines with denoise, deband and grain; disable other restoration filters.";
+            if(!Path.IsPathRooted(j.Path)||!File.Exists(j.Path)||!new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)))return "Stabilisation requires local MKV/MP4/MOV input.";
+            return null;
+        }
+        public static string Prepared(Job j,ConvSettings s)
+        {
+            if(!Active(s))return null;
+            var f=new FileInfo(j.Path);
+            return f.Exists&&s.StabSource==j.Path&&f.Length==s.StabSize&&f.LastWriteTimeUtc==s.StabWrite&&s.StabFrames>0&&File.Exists(s.StabTransform)?null:"Stabilisation requires a fresh libvidstab motion analysis. Start conversion first.";
+        }
+        public static void Cleanup(ConvSettings s)
+        {
+            string path=s.StabTransform;s.StabTransform=null;s.StabSource=null;s.StabFrames=0;
+            if(!string.IsNullOrEmpty(path))try{File.Delete(path);}catch{}
+        }
+        public static void Prepare(Job j,ConvSettings s,Func<bool> cancel,Action<double> progress)
+        {
+            Cleanup(s);Toolkit.CheckCancel(cancel);
+            string reason=RestorationProduction.Check(j,s);Need(reason==null,reason);Need(Active(s),"Stabilisation is not active.");
+            string path=Path.Combine(Restoration.TempDir,"stab_"+Guid.NewGuid().ToString("N")+".trf");
+            Need(path.IndexOfAny(new[]{'\'',',',';','[',']','\r','\n'})<0,"Temporary folder contains unsupported FFmpeg filter path characters.");
+            var source=new FileInfo(j.Path);long size=source.Length;DateTime time=source.LastWriteTimeUtc;
+            s.StabTransform=path;
+            try{
+                string demux=Formats.ExtOf(j.Path)=="mkv"?"matroska":"mov";
+                string vf="vidstabdetect=shakiness="+new[]{4,6,8}[s.Restore.Strength]+":accuracy=12:result='"+path.Replace("\\","/").Replace(":","\\:")+"'";
+                string args="-hide_banner -nostdin -xerror -loglevel error -progress pipe:1 -nostats -protocol_whitelist file -f "+demux+" -i "+Fx.Q(j.Path)+" -map 0:v:0 -an -sn -dn -vf "+Fx.Q(vf)+" -fps_mode passthrough -f null -";
+                string err;int rc=Runner.Run(args,Math.Max(0.1,j.Duration),p=>{if(progress!=null)progress(p);},l=>{},cancel??(()=>false),out err);
+                Toolkit.CheckCancel(cancel);Need(rc==0&&File.Exists(path),"libvidstab motion analysis failed: "+err);
+                long count=0;bool motion=false;
+                using(var reader=new StreamReader(path)){
+                    Need(reader.ReadLine()=="VID.STAB 1","Unexpected libvidstab transform file.");
+                    string line;
+                    while((line=reader.ReadLine())!=null){
+                        Toolkit.CheckCancel(cancel);
+                        if(line.StartsWith("#")||line.Length==0)continue;
+                        count++;
+                        Need(line.StartsWith("Frame "+count+" (List ")&&line.EndsWith("])"),"Invalid or nonsequential motion transform frame.");
+                        if(!line.EndsWith("(List 0 [])"))motion=true;
+                    }
+                }
+                Need(count>1&&motion,"No usable motion data from libvidstab.");
+                source.Refresh();Need(source.Exists&&source.Length==size&&source.LastWriteTimeUtc==time,"Source changed during motion analysis.");
+                s.StabSource=j.Path;s.StabSize=size;s.StabWrite=time;s.StabFrames=count;
+            }catch{Cleanup(s);throw;}
+        }
+        public static void Verify(Job source,ConvSettings s,string output,Func<bool> cancel)
+        {
+            string reason=Prepared(source,s);Need(reason==null,reason);
+            var j=Fx.Info(output);
+            Need(j.Probed&&j.PixFmt=="yuv420p"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.Width==source.Width&&j.Height==source.Height,"Stabilised output signal or size changed.");
+            long frames=-1;bool error=false;
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "+Fx.Q(output)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var proc=new Process{StartInfo=psi}){
+                proc.OutputDataReceived+=(sender,e)=>{long n;if(!string.IsNullOrEmpty(e.Data)&&long.TryParse(e.Data,out n))frames=n;};
+                proc.ErrorDataReceived+=(sender,e)=>{if(!string.IsNullOrWhiteSpace(e.Data))error=true;};
+                proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();
+                while(!proc.WaitForExit(200)){
+                    if(cancel!=null&&cancel()){try{proc.Kill();}catch{}proc.WaitForExit();throw new OperationCanceledException();}
+                }
+                proc.WaitForExit();Toolkit.CheckCancel(cancel);Need(proc.ExitCode==0&&!error&&frames==s.StabFrames,"Stabilised output decoded frame count differs from motion analysis.");
+            }
+        }
     }
 
     // Signal-domain HDR restoration. Do not silently discard HDR static/dynamic metadata.

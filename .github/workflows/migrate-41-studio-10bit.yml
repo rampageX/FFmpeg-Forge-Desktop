@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - PQ HLG restoration production
+name: Forge Lite 4.1 migration - Two-pass conventional stabilization
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg fixture binary missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'Color (stage24) & tests'
+          $root = Join-Path $env:RUNNER_TEMP 'Color (stage25) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $in = Join-Path $root 'Source & (709).mkv'
           & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
@@ -164,7 +164,29 @@ jobs:
                           Check(rejected,"HDR mastering metadata was not rejected by the metadata gate");
                       }
                   }
-                  Console.WriteLine("PASS: SDR regressions plus actual PQ/HLG FFV1 and HEVC signal retention, frame-by-frame scan, audio identity, metadata guard and cancellation");
+                  string stsrc=Path.Combine(dir,"Camera motion.mkv");
+                  int sc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=352x272:rate=25:duration=3")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=3")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("crop=320:240:16+10*sin(n*0.7):16+10*cos(n*0.6),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(stsrc),3,null,null,()=>false,out why);
+                  Check(sc==0,"Camera motion fixture failed: "+why);var stj=Fx.Info(stsrc);
+                  var st=S();st.Restore=new RestoreSettings{Enabled=true,Stabilize=true,Denoise=true,Deband=true};
+                  string sto=Path.Combine(dir,"Stabilised.mkv"),stdb=Path.Combine(dir,"Not stabilised.mkv");
+                  Reject(stj,st,sto);st.Restore.Stabilize=false;Run(stj,st,stdb);st.Restore.Stabilize=true;
+                  st.TrimStart=1;Reject(stj,st,sto);st.TrimStart=-1;
+                  st.Restore.Deblock=true;Reject(stj,st,sto);st.Restore.Deblock=false;
+                  try{StabilizationProduction.Prepare(stj,st,()=>true,null);throw new Exception("Cancelled motion analysis accepted");}catch(OperationCanceledException){}
+                  StabilizationProduction.Prepare(stj,st,()=>false,null);
+                  try{
+                      string stabcmd=Build(stj,st,sto);
+                      Check(stabcmd.Contains("vidstabtransform=input=")&&!stabcmd.Contains("deshake=")&&stabcmd.IndexOf("vidstabtransform=")<stabcmd.IndexOf("hqdn3d="),"Two-pass transform missing or wrong order");
+                      Run(stj,st,sto);StabilizationProduction.Verify(stj,st,sto,()=>false);
+                      Check(Hash(sto,"0:a:0","-vn -c:a pcm_s16le")==Hash(stdb,"0:a:0","-vn -c:a pcm_s16le"),"Stabilisation changed audio");
+                      Check(Hash(sto,"0:v:0","-an -c:v rawvideo")!=Hash(stdb,"0:v:0","-an -c:v rawvideo"),"Stabilisation did not change picture");
+                      Reject(j,st,sto);
+                  }finally{StabilizationProduction.Cleanup(st);}
+                  Reject(stj,st,sto);
+                  Console.WriteLine("PASS: SDR/HDR regressions plus actual two-pass libvidstab, filtered frame count, audio identity, no deshake fallback, source isolation and cancellation");
               }
           }
           '@
@@ -178,6 +200,6 @@ jobs:
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage24-hdr-restoration
+          name: forge41-stage25-stabilization
           path: dist/FFmpegForge.exe
           if-no-files-found: error

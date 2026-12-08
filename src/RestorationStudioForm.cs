@@ -123,6 +123,7 @@ namespace FFmpegForge
             var n = new List<string>();
             var r = Get();
             n.Add("Treatments: " + r.Summary() + ".");
+            if(r.Stabilize)n.Add("Smart stabilisation: two-pass libvidstab at conversion, tagged progressive Rec.709 8-bit MKV, full source only. Still-frame preview excludes stabilisation.");
             n.Add("Conversion: SDR 8-bit; VHS, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Tagged progressive Rec.709 10-bit: denoise/deband only with HEVC/AV1/FFV1. PQ/HLG: denoise/deband only, new MKV, full source without HDR mastering/dynamic metadata; source and output scanned. HDR/10-bit preview is not yet available. Unsupported combinations block conversion.");
             notes.Text = string.Join(" ", n.ToArray());
         }

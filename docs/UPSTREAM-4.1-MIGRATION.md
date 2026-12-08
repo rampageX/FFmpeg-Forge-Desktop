@@ -1,6 +1,6 @@
 # Forge Lite 3.0.0 — upstream 4.1 migration (preflight)
  
-Status: twenty-three isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
+Status: twenty-four isolated migration batches passed Windows CI; production integration and owner acceptance remain pending.
  
 - Lite base: `4a585bd2c56bbb5115373767d30a829a03cd3fa0` (v2.3.5).
 - Owner-provided Source.zip SHA256: `8b3d4aa8329c7eba51f2f54477d1c4aafe481a0248586c326a1099c2b0663a1e`.
@@ -37,17 +37,18 @@ All runs below completed successfully on the isolated migration branch. These ar
 | 21 | [47980707580](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47980707580) | Actual LUT 0/50/100% pixel midpoint, chained LUTs, full-frame auto crop and no-crop, previous Pipeline and cache regressions. Initial fixture tag failure fixed without relaxing gates. |
 | 22 | [47981125578](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47981125578) | Actual Audio Lab native and explicit sample rates 44.1/48/88.2/96 kHz WAV/FLAC/AAC, normalization, exact sample counts and previous audio production regressions |
 | 23 | [47981449036](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47981449036) | Tagged limited-range progressive Rec.709 yuv420p10le main conversion: Color Studio wheels/curves/LUT, Restoration denoise/deband, 10-bit FFV1/HEVC/AV1 selection; NVENC arguments only |
+| 24 | [47987744043](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/47987744043) | Actual PQ/HLG 10-bit signal-domain denoise/deband FFV1/HEVC, source and output frame scans, audio hash, rejection of mastering/CLL metadata, cancellation; nested ffprobe side-data parser fixed |
 
-All twenty-three batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
+All twenty-four batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
-### Batch 24 candidate (CI pending)
+### Batch 25 candidate (CI pending)
 
-Signal-domain PQ/HLG 10-bit restoration (denoise/deband), new MKV, original size/rate and full duration. Source and output decoded metadata/bit-depth scan required; any HDR mastering or dynamic side data blocks processing, rather than discarding it. Grade and HDR metadata handling remain gated. Actual FFV1 and HEVC fixture tests, mastering metadata rejection and cancellation added.
+Two-pass libvidstab motion analysis and transform, tagged progressive Rec.709 8-bit full-duration native-size MKV, denoise/deband/grain after motion correction. Requires validated transform file; no deshake fallback. Source change and frame count guards, temporary transform cleanup, cancellation and actual motion fixture with unchanged audio added. Still-frame preview explicitly excludes stabilization.
 
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Colour-space conversions, ACES/OCIO, HDR, 10-bit HSL/saturation and HDR metadata writing remain gated.
-- Restoration: bounded ordinary SDR 8-bit main conversion now active on explicit opt-in, with same-rate bwdif, traditional linear repair filters before resize and grain after resize. Actual FFV1 fixture tests passed; hardware command selection checked but physical GPU acceptance remains pending. Temporal spot repair, chromatic aberration, automatic color repair, two-pass stabilization, HDR and incompatible multi-stage combinations remain gated. Tagged limited-range progressive Rec.709 10-bit denoise/deband now verified; other 10-bit filters and Restoration preview remain gated. Full comparison UI acceptance pending.
+- Restoration: bounded ordinary SDR 8-bit main conversion now active on explicit opt-in, with same-rate bwdif, traditional linear repair filters before resize and grain after resize. Actual FFV1 fixture tests passed; hardware command selection checked but physical GPU acceptance remains pending. Temporal spot repair, chromatic aberration, automatic color repair, two-pass stabilization and incompatible multi-stage combinations remain gated. PQ/HLG tagged 10-bit denoise/deband without HDR side data verified for full-duration native-size MKV; HDR mastering/dynamic metadata, other HDR routes and preview remain gated. Tagged limited-range progressive Rec.709 10-bit denoise/deband now verified; other 10-bit filters and Restoration preview remain gated. Full comparison UI acceptance pending.
 - HDR tools: actual metadata operations require external utilities and functional fixtures; container rewriting remains disabled pending packet timestamp and track preservation.
 - Loudness: optional measured strict-linear gain path, separate from existing single-pass normalization. FFmpeg loudnorm measures the exact trim and audio prefix, constant gain is applied instead of risking loudnorm dynamic fallback, and output is independently measured before the temporary file is promoted. Infeasible peaks and silence rejected; lossless FLAC/PCM and one 48 kHz mono/stereo track only. Actual core tests passed; full owner queue/UI acceptance remains pending.
 - Audio Lab: independent first-track float WAV export and ordinary main conversion verified, including trimmed sample counts and three-studio composition. Production supports one 44.1/48/88.2/96 kHz mono/stereo track, native or explicit rate and compatible codec/container. MBC requires source >=48 kHz. WPE, audition, multitrack and other sample rates remain pending. Initial CI failed on a PowerShell reflection parameter type; corrected test passed on run 47953335580, source commit 4ab6ade41696a556a5d350963a076630f95fad7c.
