@@ -1113,7 +1113,7 @@ namespace FFmpegForge
                         if(preview.ShowDialog(this)!=DialogResult.OK)return;
                         string reason;var plan=AutoPilotProduction.Create(j,f.Report,preview.Result,Snapshot(),out reason);
                         if(plan==null){MessageBox.Show(this,reason,"AutoPilot — repair not applied",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
-                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged. Conversion will not start automatically.","AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged. Conversion will not start automatically.","AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
                         j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);
                     }
                 }
@@ -2363,6 +2363,11 @@ namespace FFmpegForge
                     try{
                         UI(()=>statusLbl.Text="Analysing camera motion — "+Path.GetFileName(job.Path));
                         StabilizationProduction.Prepare(job,s,()=>cancelRequested,p=>{});
+                        // Recheck the original reviewed fingerprint after the motion pass.
+                        if(job.AutoPilotRepair!=null&&!job.AutoPilotRepair.Matches(job)){
+                            StabilizationProduction.Cleanup(s);
+                            throw new InvalidOperationException("AutoPilot source changed during motion analysis; analyse it again.");
+                        }
                         measuredDestination=outPath;
                         outPath=Path.Combine(Path.GetDirectoryName(outPath),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(outPath));
                     }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}

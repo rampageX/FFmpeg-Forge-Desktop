@@ -83,7 +83,7 @@ jobs:
                   var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
                   Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");
                   reviewed.Repair=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Unsupported repair silently skipped");reviewed.Repair=false;
-                  reviewed.Stabilize=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Automatic stabilisation accepted");reviewed.Stabilize=false;
+                  reviewed.Stabilize=true;s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed stabilisation accepted");s.TrimStart=-1;reviewed.Stabilize=false;
                   reviewed.AutoDeint=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Progressive deinterlace mismatch accepted");reviewed.AutoDeint=false;
                   var plan=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(plan!=null,why);j.AutoPilotRepair=plan;
                   reviewed.Denoise=false;reviewed.Deband=false;

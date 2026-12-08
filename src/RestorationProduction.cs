@@ -57,17 +57,22 @@ namespace FFmpegForge
     {
         public static bool Active(ConvSettings s){return RestorationProduction.Active(s)&&s.Restore.Stabilize;}
         static void Need(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+        public static string SourceCheck(Job j)
+        {
+            if(j==null||!j.Probed||!j.HasVideo||j.Kind!=MediaKind.Video||j.IsHdr||j.PixFmt!="yuv420p"||j.FieldOrder!="progressive"||j.ColorPrimaries!="bt709"||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.Width<64||j.Height<64||j.Width%2!=0||j.Height%2!=0)
+                return "Two-pass stabilisation requires tagged limited-range progressive Rec.709 8-bit video with even dimensions.";
+            if(!Path.IsPathRooted(j.Path)||!File.Exists(j.Path)||!new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)))return "Stabilisation requires local MKV/MP4/MOV input.";
+            return null;
+        }
         public static string Check(Job j,ConvSettings s)
         {
             if(!Active(s))return null;
-            if(j.IsHdr||j.PixFmt!="yuv420p"||j.FieldOrder!="progressive"||j.ColorPrimaries!="bt709"||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.Width<64||j.Height<64||j.Width%2!=0||j.Height%2!=0)
-                return "Two-pass stabilisation requires tagged limited-range progressive Rec.709 8-bit video with even dimensions.";
+            string source=SourceCheck(j);if(source!=null)return source;
             if(s.Format.Ext!="mkv"||s.Overwrite||s.CoverMode!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||LoudnessProduction.Active(s))
                 return "Two-pass stabilisation currently requires new MKV, original resolution/rate and full duration, without cover or measured loudness.";
             var r=s.Restore;
             if(r.Vhs||r.Deblock||r.Deflicker||r.Repair||r.Dust||r.Color||r.ChromaAb||r.Moire)
                 return "Stabilisation currently combines with denoise, deband and grain; disable other restoration filters.";
-            if(!Path.IsPathRooted(j.Path)||!File.Exists(j.Path)||!new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)))return "Stabilisation requires local MKV/MP4/MOV input.";
             return null;
         }
         public static string Prepared(Job j,ConvSettings s)

@@ -19,7 +19,7 @@ namespace FFmpegForge
         public string File, Specs, Error;
         public long SourceSize;
         public DateTime SourceWrite;
-        public bool Complete, Native10;
+        public bool Complete, Native10, StabilizationAvailable;
         public string AnalysisDomain;
         public int Noise, Blur, Compression, Instability, Color, Flicker;
         public bool Interlaced, Mono;
@@ -339,7 +339,11 @@ namespace FFmpegForge
             // Recommendations are not automatic encoding actions in this slice.
             r.TargetW = job.Width; r.TargetH = job.Height;
             if (re.Color) r.Steps.Add(new AutoPilotStep("color", "Colour correction", "Review white balance and levels in the repair preview."));
-            if (re.Stabilize) r.Steps.Add(new AutoPilotStep("stab", "Stabilisation (not applied yet)", "Review motion and select a two-pass stabilisation workflow separately.", true));
+            r.StabilizationAvailable=!r.Interlaced&&StabilizationProduction.SourceCheck(job)==null;
+            if(re.Stabilize||r.StabilizationAvailable)
+                r.Steps.Add(new AutoPilotStep("stab","Two-pass stabilisation",
+                    r.StabilizationAvailable?"Optional libvidstab; full source/native size and rate/new MKV. Only denoise, deband and grain may accompany it. Still preview excludes motion correction.":"Source is outside the supported progressive Rec.709 8-bit route.",true));
+            re.Stabilize=false;
             r.Notes = (r.Interlaced ? "Interlaced source" : "Progressive source") + (r.Mono ? ", black & white" : "") +
                       (r.Noise >= 60 ? ", heavy noise" : r.Noise >= 35 ? ", noticeable noise" : "") + (r.Compression >= 60 ? ", strong compression" : "") +
                       (r.Instability >= 50 ? ", shaky" : "") + (r.Flicker >= 40 ? ", flicker" : "");
@@ -353,7 +357,7 @@ namespace FFmpegForge
         readonly string path;readonly long size;readonly DateTime write;
         readonly RestoreSettings restore;
         internal AutoPilotPlan(AutoPilotReport r,RestoreSettings settings){path=r.File;size=r.SourceSize;write=r.SourceWrite;restore=settings.Clone();}
-        public string Summary {get{return (restore.AutoDeint?"deinterlace; ":"")+restore.Summary();}}
+        public string Summary {get{return (restore.AutoDeint?"deinterlace; ":"")+(restore.Stabilize?"two-pass libvidstab; ":"")+restore.Summary();}}
         internal bool Matches(Job j){
             if(j==null||!string.Equals(path,j.Path,StringComparison.OrdinalIgnoreCase))return false;
             try{var f=new FileInfo(j.Path);return f.Exists&&f.Length==size&&f.LastWriteTimeUtc==write;}catch{return false;}
@@ -371,7 +375,7 @@ namespace FFmpegForge
             if(s.Restore.AutoDeint!=j.IsInterlaced)
                 return "Selected deinterlace must agree with source field-order metadata; resolve ambiguous field order manually.";
             if(!s.Restore.AnyFfmpeg&&!s.Restore.AutoDeint)return "No production repair is selected.";
-            if(s.Restore.Stabilize)return "AutoPilot stabilisation remains a separate manual two-pass workflow.";
+            if(s.Restore.Stabilize){string stab=StabilizationProduction.Check(j,s);if(stab!=null)return stab;}
             if(AutoPilot.Native10Supported(j)&&!RestorationStudioForm.Native10RepairOnly(s.Restore))return "Native 10-bit AutoPilot supports reviewed denoise/deband only.";
             return RestorationProduction.Check(j,s)??ColorProduction.Check(j,s)??AudioLabProduction.Check(j,s)??LoudnessProduction.Check(j,s);
         }
@@ -381,6 +385,7 @@ namespace FFmpegForge
             var plan=new AutoPilotPlan(report,reviewed);
             if(!plan.Matches(j)){error="The diagnosed source changed; analyse it again.";return null;}
             if(report.Interlaced!=j.IsInterlaced||report.Native10!=AutoPilot.Native10Supported(j)){error="Source signal or field-order metadata disagree with the diagnosis; analyse again.";return null;}
+            if(reviewed.Stabilize&&!report.StabilizationAvailable){error="This diagnostic report does not permit two-pass stabilisation.";return null;}
             var candidate=current.Clone();candidate.Restore=plan.Settings();
             error=Validate(j,candidate);
             return error==null?plan:null;
@@ -510,7 +515,7 @@ namespace FFmpegForge
             foreach (var st in r.Steps)
             {
                 var cb = new CheckBox { Text = n++ + "   " + st.Title, Checked = st.On, AutoSize = true, Font = new Font("Segoe UI", 11.5f), ForeColor = Theme.Text, Tag = st, Margin = new Padding(0, Theme.S(4), 0, 0) };
-                if (st.Key == "stab") { cb.Checked = false; cb.Enabled = false; }
+                if (st.Key == "stab") { cb.Checked = false; cb.Enabled = r.StabilizationAvailable; }
                 stepChecks.Add(cb);
                 pipe.Controls.Add(cb);
                 pipe.Controls.Add(new Label { Text = st.Detail, AutoSize = true, MaximumSize = new Size(Theme.S(520), 0), ForeColor = Theme.Muted, Margin = new Padding(Theme.S(30), 0, 0, Theme.S(2)) });
@@ -538,7 +543,7 @@ namespace FFmpegForge
             if(Report.Native10){re.Denoise=on("denoise10");re.Deband=on("deband10");re.AutoDeint=false;re.Source="custom";return;}
             if (!on("clean")) { re.Deblock = re.Denoise = re.Repair = re.Dust = re.Vhs = re.Deflicker = re.Deband = re.Moire = re.ChromaAb = false; }
             re.Color = on("color") && re.Color;
-            re.Stabilize = false;
+            re.Stabilize = Report.StabilizationAvailable&&on("stab");
             re.AutoDeint = on("deint");
             re.Source = "custom"; // preserve the measured choices in the repair preview
         }

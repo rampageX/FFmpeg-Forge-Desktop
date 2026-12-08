@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - AutoPilot native 10-bit diagnostics
+name: Forge Lite 4.1 migration - AutoPilot native diagnostics and two-pass stabilization
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg fixture binary missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'AutoPilot (stage33) & tests'
+          $root = Join-Path $env:RUNNER_TEMP 'AutoPilot (stage34) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $code = @'
           using System;
@@ -83,7 +83,7 @@ jobs:
                   var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
                   Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");
                   reviewed.Repair=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Unsupported repair silently skipped");reviewed.Repair=false;
-                  reviewed.Stabilize=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Automatic stabilisation accepted");reviewed.Stabilize=false;
+                  reviewed.Stabilize=true;s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed stabilisation accepted");s.TrimStart=-1;reviewed.Stabilize=false;
                   reviewed.AutoDeint=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Progressive deinterlace mismatch accepted");reviewed.AutoDeint=false;
                   var plan=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(plan!=null,why);j.AutoPilotRepair=plan;
                   reviewed.Denoise=false;reviewed.Deband=false;
@@ -159,7 +159,51 @@ jobs:
                       hj.PixFmt="yuv420p12le";var bad=AutoPilot.Analyze(hj,Console.WriteLine,()=>false);
                       Check(bad!=null&&!bad.Complete&&bad.Error!=null,"Unsupported bit depth accepted");
                   }
-                  Console.WriteLine("PASS: SDR regression plus actual native Rec.709/PQ/HLG 10-bit code measurements, manual reviewed repair, native encodes, HDR display previews, frame and audio checks, metadata and depth refusal");
+                  string stsrc=Path.Combine(dir,"Camera motion.mkv");
+                  int sc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=352x272:rate=25:duration=3")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=3")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("crop=320:240:16+10*sin(n*0.7):16+10*cos(n*0.6),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(stsrc),3,null,null,()=>false,out why);
+                  Check(sc==0,"Camera motion fixture: "+why);var stj=Fx.Info(stsrc);
+                  var sr=AutoPilot.Analyze(stj,Console.WriteLine,()=>false);
+                  Check(sr!=null&&sr.Complete&&sr.StabilizationAvailable&&!sr.Restore.Stabilize&&sr.Steps.Any(x=>x.Key=="stab"&&x.Optional&&!x.On),"Stabilisation optional/source gate");
+                  using(var form=new AutoPilotForm(new Job{Path=Path.Combine(dir,"missingstab.mkv")})){
+                      form.Show();Application.DoEvents();
+                      var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                      typeof(AutoPilotForm).GetMethod("Show",flags).Invoke(form,new object[]{sr});
+                      var checks=(System.Collections.Generic.List<CheckBox>)typeof(AutoPilotForm).GetField("stepChecks",flags).GetValue(form);
+                      var stab=checks.Single(c=>((AutoPilotStep)c.Tag).Key=="stab");
+                      Check(stab.Enabled&&!stab.Checked,"Stab UI default");
+                      stab.Checked=true;typeof(AutoPilotForm).GetMethod("Collect",flags).Invoke(form,new object[0]);Check(sr.Restore.Stabilize,"Stab UI selection not collected");
+                      stab.Checked=false;typeof(AutoPilotForm).GetMethod("Collect",flags).Invoke(form,new object[0]);Check(!sr.Restore.Stabilize,"Stab UI clear not collected");form.Close();
+                  }
+                  var st=S();var rrst=new RestoreSettings{Enabled=true,Source="custom",Stabilize=true,Denoise=true,Deband=true,AutoDeint=false};
+                  st.TrimStart=1;Check(AutoPilotProduction.Create(stj,sr,rrst,st,out why)==null,"Trim accepted");st.TrimStart=-1;
+                  st.ResW=640;Check(AutoPilotProduction.Create(stj,sr,rrst,st,out why)==null,"Resize accepted");st.ResW=0;
+                  st.Overwrite=true;Check(AutoPilotProduction.Create(stj,sr,rrst,st,out why)==null,"Overwrite accepted");st.Overwrite=false;
+                  rrst.Deblock=true;Check(AutoPilotProduction.Create(stj,sr,rrst,st,out why)==null,"Incompatible repair accepted");rrst.Deblock=false;
+                  stj.AutoPilotRepair=AutoPilotProduction.Create(stj,sr,rrst,st,out why);Check(stj.AutoPilotRepair!=null,why);
+                  var selected=AutoPilotProduction.ForJob(stj,st,out why);Check(selected!=null&&StabilizationProduction.Active(selected)&&st.Restore==null,"Source-specific stab plan");
+                  Check(!StabilizationProduction.Active(AutoPilotProduction.ForJob(j2,st,out why)),"Stab leaked to other file");
+                  string sto=Path.Combine(dir,"Stabilised.mkv"),stdb=Path.Combine(dir,"Not stabilised.mkv");
+                  double dur;string err;Check(CommandBuilder.Build(stj,selected,sto,out dur,out err)==null&&err.Contains("motion analysis"),"Unprepared stabilisation accepted");
+                  try{StabilizationProduction.Prepare(stj,selected,()=>true,null);throw new Exception("Cancelled motion analysis accepted");}catch(OperationCanceledException){}
+                  var noStab=selected.Clone();noStab.Restore=selected.Restore.Clone();noStab.Restore.Stabilize=false;Run(stj,noStab,stdb);
+                  StabilizationProduction.Prepare(stj,selected,()=>false,null);
+                  try{
+                      string cmdStab=Build(stj,selected,sto);
+                      Check(cmdStab.Contains("vidstabtransform=input=")&&!cmdStab.Contains("deshake=")&&cmdStab.IndexOf("vidstabtransform=")<cmdStab.IndexOf("hqdn3d="),"Two-pass chain ordering");
+                      Run(stj,selected,sto);StabilizationProduction.Verify(stj,selected,sto,()=>false);
+                      Check(Hash(sto,"0:a:0","-vn -c:a pcm_s16le")==Hash(stdb,"0:a:0","-vn -c:a pcm_s16le"),"Stab audio changed");
+                      Check(Hash(sto,"0:v:0","-an -c:v rawvideo")!=Hash(stdb,"0:v:0","-an -c:v rawvideo"),"Stab did not change picture");
+                      Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(sto)).Contains("nb_read_frames=75"),"Stab output frame count");
+                      Check(CommandBuilder.Build(j2,selected,sto,out dur,out err)==null,"Motion file reused for another source");
+                  }finally{StabilizationProduction.Cleanup(selected);}
+                  Check(StabilizationProduction.Prepared(stj,selected)!=null,"Motion cleanup failed");
+                  Check(!RestorationStudioForm.PreviewGraph(stj,rrst).Contains("deshake=")&&!RestorationStudioForm.PreviewGraph(stj,rrst).Contains("vidstab"),"Still preview pretends to stabilise");
+                  File.SetLastWriteTimeUtc(stsrc,File.GetLastWriteTimeUtc(stsrc).AddMinutes(-2));Check(AutoPilotProduction.ForJob(stj,st,out why)==null,"Stale stab plan accepted");
+                  Check(!ir.StabilizationAvailable,"Interlaced report offered stab");
+                  Console.WriteLine("PASS: SDR and native 10-bit diagnostics and encodes, optional two-pass AutoPilot libvidstab with actual motion fixture, source isolation, audio/frame verification and cancellation");
               }
           }
           '@
@@ -172,6 +216,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage33-autopilot-10bit
+          name: forge41-stage34-autopilot-stab
           path: dist/FFmpegForge.exe
           if-no-files-found: error
