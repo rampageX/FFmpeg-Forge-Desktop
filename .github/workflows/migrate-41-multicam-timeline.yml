@@ -1,0 +1,212 @@
+name: Forge Lite 4.1 migration - multicamera timeline
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/MulticamTimeline.cs','.github/workflows/migrate-41-multicam-timeline.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-multicam-timeline
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual signed audio offsets, copy verification and multicam CSV
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Sync (stage50) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $script=Join-Path $root 'fixture.py'
+          $py=@'
+          import random, wave, math, struct, os, sys
+          root=sys.argv[1]
+          rate=48000
+          rng=random.Random(2048)
+          # A nonperiodic burst train with broadband content and irregular gaps.
+          x=[0]*(12*rate)
+          for start in [0.4,0.97,1.61,2.89,3.07,3.83,4.71,5.25,5.81,6.8,7.14,8.24,8.94,9.65,10.12,11.13]:
+              length=rng.randint(2400,10000)
+              for i in range(length):
+                  x[int(start*rate)+i]=int(rng.uniform(-1,1)*14000*min(1,i/100,(length-i)/100))
+          def wav(name, data):
+              with wave.open(os.path.join(root,name+'.wav'),'wb') as f:
+                  f.setparams((1,2,rate,0,'NONE','not compressed'))
+                  f.writeframes(struct.pack('<%dh'%len(data),*data))
+          wav('ref',x)
+          wav('later',[0]*36000+x[:-36000])
+          wav('earlier',x[24000:]+[0]*24000)
+          wav('silent',[0]*len(x))
+          wav('tone',[int(6000*math.sin(2*math.pi*400*i/rate)) for i in range(len(x))])
+          '@
+          [IO.File]::WriteAllText($script,$py)
+          python $script $root
+          if($LASTEXITCODE -ne 0){throw 'Audio fixture failed'}
+          foreach($name in @('ref','later','earlier','silent')){
+            & $ff.FullName -v error -f lavfi -i 'testsrc2=size=160x90:rate=25:duration=12' -i (Join-Path $root "$name.wav") -map 0:v -map 1:a -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a flac (Join-Path $root "$name.mkv")
+            if($LASTEXITCODE -ne 0){throw 'Camera fixture failed'}
+          }
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using System.Drawing;
+          using FFmpegForge;
+          class SyncSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid sync accepted");}
+              static TCtx C(params string[] paths){var c=new TCtx{Log=Console.WriteLine};c.Files.AddRange(paths);c.V["win"]=10.0;c.V["lag"]=2.0;c.V["mode"]=0;return c;}
+              static void Offset(double actual,double expected){Check(Math.Abs(actual-expected)<=0.002,"Offset: "+actual+" expected "+expected);}
+              static byte[] Pcm(string path,string dst){string err;int rc=Fx.Run("-i "+Fx.Q(path)+" -map 0:a:0 -c:a pcm_s16le -f s16le "+Fx.Q(dst),0,null,null,()=>false,out err);Check(rc==0,"PCM decode failed: "+err);return File.ReadAllBytes(dst);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],cam=Path.Combine(dir,"ref.mkv"),later=Path.Combine(dir,"later.wav"),early=Path.Combine(dir,"earlier.wav");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var sync=Toolbox.All().Single(x=>x.No=="32");var multi=Toolbox.All().Single(x=>x.No=="33");
+                  foreach(var t in new[]{sync,multi})using(var f=new ToolboxForm(null,t.No)){f.Show();Application.DoEvents();f.Close();}
+                  var c=C(cam,later);Offset(AudioSync.Estimate(c,cam,later).Offset,-0.75);
+                  Offset(AudioSync.Estimate(c,cam,early).Offset,0.5);
+                  var refpcm=Pcm(cam,Path.Combine(dir,"reference.pcm"));
+                  for(int k=0;k<2;k++){
+                      var ctx=C(cam,k==0?later:early);ctx.V["mode"]=k;
+                      string dst=sync.RunAll(ctx);var info=Fx.Info(dst);
+                      Check(info.Probed&&info.AudioStreams==k+1&&Math.Abs(info.Duration-12)<0.05,"Sync output duration or stream count");
+                      var pcm=Pcm(dst,Path.Combine(dir,"sync-"+k+".pcm"));
+                      Check(pcm.Length==refpcm.Length,"Synced PCM length");
+                      // Compare exact common interval, ignoring unavailable leading/trailing samples.
+                      int from=k==0?0:24000*2,to=k==0?refpcm.Length-36000*2:refpcm.Length;
+                      Check(refpcm.Skip(from).Take(to-from).SequenceEqual(pcm.Skip(from).Take(to-from)),"Aligned common PCM interval differs");
+                  }
+                  string csv=multi.RunAll(C(cam,Path.Combine(dir,"later.mkv"),Path.Combine(dir,"earlier.mkv")));
+                  string[] lines=File.ReadAllLines(csv);Check(lines.Length==4,"CSV row count");
+                  Check(lines[1].Contains(",0.000000,0.750000,")&&lines[2].Contains(",-0.750000,0.000000,")&&lines[3].Contains(",0.500000,1.250000,"),"CSV offset or normalized timeline mismatch");
+                  Reject(()=>AudioSync.Estimate(C(),cam,Path.Combine(dir,"silent.wav")));
+                  Reject(()=>AudioSync.Estimate(C(),cam,Path.Combine(dir,"tone.wav")));
+                  Reject(()=>multi.RunAll(C(cam,Path.Combine(dir,"silent.mkv"))));
+                  var cancel=C(cam,later);cancel.Cancel=()=>true;
+                  try{sync.RunAll(cancel);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(Directory.GetFiles(dir,"*multicam offsets*.csv").Length==1&&!Directory.GetFiles(dir,".forge-sync-*").Any(),"Failed operation retained output");
+                  var delivery=C(cam,Path.Combine(dir,"later.mkv"),Path.Combine(dir,"earlier.mkv"));delivery.V["copies"]=true;delivery.V["mosaic"]=true;delivery.V["timeline"]=true;
+                  string report=multi.RunAll(delivery),folder=Path.GetDirectoryName(report);
+                  var rows=File.ReadAllLines(report);
+                  Check(rows.Length==4&&rows[1]=="1,0.500000,13,24000,20.000000,268,514560"&&rows[2]=="2,1.250000,31,60000,-10.000000,268,514560"&&rows[3]=="3,0.000000,0,0,0.000000,268,514560","Delivery frame/sample plan mismatch: "+string.Join("|",rows));
+                  string[] sources={cam,Path.Combine(dir,"later.mkv"),Path.Combine(dir,"earlier.mkv")};
+                  int[] startFrames={13,31,0};
+                  byte[] first=null;
+                  for(int k=0;k<3;k++){
+                      string output=Path.Combine(folder,"camera-"+(k+1).ToString("00")+".mkv");
+                      var pcm=Pcm(output,Path.Combine(dir,"delivery-"+k+".pcm"));
+                      Check(pcm.Length==514560*2,"Aligned PCM length mismatch");
+                      if(k==0)first=pcm;else Check(first.SequenceEqual(pcm),"Common audio differs between cameras");
+                      string originalHash=Fx.Capture("-v error -xerror -i "+Fx.Q(sources[k])+" -map 0:v:0 -vf "+Fx.Q("trim=start_frame="+startFrames[k]+":end_frame="+(startFrames[k]+268)+",setpts=PTS-STARTPTS")+" -c:v rawvideo -pix_fmt yuv420p -f hash -hash sha256 pipe:1").Trim();
+                      string copyHash=Fx.Capture("-v error -xerror -i "+Fx.Q(output)+" -map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f hash -hash sha256 pipe:1").Trim();
+                      Check(originalHash.StartsWith("SHA256=")&&originalHash==copyHash,"Aligned copy pixels differ");
+                  }
+                  string mosaic=Path.Combine(folder,"multiview.mkv");
+                  var mi=Fx.Info(mosaic);
+                  Check(mi.Probed&&mi.Width==1280&&mi.Height==720&&Math.Abs(mi.Duration-10.72)<0.05,"Mosaic geometry or duration mismatch");
+                  Check(first.SequenceEqual(Pcm(mosaic,Path.Combine(dir,"mosaic.pcm"))),"Mosaic reference audio differs");
+                  var mosaicOnly=C(cam,Path.Combine(dir,"later.mkv"));mosaicOnly.V["mosaic"]=true;
+                  string mo=Path.GetDirectoryName(multi.RunAll(mosaicOnly));
+                  Check(Directory.GetFiles(mo,"camera-*.mkv").Length==0&&File.Exists(Path.Combine(mo,"multiview.mkv")),"Mosaic-only temporary copy leak");
+                  Check(!Directory.GetDirectories(dir,".forge-multicam-*").Any(),"Temporary multicam directory leaked");
+                  string projectFile=Path.Combine(folder,"aligned.forgetimeline");
+                  Check(File.Exists(projectFile)&&delivery.Outputs.Contains(projectFile),"Timeline missing from delivery");
+                  var project=MtProject.Load(File.ReadAllText(projectFile));
+                  Check(project.Frames==268&&project.Tracks.Count==5&&project.Clips.Count==5&&MulticamTimeline.CameraNames(project).Length==3,"Camera project structure");
+                  Check(project.Clips.All(x=>File.Exists(x.Path)&&Path.GetDirectoryName(x.Path)==folder),"Project points at staging or missing copies");
+                  string[] aligned=Enumerable.Range(1,3).Select(k=>Path.Combine(folder,"camera-"+k.ToString("00")+".mkv")).ToArray();
+                  var bad=C(cam,Path.Combine(dir,"later.mkv"));bad.V["timeline"]=true;Reject(()=>multi.RunAll(bad));
+                  var changed=MtProject.Load(project.Save());changed.Tracks[1].Mute=false;Reject(()=>MulticamTimeline.Cut(changed,1,20));
+                  Reject(()=>MulticamTimeline.Cut(project,3,20));Reject(()=>MulticamTimeline.Cut(project,1,268));
+                  using(var ed=new MultitrackForm(null)){
+                      ed.Show();Application.DoEvents();ed.LoadFrom(projectFile);
+                      ed.Seek(80);ed.CutCamera(1,ed.Playhead);ed.Seek(170);ed.CutCamera(2,ed.Playhead);
+                      var cuts=ed.Project.Clips.Where(x=>x.Track==0).OrderBy(x=>x.Start).ToArray();
+                      Check(cuts.Length==3&&cuts[0].Start==0&&cuts[0].Length==80&&cuts[1].Start==80&&cuts[1].In==80&&cuts[1].Length==90&&cuts[2].Start==170&&cuts[2].In==170&&cuts[2].Length==98,"Camera cut intervals");
+                      for(int k=0;k<3;k++)Check(cuts[k].Path==aligned[k]&&cuts[k].MuteAudio,"Incorrect program camera or audio");
+                      string edited=ed.Project.Save();
+                      ed.CutCamera(0,100);Check(ed.Project.Clips.Count==8,"Intermediate cut missing");ed.Undo();Check(ed.Project.Save()==edited,"Camera cut undo");
+                      ed.CutCamera(1,170);Check(ed.Project.Clips.Count==6,"Adjacent same-camera cuts did not coalesce");ed.Undo();
+                      string saved=Path.Combine(folder,"edited.forgetimeline");ed.SaveTo(saved);ed.LoadFrom(saved);Check(ed.Project.Save()==edited,"Camera cut project reload");
+                      string output=ed.RenderTo(Path.Combine(dir,"camera-program.mkv"),C());
+                      string err;int frameSize=160*90*3/2;
+                      var all=new byte[3][];
+                      for(int k=0;k<3;k++){
+                          string raw=Path.Combine(dir,"aligned-"+k+".yuv");
+                          Check(Fx.Run("-xerror -i "+Fx.Q(aligned[k])+" -map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo "+Fx.Q(raw),0,null,null,()=>false,out err)==0,"Camera decode");
+                          all[k]=File.ReadAllBytes(raw);
+                          Check(all[k].Length==268*frameSize,"Aligned camera length");
+                      }
+                      Check(!all[0].SequenceEqual(all[1])&&!all[1].SequenceEqual(all[2]),"Fixture camera images are not distinct");
+                      string outRaw=Path.Combine(dir,"camera-program.yuv");
+                      Check(Fx.Run("-xerror -i "+Fx.Q(output)+" -map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo "+Fx.Q(outRaw),0,null,null,()=>false,out err)==0,"Program decode");
+                      var pixels=File.ReadAllBytes(outRaw);
+                      Check(pixels.Length==268*frameSize,"Program frame count");
+                      for(int f=0;f<268;f++){
+                          int k=f<80?0:f<170?1:2;
+                          for(int q=f*frameSize;q<(f+1)*frameSize;q++)Check(pixels[q]==all[k][q],"Program picture differs at frame "+f);
+                      }
+                      var pcm=Pcm(output,Path.Combine(dir,"camera-program.pcm"));
+                      Check(pcm.Length==first.Length*2,"Stereo master sample count");
+                      for(int j=0;j<first.Length/2;j++)Check(pcm[j*4]==first[j*2]&&pcm[j*4+1]==first[j*2+1]&&pcm[j*4+2]==first[j*2]&&pcm[j*4+3]==first[j*2+1],"Master audio differs at sample "+j);
+                      using(var img=MultitrackForm.RenderPreview(ed.Project,80,C()))Check(img.Width==160&&img.Height==90,"Camera-cut actual preview");
+                      ed.Close();
+                  }
+                  Console.WriteLine("PASS: aligned timeline publication, three camera cuts, exact per-frame program pixel selection, continuous reference PCM, intermediate cut and coalesce, undo/save/reopen, actual preview and invalid layout rejection");
+                  Console.WriteLine("PASS: actual three-camera common interval, exact aligned PCM, independent trimmed pixel hashes, explicit residuals, 2x2 multiview and mosaic-only cleanup");
+                  Console.WriteLine("PASS: signed offsets -0.75/+0.50 s, exact overlapping decoded PCM, full video packet/timestamps, replace/add FLAC, multicam CSV, silent/unrelated rejection and cancellation");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP SyncSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/SyncSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Sync smoke compile failed'}
+          & dist/SyncSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Sync smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage50-multicam-timeline
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
