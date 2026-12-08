@@ -103,7 +103,8 @@ namespace FFmpegForge
             if (r.Deflicker) c.Add("deflicker=size=" + new[] { 3, 5, 9 }[k] + ":mode=pm");
             if (r.Stabilize)
             {
-                if (!string.IsNullOrEmpty(trf) && File.Exists(trf))
+                if (!string.IsNullOrEmpty(trf) && !File.Exists(trf))throw new InvalidOperationException("Motion transform file is missing.");
+                if (!string.IsNullOrEmpty(trf))
                     c.Add("vidstabtransform=input='" + trf.Replace("\\", "/").Replace(":", "\\:").Replace("'", "") + "':smoothing=" + new[] { 10, 20, 30 }[k] + ":optzoom=1:zoomspeed=0.25:interpol=bicubic");
                 else c.Add("deshake=rx=32:ry=32:edge=mirror");
             }

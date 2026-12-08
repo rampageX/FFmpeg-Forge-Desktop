@@ -92,12 +92,14 @@ namespace FFmpegForge
             try{
                 string demux=Formats.ExtOf(j.Path)=="mkv"?"matroska":"mov";
                 string vf="vidstabdetect=shakiness="+new[]{4,6,8}[s.Restore.Strength]+":accuracy=12:result='"+path.Replace("\\","/").Replace(":","\\:")+"'";
+                string help=Fx.Capture("-hide_banner -h filter=vidstabdetect",20000);
+                if(help!=null&&help.Contains("fileformat")&&help.Contains("ascii"))vf+=":fileformat=ascii";
                 string args="-hide_banner -nostdin -xerror -loglevel error -progress pipe:1 -nostats -protocol_whitelist file -f "+demux+" -i "+Fx.Q(j.Path)+" -map 0:v:0 -an -sn -dn -vf "+Fx.Q(vf)+" -fps_mode passthrough -f null -";
                 string err;int rc=Runner.Run(args,Math.Max(0.1,j.Duration),p=>{if(progress!=null)progress(p);},l=>{},cancel??(()=>false),out err);
                 Toolkit.CheckCancel(cancel);Need(rc==0&&File.Exists(path),"libvidstab motion analysis failed: "+err);
                 long count=0;bool motion=false;
                 using(var reader=new StreamReader(path)){
-                    Need(reader.ReadLine()=="VID.STAB 1","Unexpected libvidstab transform file.");
+                    Need(reader.ReadLine()=="VID.STAB 1","Unexpected libvidstab transform file (ASCII version 1 required).");
                     string line;
                     while((line=reader.ReadLine())!=null){
                         Toolkit.CheckCancel(cancel);
