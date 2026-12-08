@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - timeline keyframes
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MultitrackAnimation.cs','.github/workflows/migrate-41-keyframes.yml']
+    paths: ['src/MultitrackAnimation.cs','src/MultitrackCore.cs','src/MultitrackForm.cs','.github/workflows/migrate-41-keyframes.yml']
   workflow_dispatch:
 
 permissions:
@@ -166,7 +166,14 @@ jobs:
                       string refer=Path.Combine(dir,"reference-"+mode+".yuv"),err;
                       int rc=Fx.Run("-xerror -i "+Fx.Q(red)+" -i "+Fx.Q(blue)+" -filter_complex_threads 1 -filter_complex "+Fx.Q(graph)+" -map \"[out]\" -c:v rawvideo -pix_fmt yuv420p -f rawvideo "+Fx.Q(refer),0,null,null,()=>false,out err);
                       Check(rc==0&&File.ReadAllBytes(refer).Length==10*size,"Reference transition failed: "+err);
-                      Check(pixels.Skip(15*size).Take(10*size).SequenceEqual(File.ReadAllBytes(refer)),"Transition reference mismatch "+mode);
+                      byte[] actual=pixels.Skip(15*size).Take(10*size).ToArray(), expectedPixels=File.ReadAllBytes(refer);
+                      if(!actual.SequenceEqual(expectedPixels)){
+                          for(int f=0;f<10;f++){
+                              int differences=0,max=0;for(int q=0;q<size;q++){int d=Math.Abs(actual[f*size+q]-expectedPixels[f*size+q]);if(d>0)differences++;max=Math.Max(max,d);}
+                              if(differences>0)Console.WriteLine("Transition "+effects[mode]+" frame "+f+": "+differences+" pixels differ; max delta "+max);
+                          }
+                          throw new Exception("Transition reference mismatch "+mode);
+                      }
                       if(mode==1){
                           string range=MultitrackRender.RenderRange(tp,Path.Combine(dir,"transition-range.mkv"),C(),20,1);
                           Check(Raw(range,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"range.yuv")).SequenceEqual(pixels.Skip(20*size).Take(size)),"Single-frame range differs from full render");
