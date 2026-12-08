@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - timeline keyframes
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MultitrackAnimation.cs','src/MultitrackCore.cs','src/MultitrackForm.cs','.github/workflows/migrate-41-keyframes.yml']
+    paths: ['src/MulticamTimeline.cs','src/MultitrackAnimation.cs','src/MultitrackCore.cs','src/MultitrackForm.cs','.github/workflows/migrate-41-keyframes.yml']
   workflow_dispatch:
 
 permissions:
