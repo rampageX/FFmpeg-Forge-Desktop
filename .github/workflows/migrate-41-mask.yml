@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - graphic mask
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/GraphicMask.cs','src/MaskEditorForm.cs','src/MulticamDelivery.cs','.github/workflows/migrate-41-mask.yml']
+    paths: ['src/MulticamTimeline.cs','src/GraphicMask.cs','src/MaskEditorForm.cs','src/MulticamDelivery.cs','.github/workflows/migrate-41-mask.yml']
   workflow_dispatch:
 
 permissions:
