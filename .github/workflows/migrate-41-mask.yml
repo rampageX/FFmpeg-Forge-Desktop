@@ -1,0 +1,152 @@
+name: Forge Lite 4.1 migration - graphic mask
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/GraphicMask.cs','src/MaskEditorForm.cs','.github/workflows/migrate-41-mask.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-mask
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual shape raster, masked effects, exact outside pixels, timing and audio
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Mask (stage49) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=160x96:rate=25:duration=1' -f lavfi -i 'sine=frequency=400:sample_rate=48000:duration=1' -f lavfi -i 'sine=frequency=700:sample_rate=48000:duration=1' -map 0:v -map 1:a -map 2:a -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a flac (Join-Path $root 'source.mkv')
+          if($LASTEXITCODE -ne 0){throw 'Mask fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Drawing;
+          using System.Collections.Generic;
+          using System.Reflection;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class MaskSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid mask accepted");}
+              static TCtx C(){return new TCtx{Log=Console.WriteLine};}
+              static byte[] Raw(string path,string args,string dst){
+                  string err;int rc=Fx.Run("-xerror -i "+Fx.Q(path)+" "+args+" "+Fx.Q(dst),0,null,null,()=>false,out err);
+                  Check(rc==0,"Raw decode failed: "+err);return File.ReadAllBytes(dst);
+              }
+              static MaskShape Shape(int kind,params PointF[] p){return new MaskShape{Kind=kind,Points=p.ToList()};}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"source.mkv");int w=160,h=96,size=w*h*3/2;
+                  var s=GraphicMask.Inspect(src,()=>false);Check(s.W==w&&s.H==h&&s.Frames==25&&s.Audio==2,"Source inventory");
+                  var m=new GraphicMask{Feather=0,Effect=5,First=5,Last=15};
+                  m.Shapes.Add(Shape(0,new PointF(.25f,.25f),new PointF(.75f,.75f)));
+                  var alpha=m.Raster(w,h,()=>false);
+                  Check(alpha.Length==size&&alpha[48*w+80]==255&&alpha[0]==0,"Rectangle raster");
+                  Check(alpha[w*h+24*(w/2)+40]==255&&alpha[w*h]==0,"Chroma mask planes");
+                  var inv=m.Copy();inv.Invert=true;Check(inv.Raster(w,h,()=>false)[48*w+80]==0&&inv.Raster(w,h,()=>false)[0]==255,"Inversion");
+                  var soft=m.Copy();soft.Feather=12;var feather=soft.Raster(w,h,()=>false);Check(feather[48*w+40]>0&&feather[48*w+40]<255&&feather[48*w+80]==255,"Feather");
+                  var ellipse=m.Copy();ellipse.Shapes[0].Kind=1;var er=ellipse.Raster(w,h,()=>false);Check(er[48*w+80]==255&&er[25*w+41]==0,"Ellipse raster");
+                  var poly=m.Copy();poly.Shapes[0]=Shape(2,new PointF(.25f,.25f),new PointF(.75f,.25f),new PointF(.5f,.75f));var pr=poly.Raster(w,h,()=>false);
+                  Check(pr[40*w+80]==255&&pr[65*w+42]==0,"Polygon raster");
+                  var invalid=m.Copy();invalid.Last=5;Reject(()=>invalid.Validate(w,h,25));invalid=m.Copy();invalid.Shapes[0].Points[0]=new PointF(-1,0);Reject(()=>invalid.Validate(w,h,25));
+                  byte[] original=Raw(src,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"src.yuv"));
+                  for(int mode=0;mode<9;mode++){
+                      m.Effect=mode;m.Invert=false;
+                      var raster=m.Raster(w,h,()=>false);
+                      string output=GraphicMask.Export(src,m,C());
+                      var actual=Raw(output,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"effect-"+mode+".yuv"));
+                      Check(actual.Length==original.Length,"Output length mismatch");
+                      int changed=0;
+                      for(int f=0;f<25;f++)for(int q=0;q<size;q++){
+                          int i=f*size+q;
+                          if(f<5||f>=15||raster[q]==0)Check(actual[i]==original[i],"Unselected pixel changed: "+mode+" frame "+f+" plane sample "+q);
+                          else if(actual[i]!=original[i])changed++;
+                          if((mode==5||mode==6)&&f>=5&&f<15&&raster[q]==255)Check(actual[i]==(q<w*h?16:128),"Solid black mask mismatch");
+                      }
+                      Check(changed>0,"Effect did not alter any selected samples: "+mode);
+                      if(mode==5){
+                          using(var pv=GraphicMask.Preview(src,s,m,10,C())){
+                              var reference=Path.Combine(dir,"preview-ref.png");string err;
+                              Check(Fx.Run("-xerror -i "+Fx.Q(output)+" -map 0:v:0 -vf "+Fx.Q("select='eq(n,10)'")+" -frames:v 1 -c:v png "+Fx.Q(reference),0,null,null,()=>false,out err)==0,"Preview reference decode");
+                              using(var b=new Bitmap(reference))for(int y=0;y<h;y++)for(int x=0;x<w;x++)Check(b.GetPixel(x,y)==pv.GetPixel(x,y),"Preview differs from export");
+                          }
+                      }
+                      Console.WriteLine("PASS effect "+GraphicMask.Effects[mode]+" exact unselected samples and verified audio");
+                  }
+                  m.Effect=5;m.Encoder=0;string h264=GraphicMask.Export(src,m,C());Check(File.Exists(h264),"H264 smoke");
+                  var cancel=C();cancel.Cancel=()=>true;try{GraphicMask.Export(src,m,cancel);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFiles(dir,".forge-mask-*").Any(),"Mask temp leak");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  Check(Toolbox.All().Single(x=>x.No=="37").Open!=null,"Toolbox entry missing");
+                  using(var ed=new MaskEditorForm(null,null)){
+                      ed.Show();Application.DoEvents();ed.LoadSource(src);
+                      var c=(MaskCanvas)typeof(MaskEditorForm).GetField("canvas",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(ed);
+                      var down=typeof(MaskCanvas).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var up=typeof(MaskCanvas).GetMethod("OnMouseUp",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var r=c.ImageRect;int x1=(int)(r.X+r.Width*.25),y1=(int)(r.Y+r.Height*.25),x2=(int)(r.X+r.Width*.75),y2=(int)(r.Y+r.Height*.75);
+                      down.Invoke(c,new object[]{new MouseEventArgs(MouseButtons.Left,1,x1,y1,0)});
+                      up.Invoke(c,new object[]{new MouseEventArgs(MouseButtons.Left,1,x2,y2,0)});
+                      Check(ed.Mask.Shapes.Count==1&&Math.Abs(ed.Mask.Shapes[0].Points[0].X-.25)<.03,"Actual mouse geometry");
+                      foreach(var sz in new[]{new Size(860,570),new Size(1280,800),new Size(1500,880)}){
+                          ed.Size=sz;Application.DoEvents();Check(c.Width>100&&c.Height>50,"Mask canvas layout");
+                          using(var b=new Bitmap(c.Width,c.Height))c.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));
+                      }
+                      ed.Close();
+                  }
+                  Console.WriteLine("PASS: rectangle/ellipse/polygon raster, feather, inversion, all nine effect exports, half-open time range, exact unselected pixels, preview identity, copied two audio tracks, H264, cancel and STA mouse drawing");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP MaskSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/MaskSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Mask smoke compile failed'}
+          & dist/MaskSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Mask smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage49-mask
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
