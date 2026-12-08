@@ -22,7 +22,7 @@ namespace FFmpegForge
         }
         static string Get(Dictionary<string,string> d,string k){string v;return d.TryGetValue(k,out v)?v:"";}
         static bool Compatible(string actual,string expected){return actual==expected||actual==""||actual=="unknown"||actual=="unspecified";}
-        static List<string> Scan(string args,int w,int h,string pix,bool source,Func<bool> cancel){
+        internal static List<string> Scan(string args,int w,int h,string pix,bool source,Func<bool> cancel){
             var timestamps=new List<string>();decimal prev=0;
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file "+args+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,width,height,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=1:nk=0"){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
