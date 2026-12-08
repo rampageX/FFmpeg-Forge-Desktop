@@ -109,6 +109,18 @@ namespace FFmpegForge
             }
             f.Refresh();Need(f.Length==m.Size&&f.LastWriteTimeUtc==m.Stamp,"Source changed during inspection.");return m;
         }
+        // The editor uses the same decoded-source admission checks as the renderer.
+        public static int SourceLength(string path,int fps,bool video,Func<bool> cancel)
+        {
+            VerifiedMkv.CheckPath(path);
+            Need(new[]{24,25,30,50,60}.Contains(fps),"Unsupported frame rate.");
+            var m=Inspect(path,fps,cancel);
+            Need(video?m.Video:m.Audio,"Source type does not match track.");
+            int audio=m.Audio?(int)Math.Min(18000,m.Samples/(48000/fps)):18000;
+            int length=video?Math.Min(m.Frames,audio):audio;
+            Need(length>0,"Source has no complete timeline frame.");
+            return length;
+        }
         public static string Render(MtProject project,string output,TCtx c){
             Toolkit.CheckCancel(c.Cancel);project.Validate();
             Need(project.Frames>0&&project.Clips.Count>0,"Empty timeline.");
