@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - timeline transitions
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['.github/workflows/migrate-41-transitions.yml']
+    paths: ['src/MultitrackCore.cs','src/MultitrackForm.cs','.github/workflows/migrate-41-transitions.yml']
   workflow_dispatch:
 
 permissions:
