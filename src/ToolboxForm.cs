@@ -204,7 +204,7 @@ namespace FFmpegForge
         void ShowImage(string png)
         {
             if (png == null || !File.Exists(png)) return;
-            try { BeginInvoke((Action)(() => { var old = preview.Image; try { preview.Image = Image.FromStream(new MemoryStream(File.ReadAllBytes(png))); } catch { } if (old != null) old.Dispose(); })); } catch { }
+            try { BeginInvoke((Action)(() => { var old = preview.Image; try { using(var im=Image.FromFile(png)) preview.Image=new Bitmap(im); preview.Height=Theme.S(220); preview.Visible=true; if(old!=null)old.Dispose(); } catch { } })); } catch { }
         }
 
         void OpenOutput() { var o = outputs.SelectedItem as string; if (o != null) try { Process.Start(o); } catch { } }
@@ -337,6 +337,15 @@ namespace FFmpegForge
             }});
             l.Add(new TTool {Cat="Metadata",No="22",Name="MKV chapter editor",Desc="Edit chapter starts, ends and titles. Write a new MKV only after packet, stream and timestamp verification.",Open=(w,h,f)=>{using(var d=new ChapterEditorForm(f))d.ShowDialog(w);}});
             l.Add(new TTool {Cat="Metadata",No="23",Name="MKV metadata editor",Desc="Edit common file tags and track title/language. Verify all compressed packets and timestamps before keeping the copy.",Input="media",Open=(w,h,f)=>{using(var d=new MetadataEditorForm(f))d.ShowDialog(w);}});
+            const string M="Media outputs";
+            l.Add(new TTool {Cat=M,No="17",Name="Optimised GIF / animated WebP",Desc="SDR video to GIF, animated WebP or APNG; palette/dither, clip, frame rate and size.",Run=ToolkitMedia.Animate}
+                .Add(TParam.Pick("fmt","Format",0,"GIF","Animated WebP","APNG")).Add(TParam.Num("start","Start (s)",0,86400,0,0.5,1)).Add(TParam.Num("dur","Duration (s, 0 = all)",0,3600,5,0.5,1)).Add(TParam.Num("fps","Frame rate",1,60,15)).Add(TParam.Num("w","Width (0 = original)",0,3840,480,16)).Add(TParam.Num("colors","GIF colours",8,256,256)).Add(TParam.Pick("dither","GIF dithering",0,"Sierra 2-4A","Floyd-Steinberg","Bayer","None")).Add(TParam.Num("q","WebP quality",1,100,75)).Add(TParam.Bool("loop","Loop forever",true)));
+            l.Add(new TTool {Cat=M,No="19",Name="Video contact sheet",Desc="Evenly spaced SDR frames with optional time codes and file information.",Run=ToolkitMedia.Sheet}
+                .Add(TParam.Num("cols","Columns",1,12,4)).Add(TParam.Num("rows","Rows",1,20,5)).Add(TParam.Num("tw","Thumbnail width",120,1280,400,20)).Add(TParam.Bool("stamps","Time codes",true)).Add(TParam.Bool("header","File information",true)).Add(TParam.Pick("fmt","Format",0,"JPEG","PNG")));
+            l.Add(new TTool {Cat=M,No="20",Name="Automatic thumbnails",Desc="Representative frames from equal sections, JPEG with optional title. Does not guarantee avoidance of black or blurred frames.",Run=ToolkitMedia.Thumbnails}
+                .Add(TParam.Num("n","Number of thumbnails",1,50,6)).Add(TParam.Num("w","Width (px)",160,3840,1280,16)).Add(TParam.Text("title","Optional title")));
+            l.Add(new TTool {Cat=M,No="31",Name="Editing proxies",Desc="SDR editing copies in a Proxy folder; video and all audio tracks. No overwrite. Source timecode and subtitle preservation are not enabled.",Run=ToolkitMedia.Proxy}
+                .Add(TParam.Pick("kind","Codec",0,ToolkitMedia.ProxyKinds)).Add(TParam.Pick("h","Height",1,"360p","540p","720p","1080p")));
             l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
             return l;
         }
