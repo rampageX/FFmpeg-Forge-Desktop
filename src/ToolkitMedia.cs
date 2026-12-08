@@ -64,6 +64,106 @@ namespace FFmpegForge
             return Output(c,output,tmp=>Run(c,"-ss "+Fx.F(start)+" -t "+Fx.F(dur)+" -i "+Fx.Q(path)+" "+args+" -sn -dn "+Fx.Q(tmp),dur));
         }
 
+        public static readonly string[] StickerKinds={
+            "Telegram VP9 WebM (512px / 3s / 256 KiB)",
+            "WhatsApp animated WebP (512px / 10s / 500 KiB)",
+            "Discord APNG (320px / 5s / 512 KiB)",
+            "Signal / generic WebP (512px / 3s / 300 KiB)"
+        };
+        static int U24(byte[] d,int i){return d[i]|d[i+1]<<8|d[i+2]<<16;}
+        static int BE32(byte[] d,int i){return (d[i]<<24)|(d[i+1]<<16)|(d[i+2]<<8)|d[i+3];}
+        static string Four(byte[] d,int i){return System.Text.Encoding.ASCII.GetString(d,i,4);}
+        static void VerifySticker(string p,int k,int side,double cap,int fps,Func<bool> cancel)
+        {
+            Toolkit.CheckCancel(cancel);
+            if(k==1||k==3){
+                byte[] b=File.ReadAllBytes(p);
+                Need(b.Length>=30&&Four(b,0)=="RIFF"&&Four(b,8)=="WEBP"&&BitConverter.ToUInt32(b,4)==b.Length-8,"Invalid animated WebP container.");
+                int frames=0;long ms=0;bool canvas=false,animation=false;
+                for(int i=12;i+8<=b.Length;){
+                    string tag=Four(b,i);int n=BitConverter.ToInt32(b,i+4);int q=i+8;
+                    Need(n>=0&&(long)q+n+(n&1)<=b.Length,"Invalid WebP chunk.");
+                    if(tag=="VP8X"){
+                        Need(n==10&&(b[q]&2)!=0&&U24(b,q+4)+1==side&&U24(b,q+7)+1==side,"Wrong WebP animation canvas.");canvas=true;
+                    }
+                    if(tag=="ANIM"){Need(n==6&&b[q+4]==0&&b[q+5]==0,"Wrong WebP loop setting.");animation=true;}
+                    if(tag=="ANMF"){
+                        Need(n>=16,"Invalid WebP frame.");int d=U24(b,q+12);
+                        Need(d>0,"Missing WebP frame duration.");ms+=d;frames++;
+                    }
+                    i=q+n+(n&1);
+                }
+                Need(canvas&&animation&&frames>=2&&ms<=cap*1000+1&&frames<=Math.Ceiling(cap*fps)+1,"WebP animation duration or frame count invalid.");
+            }else{
+                string probe=Fx.Probe("-protocol_whitelist file -count_frames -select_streams v:0 -show_entries stream=codec_name,width,height,nb_read_frames:stream_tags=alpha_mode -of default=nw=1 "+Fx.Q(p));
+                Need(probe.Contains("width="+side+"\n")||probe.Contains("width="+side+"\r\n"),"Sticker width mismatch.");
+                Need(probe.Contains("height="+side+"\n")||probe.Contains("height="+side+"\r\n"),"Sticker height mismatch.");
+                var m=System.Text.RegularExpressions.Regex.Match(probe,@"nb_read_frames=(\d+)");
+                int count;Need(m.Success&&int.TryParse(m.Groups[1].Value,out count)&&count>=2&&count<=Math.Ceiling(cap*fps)+1,"Sticker decoded frame count invalid.");
+                if(k==0){
+                    Need(probe.Contains("codec_name=vp9"),"Not VP9.");
+                    Need(probe.IndexOf("alpha_mode=1",StringComparison.OrdinalIgnoreCase)>=0,"VP9 alpha track missing.");
+                    double duration=Fx.D(Fx.Probe("-protocol_whitelist file -show_entries format=duration -of csv=p=0 "+Fx.Q(p)));
+                    Need(duration>0&&duration<=cap+0.002,"WebM duration exceeds preset.");
+                    Need(string.IsNullOrWhiteSpace(Fx.Probe("-protocol_whitelist file -select_streams a -show_entries stream=index -of csv=p=0 "+Fx.Q(p))),"Sticker contains audio.");
+                }else{
+                    Need(probe.Contains("codec_name=apng"),"Not APNG.");
+                    byte[] b=File.ReadAllBytes(p);bool control=false;int frames=0;double duration=0;
+                    for(int i=8;i+12<=b.Length;){
+                        int n=BE32(b,i);string tag=Four(b,i+4);int q=i+8;
+                        Need(n>=0&&(long)q+n+4<=b.Length,"Invalid PNG chunk.");
+                        if(tag=="acTL"){Need(n==8&&BE32(b,q)==count&&BE32(b,q+4)==0,"Invalid APNG animation control.");control=true;}
+                        if(tag=="fcTL"){Need(n==26,"Invalid APNG frame control.");int a=b[q+20]*256+b[q+21],d=b[q+22]*256+b[q+23];duration+=a/(double)(d==0?100:d);frames++;}
+                        i=q+n+4;
+                    }
+                    Need(control&&frames==count&&duration>0&&duration<=cap+0.002,"Invalid APNG duration or loop.");
+                }
+            }
+            Toolkit.CheckCancel(cancel);
+        }
+
+        public static string Sticker(TCtx c,string path)
+        {
+            Toolkit.CheckCancel(c.Cancel);var j=Input(path);int k=c.I("kind");
+            Need(k>=0&&k<StickerKinds.Length,"Invalid sticker preset.");
+            double start=c.N("start");Need(start>=0&&start<j.Duration,"Invalid sticker start.");
+            int side=k==2?320:512,limit=new[]{256,500,512,300}[k]*1024,maxFps=new[]{30,30,20,25}[k];
+            double cap=new[]{3.0,10.0,5.0,3.0}[k],dur=Math.Min(cap,j.Duration-start);
+            string ext=new[]{".webm",".webp",".png",".webp"}[k],key="";
+            if(c.B("key")){
+                string hex=c.S("keycol").Trim().TrimStart('#');
+                Need(System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A[0-9A-Fa-f]{6}\z"),"Colour key must be six hexadecimal RGB digits.");
+                key="colorkey=0x"+hex+":0.25:0.08,";
+            }
+            int native=j.Fps>0?(int)Math.Floor(j.Fps):j.FpsDen>0?(int)Math.Floor((double)j.FpsNum/j.FpsDen):0;
+            Need(native>=2,"Known source frame rate of at least 2 fps required.");
+            int fps=Math.Min(maxFps,native);
+            Need(dur*fps>=2,"Sticker requires at least two frames.");
+            int[] qs=k==0?new[]{30,36,42,48,54,60}:k==2?new[]{256,128,64,32,16,8}:new[]{80,65,50,38,26,15};
+            string dest=Fx.OutPath(path,"sticker",ext);
+            return Output(c,dest,tmp=>{
+                for(int i=0;i<qs.Length;i++){
+                    Toolkit.CheckCancel(c.Cancel);int rate=i>=3?Math.Min(fps,15):fps;
+                    int frames=(int)Math.Floor(dur*rate+0.000001);
+                    Need(frames>=2,"Insufficient frames for reduced-rate sticker.");
+                    string vf="fps="+rate+",scale="+side+":"+side+":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1,format=rgba,"+key+"pad="+side+":"+side+":(ow-iw)/2:(oh-ih)/2:color=0x00000000";
+                    string enc=k==0?"-map 0:v:0 -vf "+Fx.Q(vf+",format=yuva420p")+" -c:v libvpx-vp9 -b:v 0 -crf "+qs[i]+" -deadline good -row-mt 1 -auto-alt-ref 0":
+                        k==2?"-filter_complex "+Fx.Q("[0:v:0]"+vf+",split[a][b];[a]palettegen=max_colors="+qs[i]+":reserve_transparent=1[p];[b][p]paletteuse=dither=bayer:alpha_threshold=128,format=rgba[out]")+" -map \"[out]\" -c:v apng -plays 0 -f apng":
+                        "-map 0:v:0 -vf "+Fx.Q(vf+",format=yuva420p")+" -c:v libwebp_anim -q:v "+qs[i]+" -compression_level 6 -loop 0";
+                    c.Log("Sticker attempt "+(i+1)+": "+rate+" fps, quality parameter "+qs[i]+", maximum "+limit+" bytes.");
+                    Run(c,"-xerror -protocol_whitelist file -ss "+Fx.F(start)+" -t "+Fx.F(dur)+" -i "+Fx.Q(path)+" "+enc+" -an -sn -dn -frames:v "+frames+" "+Fx.Q(tmp),dur);
+                    Need(File.Exists(tmp)&&new FileInfo(tmp).Length>0,"Empty sticker.");
+                    long bytes=new FileInfo(tmp).Length;
+                    if(bytes<=limit){
+                        VerifySticker(tmp,k,side,cap,rate,c.Cancel);
+                        c.Log("Verified sticker: "+bytes+" bytes; preset limit "+limit+".");return;
+                    }
+                    c.Log("Over size limit: "+bytes+" bytes; discarding attempt.");File.Delete(tmp);
+                }
+                throw new InvalidOperationException("Sticker exceeds the preset size limit at every permitted quality setting. No output retained.");
+            });
+        }
+
         static Bitmap Frame(TCtx c,string path,double start,double segment,int w)
         {
             string tmp=Fx.Temp("toolbox",".png");
