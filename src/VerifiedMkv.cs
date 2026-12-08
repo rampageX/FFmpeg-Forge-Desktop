@@ -236,10 +236,132 @@ namespace FFmpegForge
                 }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
             }
         }
+        // Candidate HDR10+ path: edit only an FFmpeg-generated, CRC-disabled temporary
+        // MKV. Replacing a dedicated SEI NAL with equal-length filler avoids rebuilding
+        // EBML, changing timestamps or deleting unrelated SEI messages.
+        static int HdrVideo(object inventory){
+            var vs=Arr(inventory,"streams").Where(stream=>S(stream,"codec_type")=="video").ToList();
+            Need(vs.Count==1,"HDR10+ removal requires exactly one video stream.");
+            var v=vs[0];
+            Need(S(v,"codec_name")=="hevc"&&S(v,"pix_fmt")=="yuv420p10le"&&S(v,"color_primaries")=="bt2020"&&S(v,"color_transfer")=="smpte2084"&&S(v,"color_space")=="bt2020nc"&&S(v,"color_range")=="tv","HDR10+ removal requires tagged limited-range PQ HEVC 10-bit 4:2:0.");
+            Need(DvRecord(v)==null,"Combined Dolby Vision / HDR10+ is not enabled.");
+            return (int)MiniJson.Num(v,"index",-1);
+        }
+        static void VerifyHdrFrames(string path,bool expected,Func<bool> cancel){
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=pts:frame_side_data=side_data_type -of compact=p=1:nk=0 "+Fx.Q(path)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var proc=Process.Start(psi)){
+                var e=proc.StandardError.ReadToEndAsync();long frames=0;bool found=false;
+                try{
+                    for(;;){var t=proc.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;Toolkit.CheckCancel(cancel);
+                        if(line.StartsWith("frame|"))frames++;
+                        if(line.IndexOf("HDR10+",StringComparison.OrdinalIgnoreCase)>=0||line.IndexOf("SMPTE2094-40",StringComparison.OrdinalIgnoreCase)>=0)found=true;
+                        Need(line.IndexOf("Dolby Vision",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("DOVI",StringComparison.OrdinalIgnoreCase)<0,"Combined Dolby Vision / HDR10+ is not enabled.");
+                    }
+                    while(!proc.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(proc.ExitCode==0&&string.IsNullOrWhiteSpace(e.Result)&&frames>0,"HDR frame metadata scan failed.");
+                    Need(found==expected,expected?"No decoded HDR10+ metadata found.":"HDR10+ metadata remains.");
+                }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
+            }
+        }
+        static int SeiNumber(byte[] rbsp,ref int p){
+            int value=0;
+            for(;;){Need(p<rbsp.Length&&value<=rbsp.Length+255,"Malformed HEVC SEI message.");int b=rbsp[p++];value+=b;if(b!=255)return value;}
+        }
+        static bool DedicatedHdrSei(byte[] packet,int start,int size){
+            var bytes=new List<byte>(size);int zeros=0;
+            for(int i=start+2;i<start+size;i++){
+                byte b=packet[i];
+                if(zeros>=2&&b==3){Need(i+1<start+size&&packet[i+1]<=3,"Malformed HEVC SEI emulation prevention.");zeros=0;continue;}
+                bytes.Add(b);zeros=b==0?zeros+1:0;
+            }
+            byte[] rbsp=bytes.ToArray();int p=0,messages=0,hdr=0;
+            while(p<rbsp.Length&&!(p==rbsp.Length-1&&rbsp[p]==128)){
+                int type=SeiNumber(rbsp,ref p),n=SeiNumber(rbsp,ref p);
+                Need(n>=0&&n<=rbsp.Length-p-1,"Malformed HEVC SEI payload length.");
+                messages++;
+                if(type==4&&n>=7&&rbsp[p]==0xb5&&rbsp[p+1]==0&&rbsp[p+2]==0x3c&&rbsp[p+3]==0&&rbsp[p+4]==1&&rbsp[p+5]==4)hdr++;
+                p+=n;
+            }
+            Need(p==rbsp.Length-1&&rbsp[p]==128,"Malformed HEVC SEI trailing bits.");
+            Need(hdr==0||hdr==messages,"HDR10+ shares a NAL with other SEI messages; selective rewrite not enabled for this input.");
+            return hdr>0;
+        }
+        sealed class HdrPatch {public long Offset;public byte Header0,Header1;public int Size;}
+        static byte[] ReadBytes(FileStream file,int size){
+            var data=new byte[size];int done=0;
+            while(done<size){int n=file.Read(data,done,size-done);Need(n>0,"Truncated MKV packet.");done+=n;}
+            return data;
+        }
+        static string PacketField(string line,string key){
+            var m=Regex.Match(line,@"(?:^|\|)"+key+@"=([^|]+)(?:\||$)");
+            Need(m.Success,"Missing video packet "+key+".");return m.Groups[1].Value;
+        }
+        static string HdrPacketHash(string path,bool patch,Func<bool> cancel){
+            var patches=new List<HdrPatch>();
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=pos,size,data_hash -of compact=p=0:nk=0 "+Fx.Q(path)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            string result;
+            using(var hash=SHA256.Create())using(var packetHash=SHA256.Create())
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var proc=Process.Start(psi)){
+                var errors=proc.StandardError.ReadToEndAsync();long packets=0;
+                try{
+                    for(;;){
+                        var t=proc.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;Toolkit.CheckCancel(cancel);
+                        long pos;int size;
+                        Need(long.TryParse(PacketField(line,"pos"),out pos)&&pos>=0&&pos<file.Length,"Video packet position unavailable.");
+                        Need(int.TryParse(PacketField(line,"size"),out size)&&size>0&&size<=64*1024*1024,"Video packet size unsupported.");
+                        file.Position=pos;int first=file.ReadByte(),mask=128,n=1;
+                        Need(first>0,"Invalid MKV block header.");
+                        while((first&mask)==0){mask>>=1;n++;Need(n<=8,"Invalid MKV track number.");}
+                        file.Position=pos+n+2;int flags=file.ReadByte();
+                        Need(flags>=0&&(flags&6)==0,"Laced MKV video packets are not enabled.");
+                        long offset=file.Position;
+                        Need(offset<=file.Length-size,"Video packet outside MKV.");
+                        byte[] data=ReadBytes(file,size);
+                        string actual="SHA256:"+BitConverter.ToString(packetHash.ComputeHash(data)).Replace("-","");
+                        Need(actual.Equals(PacketField(line,"data_hash"),StringComparison.OrdinalIgnoreCase),"MKV packet offset/hash mismatch.");
+                        for(int i=0;i<size;){
+                            Need(size-i>=6,"Expected four-byte length-prefixed HEVC NAL.");
+                            long length=((long)data[i]<<24)|((long)data[i+1]<<16)|((long)data[i+2]<<8)|data[i+3];i+=4;
+                            Need(length>=2&&length<=size-i,"Invalid HEVC NAL length.");
+                            int count=(int)length,type=(data[i]>>1)&63;
+                            Need((data[i]&128)==0&&(data[i+1]&7)!=0,"Invalid HEVC NAL header.");
+                            if((type==39||type==40)&&DedicatedHdrSei(data,i,count)){
+                                Need(patch,"HDR10+ SEI remains in output.");
+                                Need(count>=3&&patches.Count<2000000,"HDR10+ patch limit reached.");
+                                byte h0=(byte)((data[i]&129)|(38<<1)),h1=data[i+1];
+                                patches.Add(new HdrPatch{Offset=offset+i,Header0=h0,Header1=h1,Size=count});
+                                data[i]=h0;for(int k=i+2;k<i+count-1;k++)data[k]=255;data[i+count-1]=128;
+                            }
+                            i+=count;
+                        }
+                        byte[] fingerprint=packetHash.ComputeHash(data);hash.TransformBlock(fingerprint,0,fingerprint.Length,fingerprint,0);packets++;
+                    }
+                    while(!proc.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(proc.ExitCode==0&&string.IsNullOrWhiteSpace(errors.Result)&&packets>0,"HDR10+ packet scan failed.");
+                    hash.TransformFinalBlock(new byte[0],0,0);result=Convert.ToBase64String(hash.Hash);
+                }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
+            }
+            if(patch){
+                Need(patches.Count>0,"No dedicated HDR10+ SEI NAL found.");
+                using(var file=new FileStream(path,FileMode.Open,FileAccess.Write,FileShare.None)){
+                    foreach(var item in patches){
+                        Toolkit.CheckCancel(cancel);file.Position=item.Offset;
+                        var data=new byte[item.Size];data[0]=item.Header0;data[1]=item.Header1;
+                        for(int k=2;k<data.Length-1;k++)data[k]=255;data[data.Length-1]=128;file.Write(data,0,data.Length);
+                    }
+                    file.Flush();
+                }
+            }
+            return result;
+        }
+        public static string RemoveHdr10Plus(string input,string output,Action<string> log,Func<bool> cancel){
+            return Write(input,output,null,new List<Tag>(),log,cancel,false,true);
+        }
         public static string RemoveDolbyVision81(string input,string output,Action<string> log,Func<bool> cancel){
             return Write(input,output,null,new List<Tag>(),log,cancel,true);
         }
-        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false)
+        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false,bool stripHdr=false)
         {
             CheckPath(input);input=Path.GetFullPath(input);output=Path.GetFullPath(output);
             Need(Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase)&&!File.Exists(output)&&!Directory.Exists(output)&&!input.Equals(output,StringComparison.OrdinalIgnoreCase),"Choose a new MKV output.");
@@ -247,7 +369,8 @@ namespace FFmpegForge
             Toolkit.CheckCancel(cancel);var before=Probe(input);
             double duration=MiniJson.Num(Get(before,"format"),"duration",0);
             var streams=Arr(before,"streams");var oldChapters=Toolkit.ReadChapters(input);
-            int changedVideo=stripDv?DvVideo(before):-1;
+            int changedVideo=stripDv?DvVideo(before):stripHdr?HdrVideo(before):-1;
+            if(stripHdr){Need(changedVideo>=0,"Invalid HDR10+ video stream.");VerifyHdrFrames(input,true,cancel);}
             if(stripDv)Need(changedVideo>=0&&Fx.Capture("-h bsf=dovi_rpu",20000).Contains("strip"),"FFmpeg dovi_rpu strip filter unavailable.");
             var targetChapters=chapters==null?oldChapters:ValidateChapters(chapters,duration);
             var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var args=new StringBuilder("-copyts -protocol_whitelist file -f matroska -i "+Fx.Q(input));
@@ -262,6 +385,7 @@ namespace FFmpegForge
                 if(chapters!=null&&targetChapters.Count>0){meta=Fx.Temp("toolbox",".ffmeta");File.WriteAllText(meta,ChapterFile(targetChapters),new UTF8Encoding(false));args.Append(" -protocol_whitelist file -f ffmetadata -i "+Fx.Q(meta));}
                 args.Append(" -map 0 -map_metadata 0 -map_chapters "+(chapters==null?"0":meta==null?"-1":"1")+" -c copy -copy_unknown -avoid_negative_ts disabled");
                 if(stripDv)args.Append(" -bsf:v:0 dovi_rpu=strip=1");
+                if(stripHdr)args.Append(" -write_crc32 0");
                 if(chapters!=null)for(int k=0;k<targetChapters.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+targetChapters[k].Title));
                 foreach(var t in edits)args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                 foreach(var s in streams){
@@ -272,11 +396,21 @@ namespace FFmpegForge
                 Need(args.Length<24000,"Too many metadata arguments for a Windows command line.");
                 if(log!=null)log("Hashing original packets…");var hash=PacketHashes(input,cancel,changedVideo);
                 string baseHash=stripDv?VerifyVideoHash(input,false,cancel):null;
-                string pixelHash=stripDv?VerifyVideoHash(input,true,cancel):null;
+                string pixelHash=stripDv||stripHdr?VerifyVideoHash(input,true,cancel):null;
+                var originalFull=stripHdr?PacketHashes(input,cancel):null;
                 Toolkit.CheckCancel(cancel);if(log!=null)log("Stream copy…");
                 string error;int code=Fx.Run(args+" "+Fx.Q(temp),duration,null,log,cancel,out error);
                 Toolkit.CheckCancel(cancel);Need(code==0&&File.Exists(temp),"Remux failed: "+error);
-                var after=Probe(temp);EqualStreams(before,after,edits,changedVideo);
+                var after=Probe(temp);EqualStreams(before,after,edits,stripDv?changedVideo:-1);
+                if(stripHdr){
+                    var copied=PacketHashes(temp,cancel);
+                    Need(originalFull.Count==copied.Count&&originalFull.All(x=>copied.ContainsKey(x.Key)&&copied[x.Key]==x.Value),"Stream copy changed original packets; HDR10+ rewrite refused.");
+                    if(log!=null)log("Replacing dedicated HDR10+ SEI with equal-length HEVC filler…");
+                    string normalized=HdrPacketHash(temp,true,cancel);
+                    Need(normalized==HdrPacketHash(temp,false,cancel),"Non-HDR10+ compressed payload changed.");
+                    VerifyHdrFrames(temp,false,cancel);
+                    Need(pixelHash==VerifyVideoHash(temp,true,cancel),"Decoded HDR10 base-layer pixels changed.");
+                }
                 if(stripDv){
                     Need(DvRecord(Arr(after,"streams")[changedVideo])==null,"Dolby Vision configuration record remains.");
                     VerifyNoDv(temp,cancel);
