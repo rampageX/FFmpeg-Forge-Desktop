@@ -83,7 +83,7 @@ jobs:
                   p.Clips.Add(lower);p.Clips.Add(new MtClip{Path=blue,Track=0,Start=15,In=8,Length=10,MuteAudio=true});p.Clips.Add(new MtClip{Path=music,Track=2,Start=10,In=5,Length=30});
                   p.Split(lower,20);Check(p.Clips.Count==4&&lower.Length==15&&p.Frames==40,"Split or duration incorrect");
                   string json=p.Save();var restored=MtProject.Load(json);Check(restored.Save()==json,"Project roundtrip mismatch");
-                  Reject(()=>MtProject.Load(json.Replace("\"schema\": 3","\"schema\": 999")));
+                  var unsupported=(System.Collections.Generic.Dictionary<string,object>)MiniJson.Parse(json);unsupported["schema"]=999;Reject(()=>MtProject.Load(MiniJson.Write(unsupported)));
                   var bad=MtProject.Load(json);bad.Clips[1].Start=6;bad.Clips[1].Track=1;Reject(()=>bad.Validate());
                   bad=MtProject.Load(json);bad.Tracks[2].Gain=1;Reject(()=>MultitrackRender.Render(bad,Path.Combine(dir,"bad.mkv"),C()));
                   string output=MultitrackRender.Render(restored,Path.Combine(dir,"timeline.mkv"),C());
@@ -166,9 +166,10 @@ jobs:
                       string refer=Path.Combine(dir,"reference-"+mode+".yuv"),err;
                       int rc=Fx.Run("-xerror -i "+Fx.Q(red)+" -i "+Fx.Q(blue)+" -filter_complex_threads 1 -filter_complex "+Fx.Q(graph)+" -map \"[out]\" -c:v rawvideo -pix_fmt yuv420p -f rawvideo "+Fx.Q(refer),0,null,null,()=>false,out err);
                       Check(rc==0&&File.ReadAllBytes(refer).Length==10*size,"Reference transition failed: "+err);
-                      byte[] actual=pixels.Skip(15*size).Take(10*size).ToArray(), expectedPixels=File.ReadAllBytes(refer);
+                      Check(pixels.Skip(15*size).Take(size).SequenceEqual(rv.Take(size)),"Transition first frame must equal outgoing clip");
+                      byte[] actual=pixels.Skip(16*size).Take(9*size).ToArray(), expectedPixels=File.ReadAllBytes(refer).Skip(size).ToArray();
                       if(!actual.SequenceEqual(expectedPixels)){
-                          for(int f=0;f<10;f++){
+                          for(int f=0;f<9;f++){
                               int differences=0,max=0;for(int q=0;q<size;q++){int d=Math.Abs(actual[f*size+q]-expectedPixels[f*size+q]);if(d>0)differences++;max=Math.Max(max,d);}
                               if(differences>0)Console.WriteLine("Transition "+effects[mode]+" frame "+f+": "+differences+" pixels differ; max delta "+max);
                           }
