@@ -44,6 +44,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty-seven batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 28 candidate (CI pending)
+
+Standalone limited-range progressive Rec.709 ↔ Rec.2020 SDR (BT.709 transfer) zscale conversion at native resolution/rate, 8/10-bit 4:2:0. Explicit matching source tags, output-space tags in frame and encoder, same-space identity; creative grade/restoration combination, HDR, ACES and OCIO remain gated. Display transforms Rec.2020 SDR to Rec.709 for conventional monitor preview. Actual forward/reverse FFV1 hashes against independent zscale reference and HEVC metadata tests added.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Colour-space conversions, ACES/OCIO, HDR, 10-bit HSL/saturation and HDR metadata writing remain gated.

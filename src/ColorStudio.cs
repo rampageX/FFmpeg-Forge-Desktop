@@ -114,7 +114,10 @@ namespace FFmpegForge
         public static string SourceSpace(Job job)
         {
             string tr = job != null ? job.ColorTransfer ?? "" : "";
-            return tr.Contains("2084") ? "pq" : tr.Contains("b67") ? "hlg" : tr.Contains("2020") ? "2020sdr" : "709";
+            if(tr.Contains("2084"))return "pq";
+            if(tr.Contains("b67"))return "hlg";
+            if(job!=null&&job.ColorPrimaries=="bt2020"&&job.ColorSpace=="bt2020nc")return "2020sdr";
+            return tr.Contains("2020")?"2020sdr":"709";
         }
 
         /// Colour-management conversion between two spaces (zscale); HDR to SDR is tone mapped (Hable).
@@ -131,6 +134,13 @@ namespace FFmpegForge
 
         static string Esc(string p) { return p.Replace("\\", "/").Replace(":", "\\:").Replace("'", "\\'"); }
 
+        // Conventional monitor display transform, separate from encoded pixels.
+        public static string DisplaySdrChain(Job j,GradeSettings g,string chain){
+            string space=g!=null&&g.Enabled&&g.CmOut!="auto"&&g.Aces==0&&!g.OcioOn?g.CmOut:SourceSpace(j);
+            if(space!="2020sdr"||j==null||j.ColorTransfer!="bt709")return chain;
+            string cv=Convert("2020sdr","709",j);
+            return string.IsNullOrEmpty(chain)?cv:chain+","+cv;
+        }
         /// The FFmpeg filter chain of a grade (null when neutral). lutDir: where ACES / OCIO LUTs are written.
         public static string Chain(GradeSettings g, Job job, string jobMatchLut, out string error)
         {

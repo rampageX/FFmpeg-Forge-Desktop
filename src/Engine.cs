@@ -328,6 +328,7 @@ namespace FFmpegForge
                         }
                         post.Add(va);
                         if(HdrStudioProduction.Active(job,s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");
+                        else if(ColorProduction.Managed(s))post.Add("-color_primaries "+ColorProduction.OutputPrimaries(s)+" -color_trc bt709 -colorspace "+ColorProduction.OutputMatrix(s)+" -color_range tv");
                         else if(keep10||!string.IsNullOrEmpty(grade)||StabilizationProduction.Active(s))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
                     }
                     needVideoMap = true;

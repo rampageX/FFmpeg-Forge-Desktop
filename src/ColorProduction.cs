@@ -11,7 +11,39 @@ namespace FFmpegForge
         static bool Between(double v,double lo,double hi){return v>=lo&&v<=hi;}
         public static bool Tagged10(Job j){return j.PixFmt=="yuv420p10le"&&j.ColorSpace=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorPrimaries=="bt709"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg")&&j.FieldOrder=="progressive";}
         public static bool Codec10(string key){return new[]{"h265","av1","nvh265","nvav1","ffv1"}.Contains(key);}
-        public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s);}
+        public static bool Managed(ConvSettings s){return Active(s)&&(s.Grade.CmIn!="auto"||s.Grade.CmOut!="auto");}
+        public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s)||(Managed(s)&&j.PixFmt=="yuv420p10le");}
+        public static string SdrSpace(Job j){
+            if(j==null||!j.Probed||j.FieldOrder!="progressive"||(j.PixFmt!="yuv420p"&&j.PixFmt!="yuv420p10le")||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.ColorTransfer!="bt709")return null;
+            if(j.ColorPrimaries=="bt709"&&j.ColorSpace=="bt709")return "709";
+            if(j.ColorPrimaries=="bt2020"&&j.ColorSpace=="bt2020nc")return "2020sdr";
+            return null;
+        }
+        public static string OutputPrimaries(ConvSettings s){return Managed(s)&&s.Grade.CmOut=="2020sdr"?"bt2020":"bt709";}
+        public static string OutputMatrix(ConvSettings s){return Managed(s)&&s.Grade.CmOut=="2020sdr"?"bt2020nc":"bt709";}
+        public static bool ConversionOnly(GradeSettings g){
+            var q=g.Clone();q.CmIn=q.CmOut="auto";
+            return q.IsNeutral&&q.HdrMaxCll==0&&q.HdrMaxFall==0;
+        }
+        public static string ManagedCheck(Job j,ConvSettings s){
+            var g=s.Grade;string src=SdrSpace(j);
+            if(src==null||!new[]{"709","2020sdr"}.Contains(g.CmOut)||(g.CmIn!="auto"&&g.CmIn!=src))
+                return "Production colour management requires tagged progressive limited-range Rec.709 or Rec.2020 SDR (BT.709 transfer), matching input tags and explicit SDR output space.";
+            if(!ConversionOnly(g)||RestorationProduction.Active(s)||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.SdrHdr!=0||s.CoverMode!=0||j.Width%2!=0||j.Height%2!=0)
+                return "SDR colour-space conversion currently requires colour management alone, even native dimensions/rate, no restoration, HDR conversion or cover.";
+            if(j.PixFmt=="yuv420p10le"&&!Codec10(s.VCodec=="auto"?s.Format.VCodec:s.VCodec))
+                return "10-bit colour management requires HEVC/AV1/FFV1.";
+            return null;
+        }
+        public static string ManagedChain(Job j,ConvSettings s){
+            string from=SdrSpace(j),to=s.Grade.CmOut;
+            string pix=j.PixFmt;
+            string conv=from==to?null:ColorGrade.Convert(from,to,j);
+            // Keep conversion and output subsampling in zscale at native bit depth.
+            if(conv!=null)conv=conv.Replace(",format=yuv444p16le",":rin=limited:r=limited,format="+pix);
+            string tags="setparams=range=limited:color_primaries="+OutputPrimaries(s)+":color_trc=bt709:colorspace="+OutputMatrix(s);
+            return string.IsNullOrEmpty(conv)?"format="+pix+","+tags:conv+","+tags;
+        }
         static bool Curve(string text)
         {
             if(string.IsNullOrWhiteSpace(text))return true;
@@ -49,8 +81,8 @@ namespace FFmpegForge
                 !new[]{"h264","h265","av1","nvh264","nvh265","nvav1","ffv1"}.Contains(codec)||
                 (s.Format.Ext=="mp4"&&codec=="ffv1"))
                 return "Color Studio requires H.264/HEVC/AV1 MKV or MP4, or FFV1 MKV; no stream copy.";
-            if(j.IsHdr||(!Tagged10(j)&&j.PixFmt!="yuv420p")||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||
-                j.ColorPrimaries!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||s.SdrHdr>0)
+            if(!Managed(s)&&(j.IsHdr||(!Tagged10(j)&&j.PixFmt!="yuv420p")||j.ColorSpace!="bt709"||j.ColorTransfer!="bt709"||
+                j.ColorPrimaries!="bt709"||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||s.SdrHdr>0))
                 return "Grade production requires explicitly tagged limited-range Rec.709 8-bit or progressive 10-bit 4:2:0 video.";
             if(Tagged10(j)&&(!Codec10(codec)||Math.Abs(g.Saturation-1)>1e-6||g.Hsl.Any(h=>h.Any(v=>Math.Abs(v)>1e-6))||g.HdrMaxCll!=0||g.HdrMaxFall!=0))
                 return "10-bit SDR grade requires HEVC/AV1/FFV1, wheels, curves or LUT only; HSL, saturation and HDR metadata are gated.";
@@ -61,8 +93,9 @@ namespace FFmpegForge
                 !string.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0||
                 s.Filters.Any(f=>f.Enabled&&f.Kind=='V'&&!string.IsNullOrWhiteSpace(f.Expr)))
                 return "Color Studio cannot yet be combined with separate AI/Scale/deinterlace stages, audio track editing, rotation, image sequences or custom video graphs/arguments.";
-            if(g.CmIn!="auto"||g.CmOut!="auto"||g.Aces!=0||g.OcioOn)
-                return "Colour-space conversion, ACES and OCIO are preview/LUT-export only in this production slice.";
+            if(g.Aces!=0||g.OcioOn||g.HdrMaxCll!=0||g.HdrMaxFall!=0)
+                return "ACES, OCIO and HDR metadata writing are not enabled in production.";
+            if(Managed(s))return ManagedCheck(j,s);
             if(!Between(g.Saturation,0,2)||!Between(g.Contrast,0.5,1.5)||!Between(g.Temperature,-1,1)||
                 g.Wheels.Any(w=>w.Any(x=>!Between(x,-1,1)))||
                 g.Hsl.Any(h=>!Between(h[0],-60,60)||!Between(h[1],-1,1)||!Between(h[2],-1,1))||
@@ -73,6 +106,7 @@ namespace FFmpegForge
         public static string Chain(Job j,ConvSettings s,out string error)
         {
             error=Check(j,s);if(error!=null||!Active(s))return null;
+            if(Managed(s))return ManagedChain(j,s);
             var chain=ColorGrade.Chain(s.Grade,j,null,out error);
             if(error!=null)return null;
             if(string.IsNullOrEmpty(chain)){error="Enabled non-neutral grade produced no filter chain.";return null;}
