@@ -262,6 +262,9 @@ namespace FFmpegForge
             check("Enable parametric EQ",treatment.EqOn,v=>treatment.EqOn=v);
             choose("Restoration strength", new[] { "Light", "Balanced", "Strong" }, treatment.Strength, v => treatment.Strength = v);
             choose("Multiband compressor", new[] { "Off", "Gentle", "Broadcast", "Loud" }, treatment.Mbc, v => treatment.Mbc = v);
+            var wpe=new FlatBtn("WPE → WAV…"){Width=Theme.S(260),Height=Theme.S(36),Margin=new Padding(Theme.S(8))};
+            treatments.Controls.Add(wpe);
+            treatments.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(Theme.S(580),0),ForeColor=Theme.Muted,Text="Optional CPU WPE dereverberation: one native 48 kHz mono/stereo track, 1–30 s. Choose a local Python with numpy, soundfile and nara_wpe. WPE runs before the selected treatments; WAV export only."});
             pages[3].Controls.Add(treatments);
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(56), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), Theme.S(10), Theme.S(12), Theme.S(10)) };
             status = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft, Text = Path.GetFileName(job.Path) };
@@ -277,6 +280,7 @@ namespace FFmpegForge
             bOk.Primary=false;
             foot.Controls.Add(status); foot.Controls.Add(bCancel); foot.Controls.Add(gap); foot.Controls.Add(bOk);foot.Controls.Add(applyButton);
             bOk.Click += (s, e) => Export(bOk, bCancel);
+            wpe.Click+=(s,e)=>Export(bOk,bCancel,true);
             bCancel.Click += (s, e) => { if (exporting) cancelExport = true; else Close(); };
             Controls.Add(host); Controls.Add(tabsBar); Controls.Add(foot);
             pages[0].Visible = true; btns[0].Toggled = true;
@@ -310,10 +314,17 @@ namespace FFmpegForge
             base.OnFormClosed(e);
         }
 
-        void Export(FlatBtn ok, FlatBtn close)
+        void Export(FlatBtn ok, FlatBtn close,bool useWpe=false)
         {
             if (exporting || !File.Exists(job.Path)) return;
             var settings = Result;
+            string python=null;
+            if(useWpe){
+                string reason=WpeAudio.Check(job,settings);if(reason!=null){status.Text=reason;return;}
+                using(var d=new OpenFileDialog{Title="Choose trusted Python with NARA-WPE installed",Filter="Python interpreter (python.exe)|python.exe",CheckFileExists=true}){
+                    if(d.ShowDialog(this)!=DialogResult.OK)return;python=d.FileName;
+                }
+            }
             string output;
             using (var d = new SaveFileDialog { Filter = "WAV audio (*.wav)|*.wav", DefaultExt = "wav",
                 FileName = Path.GetFileNameWithoutExtension(job.Path) + " (Audio Lab).wav", OverwritePrompt = false })
@@ -330,7 +341,9 @@ namespace FFmpegForge
                 string temp = Path.Combine(Path.GetDirectoryName(output), "." + Guid.NewGuid().ToString("N") + ".wav");
                 try
                 {
-                    int code = Fx.Run(AudioLab.ExportArgs(job.Path, temp, settings), job.Duration,
+                    int code;
+                    if(useWpe){WpeAudio.Export(job,python,temp,settings,()=>cancelExport,p=>Post(()=>status.Text="WPE / exporting… "+(p*100).ToString("0")+"%"));code=0;}
+                    else code = Fx.Run(AudioLab.ExportArgs(job.Path, temp, settings), job.Duration,
                         p => Post(() => status.Text = "Exporting… " + (p * 100).ToString("0") + "%"), null, () => cancelExport, out error);
                     if (code == 0 && !cancelExport && File.Exists(temp)) { File.Move(temp, output); success = true; }
                 }

@@ -1,0 +1,222 @@
+name: Forge Lite 4.1 migration - Optional CPU WPE Audio Lab
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/WpeAudio.cs','src/AudioLabForm.cs','.github/workflows/migrate-41-wpe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-wpe
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install optional WPE test dependencies (CI only)
+        shell: pwsh
+        run: |
+          python -m pip install numpy==1.26.4 soundfile==0.12.1 nara_wpe==0.0.11
+          if ($LASTEXITCODE -ne 0) { throw "WPE test dependencies failed" }
+      - name: Actual Audio Lab main conversion, timing and route guards
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Audio (stage27) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (48k).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Source fixture failed' }
+          $wav = Join-Path $root 'Audio.wav'
+          & $ff.FullName -hide_banner -loglevel error -i $in -map 0:a:0 -c:a pcm_s16le -y $wav
+          if ($LASTEXITCODE -ne 0) { throw 'Audio fixture failed' }
+          $multi = Join-Path $root 'Multi.mkv'
+          & $ff.FullName -hide_banner -loglevel error -i $in -map 0:v -map 0:a -map 0:a -c copy -y $multi
+          if ($LASTEXITCODE -ne 0) { throw 'Multitrack fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class AudioProductionSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac",TrimStart=1,TrimEnd=3};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var cmd=CommandBuilder.Build(j,s,o,out d,out e);Check(cmd!=null,e);return cmd;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported audio route accepted");}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var cmd=CommandBuilder.Build(j,s,o,out d,out e);Check(cmd!=null,e);int code=Runner.Run(Runner.FFmpeg,cmd,d,p=>{},Console.WriteLine,()=>false,out e);Check(code==0&&File.Exists(o),"Actual export failed: "+e);}
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              static long Samples(string path,string dir){
+                  string pcm=Path.Combine(dir,"samples-"+Guid.NewGuid().ToString("N")+".pcm");string e;
+                  try{int ec=Fx.Run("-i "+Fx.Q(path)+" -map 0:a:0 -vn -c:a pcm_s16le -f s16le "+Fx.Q(pcm),2,null,null,()=>false,out e);Check(ec==0,e);return new FileInfo(pcm).Length/4;}
+                  finally{File.Delete(pcm);}
+              }
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"Source & (48k).mkv");var j=Fx.Info(src);
+                  Check(j.Probed&&j.AudioStreams==1&&j.AudioChannels==2&&j.AudioRate==48000,"First track sample rate probe");
+                  Runner.Probe(j);Check(j.AudioRate==48000,"Repeated probe lost audio rate");
+                  var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),o=Path.Combine(dir,"treated.mkv");
+                  string plain=Build(j,s,baseline);
+                  s.AudioLab=new AudioLabSettings{Enabled=false,EqOn=true,Declip=true};Check(Build(j,s,baseline)==plain,"Disabled Audio Lab changes baseline");
+                  Run(j,s,baseline);Check(Samples(baseline,dir)==96000,"Baseline trimmed sample count");
+                  s.AudioLab=new AudioLabSettings{Enabled=true,EqOn=true,Denoise=1,Declip=true,Declick=true,Vinyl=true,Mbc=1};
+                  s.AudioLab.Eq.Add(new EqBand{F=1000,G=-6,Q=1});
+                  string cmd=Build(j,s,o);
+                  Check(cmd.Contains("adeclip=")&&cmd.Contains("adeclick=")&&cmd.Contains("afftdn=")&&cmd.Contains("equalizer=")&&cmd.Contains("mcompand=")&&cmd.Contains("latency=1")&&cmd.Contains("asetnsamples=n=4096:p=0"),"Missing audio filters");
+                  Run(j,s,o);Check(Samples(o,dir)==96000,"Audio filters changed trimmed sample count");
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")==Hash(baseline,"0:v:0","-an -c:v rawvideo"),"Audio Lab changed video");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")!=Hash(baseline,"0:a:0","-vn -c:a pcm_s16le"),"Audio Lab had no effect");
+                  s.Normalize=true;cmd=Build(j,s,o);Check(cmd.IndexOf("mcompand=")<cmd.IndexOf("loudnorm=")&&cmd.IndexOf("loudnorm=")<cmd.IndexOf("asetnsamples="),"Mastering/normalization order");
+                  string norm=Path.Combine(dir,"normalized.mkv");Run(j,s,norm);Check(Math.Abs(Samples(norm,dir)-96000)<=48,"Normalized sample count");
+                  s.Normalize=false;
+                  s.Restore=new RestoreSettings{Enabled=true,Denoise=true,Grain=2};
+                  s.Grade=new GradeSettings{Enabled=true,Contrast=1.15};
+                  string combined=Path.Combine(dir,"combined.mkv");Run(j,s,combined);
+                  Check(Samples(combined,dir)==96000&&Hash(combined,"0:v:0","-an -c:v rawvideo")!=Hash(o,"0:v:0","-an -c:v rawvideo"),"Three-studio composition");
+                  s.Restore=null;s.Grade=null;
+                  s.ACodec="copy";Reject(j,s,o);s.ACodec="flac";
+                  s.ChLayout="copy";Reject(j,s,o);s.ChLayout="";
+                  s.SampleRate=32000;Reject(j,s,o);s.SampleRate=0;
+                  s.KeepVideo=true;Reject(j,s,o);s.KeepVideo=false;
+                  s.CustomArgs="-af anull";Reject(j,s,o);s.CustomArgs="";
+                  s.AudioLab.Mbc=4;Reject(j,s,o);s.AudioLab.Mbc=1;
+                  j.AudioRate=44100;Reject(j,s,o);j.AudioRate=48000; // 44.1 kHz with active MBC remains gated
+                  var mm=Fx.Info(Path.Combine(dir,"Multi.mkv"));Check(AudioLabProduction.Check(mm,s)==null,"Two valid original tracks were rejected");
+                  var wav=Fx.Info(Path.Combine(dir,"Audio.wav"));
+                  s.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="wav"&&f.ACodec=="pcm16");s.ACodec="pcm16";
+                  string wo=Path.Combine(dir,"treated.wav");Run(wav,s,wo);Check(Samples(wo,dir)==96000,"Standalone audio conversion duration");
+                  var clone=s.AudioLab.Clone();clone.Eq[0].G=3;Check(s.AudioLab.Eq[0].G==-6,"Audio snapshot isolation");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new AudioLabForm(wav,s.AudioLab)){Check(f.Result.Declip&&f.Result.Mbc==1&&f.Result.Eq[0].G==-6,"Audio settings did not reload");f.Show();Application.DoEvents();f.Close();}
+                  foreach(int rate in new[]{44100,48000,88200,96000}){
+                      string inp=Path.Combine(dir,"Audio "+rate+".wav"),why;
+                      int ec=Fx.Run("-f lavfi -i "+Fx.Q("sine=frequency=1000:sample_rate="+rate+":duration=4")+" -ac 2 -c:a pcm_s16le "+Fx.Q(inp),4,null,null,()=>false,out why);
+                      Check(ec==0,"Rate fixture failed: "+why);
+                      var rj=Fx.Info(inp);Check(rj.AudioRate==rate,"Source rate probe");
+                      var rs=S();rs.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="wav"&&f.ACodec=="pcm16");rs.ACodec="pcm16";
+                      rs.AudioLab=s.AudioLab.Clone();if(rate==44100)rs.AudioLab.Mbc=0;
+                      string ro=Path.Combine(dir,"native "+rate+".wav");Run(rj,rs,ro);
+                      Check(Fx.Info(ro).AudioRate==rate&&Samples(ro,dir)==rate*2,"Native rate or sample count changed: "+rate);
+                      rs.SampleRate=rate==48000?44100:48000;
+                      string re=Path.Combine(dir,"resampled "+rate+".wav");Run(rj,rs,re);
+                      Check(Fx.Info(re).AudioRate==rs.SampleRate&&Math.Abs(Samples(re,dir)-rs.SampleRate*2)<=1,"Explicit resample failed: "+rate);
+                      rs.SampleRate=0;
+                      var fs=rs.Clone();fs.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="flac"&&f.ACodec=="flac");fs.ACodec="flac";
+                      string fo=Path.Combine(dir,"native "+rate+".flac");Run(rj,fs,fo);
+                      Check(Fx.Info(fo).AudioRate==rate&&Samples(fo,dir)==rate*2,"FLAC native rate or sample count changed: "+rate);
+                      var as1=rs.Clone();as1.Format=Formats.All.First(f=>f.Kind==MediaKind.Audio&&f.Ext=="m4a"&&f.ACodec=="aac");as1.ACodec="aac";
+                      string ao=Path.Combine(dir,"native "+rate+".m4a");Run(rj,as1,ao);Check(Fx.Info(ao).AudioRate==rate,"AAC native rate changed");
+                      rs.Normalize=true;string no=Path.Combine(dir,"normalized "+rate+".wav");Run(rj,rs,no);
+                      Check(Fx.Info(no).AudioRate==rate&&Math.Abs(Samples(no,dir)-rate*2)<=rate/1000,"Normalization changed native rate or duration");
+                      rs.Normalize=false;rs.LoudnessTarget=0;
+                      if(rate!=48000)Check(LoudnessProduction.Check(rj,rs)!=null,"Measured loudness opened without verification");
+                  }
+                  Check(Math.Abs(new EqBand{F=18000,G=8,Q=1}.Response(16000,44100)-new EqBand{F=18000,G=8,Q=1}.Response(16000,96000))>0.01,"EQ response ignored source sample rate");
+                  string multi=Path.Combine(dir,"Different original tracks.mkv"),why2;
+                  int mc=Fx.Run("-i "+Fx.Q(src)+" -f lavfi -i "+Fx.Q("sine=frequency=880:sample_rate=44100:duration=4")+
+                    " -map 0:v:0 -map 0:a:0 -map 1:a:0 -c:v copy -c:a pcm_s16le -metadata:s:a:0 language=eng -metadata:s:a:0 title=Stereo -metadata:s:a:1 language=jpn -metadata:s:a:1 title=Mono -disposition:a:0 0 -disposition:a:1 default "+Fx.Q(multi),4,null,null,()=>false,out why2);
+                  Check(mc==0,"Multi fixture failed: "+why2);var mj=Fx.Info(multi);Check(mj.AudioStreams==2,"Multi source inventory");
+                  var ms=S();ms.AudioLab=new AudioLabSettings{Enabled=true,EqOn=true,Denoise=1,Declip=true,Declick=true};
+                  ms.AudioLab.Eq.Add(new EqBand{F=1000,G=-6});
+                  string mo=Path.Combine(dir,"Multi treated.mkv");
+                  ms.AudioLab.Mbc=1;Reject(mj,ms,mo);ms.AudioLab.Mbc=0;
+                  string mcmd=Build(mj,ms,mo);Check(mcmd.Contains("-filter:a:0")&&mcmd.Contains("-filter:a:1")&&mcmd.Contains("-ar:a:0 48000")&&mcmd.Contains("-ar:a:1 44100"),"Independent filters/rates missing");
+                  Run(mj,ms,mo);var outj=Fx.Info(mo);Check(outj.AudioStreams==2,"Missing output tracks");
+                  var tracks=AudioLabProduction.Tracks(outj);Check(tracks[0].Rate==48000&&tracks[0].Channels==2&&tracks[1].Rate==44100&&tracks[1].Channels==1&&tracks.All(t=>t.Codec=="flac"),"Mixed sample rates/layouts not preserved");
+                  string meta=Fx.Probe("-select_streams a -show_entries stream_tags=language,title:stream_disposition=default -of compact "+Fx.Q(mo));
+                  Check(meta.Contains("language=eng")&&meta.Contains("language=jpn")&&meta.Contains("title=Stereo")&&meta.Contains("title=Mono")&&meta.Contains("default=1")&&meta.Contains("default=0"),"Track tags/dispositions lost: "+meta);
+                  for(int ai=0;ai<2;ai++){
+                      string rp=Path.Combine(dir,"multi "+ai+".pcm");int rc=Fx.Run("-i "+Fx.Q(mo)+" -map 0:a:"+ai+" -c:a pcm_s16le -f s16le "+Fx.Q(rp),2,null,null,()=>false,out why2);
+                      Check(rc==0,"Multi decoded PCM extraction");
+                      // Matroska timestamps have millisecond precision. Compare the exact
+                      // native sample count against the same seek on the original track,
+                      // not a nominal duration or a WAV remux with a different time base.
+                      string refp=Path.Combine(dir,"reference "+ai+".pcm");
+                      int rf=Fx.Run("-ss 1 -to 3 -i "+Fx.Q(multi)+" -map 0:a:"+ai+" -c:a pcm_s16le -f s16le "+Fx.Q(refp),2,null,null,()=>false,out why2);
+                      Check(rf==0&&new FileInfo(rp).Length==new FileInfo(refp).Length,"Multi exact native trimmed sample count differs from original seek");
+                      var single=ms.Clone();single.SourceAudioRate=tracks[ai].Rate;single.SourceChannels=tracks[ai].Channels;
+                      string singleout=Path.Combine(dir,"reference "+ai+".flac");
+                      string af=CommandBuilder.AudioChain(single,"","flac");
+                      int ri=Fx.Run("-ss 1 -to 3 -i "+Fx.Q(multi)+" -map 0:a:"+ai+" -af "+Fx.Q(af)+" -c:a flac -ar "+tracks[ai].Rate+" "+Fx.Q(singleout),2,null,null,()=>false,out why2);
+                      Check(ri==0&&Hash(mo,"0:a:"+ai,"-vn -c:a pcm_s16le")==Hash(singleout,"0:a:0","-vn -c:a pcm_s16le"),"Per-track processing differs from independent same-timeline reference");
+                  }
+                  ms.KeepSubs=true;string mt=Path.Combine(dir,"Multi with subs option.mkv");Run(mj,ms,mt);Check(Fx.Info(mt).AudioStreams==2,"Keep subtitles option duplicated audio maps");ms.KeepSubs=false;
+                  ms.SampleRate=48000;string mr=Path.Combine(dir,"Multi explicit rate.mkv");Run(mj,ms,mr);Check(AudioLabProduction.Tracks(Fx.Info(mr)).All(t=>t.Rate==48000),"Explicit rate not applied per track");
+                  ms.SampleRate=0;ms.ACodec="aac";Reject(mj,ms,mo);ms.ACodec="flac";ms.ExistingAudio=1;Reject(mj,ms,mo);ms.ExistingAudio=0;
+                  ms.LoudnessTarget=0;Reject(mj,ms,mo);
+                  string py=args[2];
+                  foreach(int ch in new[]{1,2}){
+                      string wi=Path.Combine(dir,"WPE echo "+ch+".wav"),wo2=Path.Combine(dir,"WPE output "+ch+".wav");
+                      int wc=Fx.Run("-f lavfi -i "+Fx.Q("anoisesrc=color=pink:amplitude=0.15:sample_rate=48000:duration=4:seed=91")+" -af "+Fx.Q("aecho=0.8:0.7:60|120|180:0.6|0.35|0.2")+" -ac "+ch+" -c:a pcm_f32le "+Fx.Q(wi),4,null,null,()=>false,out why2);
+                      Check(wc==0,"WPE echo fixture: "+why2);
+                      var wj=Fx.Info(wi);var ws=new AudioLabSettings{Enabled=true,Strength=1};
+                      WpeAudio.Export(wj,py,wo2,ws,()=>false,null);
+                      Check(File.Exists(wo2)&&Fx.Info(wo2).AudioRate==48000&&Fx.Info(wo2).AudioChannels==ch,"WPE output metadata");
+                      Check(Hash(wi,"0:a:0","-vn -c:a pcm_f32le")!=Hash(wo2,"0:a:0","-vn -c:a pcm_f32le"),"WPE did not change echo fixture");
+                      bool refused=false;try{WpeAudio.Export(wj,py,wo2,ws,()=>false,null);}catch(InvalidOperationException){refused=true;}Check(refused&&File.Exists(wo2),"WPE overwrote existing output");
+                      string fail=Path.Combine(dir,"WPE fail "+ch+".wav");
+                      refused=false;try{WpeAudio.Export(wj,Path.Combine(dir,"missing","python.exe"),fail,ws,()=>false,null);}catch(InvalidOperationException){refused=true;}Check(refused&&!File.Exists(fail),"WPE missing dependency did not fail closed");
+                      refused=false;try{WpeAudio.Export(wj,py,fail,ws,()=>true,null);}catch(OperationCanceledException){refused=true;}Check(refused&&!File.Exists(fail),"Cancelled WPE created output");
+                      ws.EqOn=true;ws.Eq.Add(new EqBand{F=1000,G=-4});ws.Denoise=1;
+                      string comboW=Path.Combine(dir,"WPE mastered "+ch+".wav");WpeAudio.Export(wj,py,comboW,ws,()=>false,null);
+                      Check(Hash(comboW,"0:a:0","-vn -c:a pcm_f32le")!=Hash(wo2,"0:a:0","-vn -c:a pcm_f32le"),"WPE mastering combination had no effect");
+                  }
+                  Console.WriteLine("PASS: previous audio regressions plus real NumPy WPE mono/stereo WAV, unchanged sample count, finite output, combined treatments, explicit dependency and failure/cancellation guards");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'AudioProductionSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/AudioProductionSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Audio production smoke compile failed' }
+          $py = (Get-Command python.exe).Source
+          & dist/AudioProductionSmoke.exe $ff.FullName $root $py
+          if ($LASTEXITCODE -ne 0) { throw 'Audio production smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage27-wpe
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
