@@ -254,7 +254,9 @@ jobs:
                   using(var f=new HdrToolsForm(raw)){
                       f.Show();Application.DoEvents();Set(f,"operationDir",work);
                       Call(f,"DvExtract",raw);Call(f,"DvExtract",mkv);
-                      Check(File.Exists(rawRpu)&&File.Exists(mkvRpu)&&Hash(rawRpu)==Hash(mkvRpu),"Raw/container RPU mismatch");
+                      Check(File.Exists(rawRpu)&&File.Exists(mkvRpu),"RPU extraction output missing");
+                      Check(Hash(rawRpu)==Hash(Path.Combine(root,"reference-raw-rpu.bin")),"Raw RPU differs from independent extraction");
+                      Check(Hash(mkvRpu)==Hash(Path.Combine(root,"reference-mkv-rpu.bin")),"MKV RPU differs from independent extraction");
                       Call(f,"DvInfo",raw);
                       var plot=(PictureBox)typeof(HdrToolsForm).GetField("plot",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(f);
                       Check(plot.Image!=null&&plot.Image.Width>0,"Actual DV plot missing");
@@ -281,6 +283,17 @@ jobs:
           }
           '@
           if (-not $dv) { throw 'Verified dovi_tool fixture binary missing' }
+          # The earlier fixture explicitly changes RPU compression with dovi_rpu=compression=none.
+          # Compare each extraction against its own independently extracted bitstream.
+          $refRaw=Join-Path $root reference-raw-rpu.bin
+          $refMkv=Join-Path $root reference-mkv-rpu.bin
+          $norm=Join-Path $root reference-mkv.hevc
+          & $dv.FullName extract-rpu -i (Join-Path $root injected.hevc) -o $refRaw
+          if ($LASTEXITCODE -ne 0) { throw 'Raw reference extraction failed' }
+          & $ff.FullName -v error -i (Join-Path $root source.mkv) -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc $norm
+          if ($LASTEXITCODE -ne 0) { throw 'MKV reference stream copy failed' }
+          & $dv.FullName extract-rpu -i $norm -o $refMkv
+          if ($LASTEXITCODE -ne 0) { throw 'MKV reference extraction failed' }
           Copy-Item -LiteralPath $dv.FullName -Destination 'dist/dovi_tool.exe' -Force
           $test = Join-Path $env:RUNNER_TEMP HdrRawSmoke.cs
           [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
