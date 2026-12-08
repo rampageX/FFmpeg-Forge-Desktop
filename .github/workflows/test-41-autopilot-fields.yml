@@ -1,0 +1,125 @@
+name: Forge Lite 4.1 migration - AutoPilot field order regression
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/AutoPilot.cs', '.github/workflows/test-41-autopilot-fields.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-autopilot
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire verified FFmpeg test tools
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: AutoPilot diagnostics and preview handoff
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          [System.Windows.Forms.Application]::EnableVisualStyles()
+          [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+          $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path 'dist/FFmpegForge.exe').Path)
+          $t = $asm.GetType('FFmpegForge.AutoPilot',$true)
+          $jt = $asm.GetType('FFmpegForge.Job',$true)
+          $rt = $asm.GetType('FFmpegForge.AutoPilotReport',$true)
+          foreach ($name in @('UseSeed','UseRife','UseQtgmc','UseScale','UseQc')) {
+            if ($rt.GetMember($name).Count -ne 0) { throw "Unexpected automatic execution setting: $name" }
+          }
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $runner = $asm.GetType('FFmpegForge.Runner',$true)
+          $runner.GetField('FFmpeg').SetValue($null,$ff.FullName)
+          $runner.GetField('FFprobe').SetValue($null,(Join-Path $ff.DirectoryName 'ffprobe.exe').ToString())
+          $in = [string](Join-Path $env:RUNNER_TEMP 'AutoPilot (SDR) & test.mkv')
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -c:v ffv1 -pix_fmt yuv420p -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic video generation failed' }
+          $job = [Activator]::CreateInstance($jt)
+          $job.Path = $in; $job.HasVideo = $true; $job.Width = 320; $job.Height = 240; $job.Duration = 4; $job.Probed = $true
+          $job.FpsNum = 25; $job.FpsDen = 1; $job.VideoCodec = 'ffv1'; $job.PixFmt = 'yuv420p'
+          $status = [Action[string]]{param($line) Write-Host $line}
+          $cancel = [Func[bool]]{ $false }
+          $method = $t.GetMethod('Analyze')
+          $report = $method.Invoke($null,[object[]]@($job,$status,$cancel))
+          if (-not $report -or $report.Error) { throw "Analysis failed: $($report.Error)" }
+          if ($report.TargetW -ne 320 -or $report.TargetH -ne 240 -or $report.Interlaced) { throw 'Unexpected source report' }
+          foreach ($p in @('Noise','Blur','Compression','Instability','Color','Flicker')) {
+            $v = $report.$p
+            if ($v -lt 0 -or $v -gt 100) { throw "Score outside 0-100: $p=$v" }
+          }
+          if ($report.Raw -match 'NaN|Infinity' -or $report.Raw -notmatch 'sigma=' -or $report.Thumb.Length -eq 0) { throw 'Missing/invalid measurements or thumbnail' }
+          foreach ($step in $report.Steps) {
+            if ($step.Key -notin @('deint','clean','color','stab')) { throw "Unexpected recommendation: $($step.Key)" }
+          }
+          $likely = $t.GetMethod('LikelyInterlaced',[Reflection.BindingFlags]'Static, NonPublic')
+          if ($likely.Invoke($null,[object[]]@([double]47,[double]45,[double]8))) { throw 'Mixed field votes misclassified' }
+          if (-not $likely.Invoke($null,[object[]]@([double]100,[double]0,[double]0))) { throw 'Dominant TFF misclassified' }
+          if (-not $likely.Invoke($null,[object[]]@([double]0,[double]100,[double]0))) { throw 'Dominant BFF misclassified' }
+          $interlaced = [string](Join-Path $env:RUNNER_TEMP 'AutoPilot interlaced.mkv')
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=50:duration=4' -vf 'tinterlace=interleave_top' -c:v ffv1 -pix_fmt yuv420p -y $interlaced
+          if ($LASTEXITCODE -ne 0) { throw 'Interlaced fixture generation failed' }
+          $job.Path = $interlaced
+          $interReport = $method.Invoke($null,[object[]]@($job,$status,$cancel))
+          if (-not $interReport -or $interReport.Error -or -not $interReport.Interlaced) { throw "Interlaced fixture not detected: $($interReport.Error)" }
+          if ('deint' -notin @($interReport.Steps | ForEach-Object {$_.Key})) { throw 'Missing deinterlacing recommendation' }
+          $job.Path = $in
+          $job.PixFmt = 'yuv420p10le'
+          $hdr = $method.Invoke($null,[object[]]@($job,$status,$cancel))
+          if (-not $hdr.Error) { throw 'High bit depth diagnostics not gated' }
+          $job.PixFmt = 'yuv420p'
+          $cancelled = $method.Invoke($null,[object[]]@($job,$status,[Func[bool]]{ $true }))
+          if ($null -ne $cancelled) { throw 'Immediate cancellation failed' }
+          $dummy = [Activator]::CreateInstance($jt); $dummy.Path = 'missing_fixture.mkv'
+          $ft = $asm.GetType('FFmpegForge.AutoPilotForm',$true)
+          $form = $ft.GetConstructors()[0].Invoke([object[]]@($dummy))
+          try {
+            $form.Show(); [System.Windows.Forms.Application]::DoEvents()
+            $flags = [Reflection.BindingFlags]'Instance, NonPublic'
+            $ft.GetMethod('Show',$flags).Invoke($form,[object[]]@($report)) | Out-Null
+            $ft.GetMethod('Collect',$flags).Invoke($form,@()) | Out-Null
+            if ($form.Report.Restore.Source -ne 'custom' -or $form.Report.Restore.Stabilize) { throw 'Unsafe preview handoff' }
+            $form.Close()
+          } finally { $form.Dispose() }
+          Write-Host "PASS: actual FFmpeg diagnostics, cancellation, high-bit-depth gate, recommendation UI and preview handoff"
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage7-autopilot-field-regression
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
