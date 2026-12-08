@@ -1,5 +1,8 @@
 ﻿using System;
 using System.Linq;
+using System.IO;
+using System.Diagnostics;
+using System.Collections.Generic;
 namespace FFmpegForge
 {
     public static class RestorationProduction
@@ -16,8 +19,10 @@ namespace FFmpegForge
                 !new[]{"h264","h265","av1","nvh264","nvh265","nvav1","ffv1"}.Contains(codec)||
                 (s.Format.Ext=="mp4"&&codec=="ffv1"))
                 return "Restoration currently supports H.264/HEVC/AV1 or FFV1 MKV, and H.264/HEVC/AV1 MP4. No stream copy.";
-            if(j.IsHdr||(!ColorProduction.Tagged10(j)&&j.PixFmt!="yuv420p")||(j.ColorPrimaries??"").StartsWith("bt2020")||s.SdrHdr>0)
-                return "Restoration requires SDR 8-bit yuv420p or tagged progressive limited-range Rec.709 10-bit yuv420p10le.";
+            bool hdr=HdrStudioProduction.Active(j,s);
+            if(hdr){string gate=HdrStudioProduction.Check(j,s);if(gate!=null)return gate;}
+            else if(j.IsHdr||(!ColorProduction.Tagged10(j)&&j.PixFmt!="yuv420p")||(j.ColorPrimaries??"").StartsWith("bt2020")||s.SdrHdr>0)
+                return "Restoration requires SDR 8-bit yuv420p or explicitly tagged progressive limited-range 10-bit Rec.709 / PQ / HLG." ;
             if(s.RtxActive||s.ScaleActive||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled)||
                 AudioTracks.Active(s)||s.SeqExport!=0||s.Deint!=0||s.Rotate!=0||!string.IsNullOrWhiteSpace(s.FilterComplex)||
                 !string.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0)
@@ -26,8 +31,8 @@ namespace FFmpegForge
                 return "Disable custom video filters while using Restoration production.";
             if(r.Strength<0||r.Strength>2||r.Grain<0||r.Grain>3)
                 return "Invalid Restoration settings.";
-            if(ColorProduction.Tagged10(j)&&(!ColorProduction.Codec10(codec)||r.Vhs||r.Deblock||r.Deflicker||r.Moire||r.Grain>=2))
-                return "10-bit SDR restoration supports denoise/deband and HEVC/AV1/FFV1 only; other repair filters and grain addition remain gated.";
+            if((ColorProduction.Tagged10(j)||hdr)&&(!ColorProduction.Codec10(codec)||r.Vhs||r.Deblock||r.Deflicker||r.Moire||r.Grain>=2))
+                return "10-bit restoration supports denoise/deband and HEVC/AV1/FFV1 only; other repair filters and grain addition remain gated.";
             if(r.Stabilize||r.Repair||r.Dust||r.ChromaAb||r.Color)
                 return "Stabilisation, temporal spot repair, chromatic aberration and automatic colour repair are preview-only for now.";
             if(j.IsInterlaced&&!r.AutoDeint)
@@ -42,5 +47,84 @@ namespace FFmpegForge
             return string.Join(",",new[]{d,p}.Where(x=>!string.IsNullOrEmpty(x)).ToArray());
         }
         public static string AfterScale(ConvSettings s){return Active(s)?Restoration.PostChain(s):null;}
+    }
+
+    // Signal-domain HDR restoration. Do not silently discard HDR static/dynamic metadata.
+    // The first route requires no such side data and verifies every decoded frame before promotion.
+    public static class HdrStudioProduction
+    {
+        public static bool Active(Job j,ConvSettings s){return j.IsHdr&&RestorationProduction.Active(s);}
+        public static bool Tagged(Job j){return j.Probed&&j.IsHdr&&j.PixFmt=="yuv420p10le"&&j.FieldOrder=="progressive"&&j.ColorPrimaries=="bt2020"&&j.ColorSpace=="bt2020nc"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg");}
+        static void Need(bool b,string reason){if(!b)throw new InvalidOperationException(reason);}
+        public static string Check(Job j,ConvSettings s)
+        {
+            if(!Active(j,s))return null;
+            if(!Tagged(j))return "HDR restoration requires tagged limited-range progressive BT.2020 non-constant-luminance PQ/HLG 10-bit 4:2:0.";
+            if(s.Format.Ext!="mkv"||s.Overwrite||s.CoverMode!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||s.SdrHdr>0||ColorProduction.Active(s)||LoudnessProduction.Active(s))
+                return "HDR restoration currently requires new MKV output, original resolution/rate, full duration, no cover, grade, HDR conversion or measured loudness.";
+            if(s.Restore==null||(!s.Restore.Denoise&&!s.Restore.Deband))return "Select HDR denoise and/or deband.";
+            if(!Path.IsPathRooted(j.Path)||!File.Exists(j.Path)||!new[]{"mkv","mp4","mov","m4v"}.Contains(Formats.ExtOf(j.Path)))return "HDR restoration requires local MKV/MP4/MOV input.";
+            return null;
+        }
+        public static string Prepared(Job j,ConvSettings s)
+        {
+            if(!Active(j,s))return null;
+            var f=new FileInfo(j.Path);
+            return f.Exists&&s.HdrStudioPath==j.Path&&s.HdrStudioSize==f.Length&&s.HdrStudioWrite==f.LastWriteTimeUtc?null:"HDR restoration requires a fresh source metadata scan. Start conversion first.";
+        }
+        // Compact ffprobe output is streamed rather than retained in memory. All non-SEI
+        // side data is rejected, including mastering display, CLL, HDR10+ and Dolby Vision.
+        static long Scan(string path,string transfer,Func<bool> cancel)
+        {
+            Toolkit.CheckCancel(cancel);
+            string ext=Formats.ExtOf(path);
+            string demux=ext=="mkv"?"matroska":"mov";
+            string fields="pix_fmt,color_range,color_space,color_primaries,color_transfer";
+            string args="-v error -protocol_whitelist file -f "+demux+" -select_streams v:0 -show_streams -show_frames -show_entries stream="+fields+":frame="+fields+":stream_side_data=side_data_type:frame_side_data=side_data_type -of compact=p=1:nk=0 "+Fx.Q(path);
+            long frames=0,streams=0;string problem=null;bool error=false;
+            var psi=new ProcessStartInfo(Runner.FFprobe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var proc=new Process{StartInfo=psi}){
+                proc.OutputDataReceived+=(sender,e)=>{
+                    if(string.IsNullOrEmpty(e.Data))return;
+                    string line=e.Data;
+                    foreach(string part in line.Split('|')){
+                        if(part.StartsWith("side_data_type=")&&part!="side_data_type=H.26[45] User Data Unregistered SEI message"&&problem==null)
+                            problem="Unsupported HDR side data: "+part.Substring("side_data_type=".Length);
+                    }
+                    bool frame=line.StartsWith("frame|"),stream=line.StartsWith("stream|");
+                    if(!frame&&!stream)return;
+                    if(frame)frames++;else streams++;
+                    var values=new HashSet<string>(line.Split('|'));
+                    if(problem==null&&(!values.Contains("pix_fmt=yuv420p10le")||!values.Contains("color_range=tv")||!values.Contains("color_space=bt2020nc")||!values.Contains("color_primaries=bt2020")||!values.Contains("color_transfer="+transfer)))
+                        problem="HDR frame/stream tags or bit depth differ from the supported source signal.";
+                };
+                proc.ErrorDataReceived+=(sender,e)=>{if(!string.IsNullOrWhiteSpace(e.Data))error=true;};
+                proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();
+                while(!proc.WaitForExit(200)){
+                    if(cancel!=null&&cancel()){try{proc.Kill();}catch{}proc.WaitForExit();throw new OperationCanceledException();}
+                }
+                proc.WaitForExit();Toolkit.CheckCancel(cancel);
+                Need(proc.ExitCode==0&&!error,"HDR metadata scan failed.");
+            }
+            Need(problem==null,problem);Need(frames>0&&streams==1,"HDR scan did not find exactly one selected video stream with decoded frames.");
+            return frames;
+        }
+        public static void Prepare(Job j,ConvSettings s,Func<bool> cancel)
+        {
+            s.HdrStudioPath=null;s.HdrStudioFrames=0;
+            string why=RestorationProduction.Check(j,s);Need(why==null,why);
+            Need(Active(j,s),"HDR restoration is not active.");
+            var f=new FileInfo(j.Path);long size=f.Length;DateTime time=f.LastWriteTimeUtc;
+            long count=Scan(j.Path,j.ColorTransfer,cancel);
+            f.Refresh();Need(f.Exists&&f.Length==size&&f.LastWriteTimeUtc==time,"Source changed during HDR scan.");
+            s.HdrStudioPath=j.Path;s.HdrStudioSize=size;s.HdrStudioWrite=time;s.HdrStudioFrames=count;
+        }
+        public static void Verify(Job source,ConvSettings s,string output,Func<bool> cancel)
+        {
+            string reason=Prepared(source,s);Need(reason==null,reason);
+            var j=Fx.Info(output);
+            Need(Tagged(j)&&j.ColorTransfer==source.ColorTransfer&&j.Width==source.Width&&j.Height==source.Height,"HDR output signal or dimensions changed.");
+            Need(Scan(output,source.ColorTransfer,cancel)==s.HdrStudioFrames,"HDR output frame count changed.");
+        }
     }
 }

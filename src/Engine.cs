@@ -50,6 +50,9 @@ namespace FFmpegForge
         public AudioLabSettings AudioLab;
         public int LoudnessTarget=-1;
         public double LoudnessGain=double.NaN;
+        internal string HdrStudioPath;
+        internal long HdrStudioSize, HdrStudioFrames;
+        internal DateTime HdrStudioWrite;
         public OutFormat Format;
         // video
         public string VCodec = "auto";
@@ -162,6 +165,7 @@ namespace FFmpegForge
         {
             expected = 0; error = RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(error!=null)return null;
+            error=HdrStudioProduction.Prepared(job,s);if(error!=null)return null;
             if(LoudnessProduction.Active(s)&&(double.IsNaN(s.LoudnessGain)||double.IsInfinity(s.LoudnessGain)||Math.Abs(s.LoudnessGain)>60)){error="Measured loudness requires a fresh first pass for this source. Start conversion to measure it.";return null;}
             string grade=ColorProduction.Chain(job,s,out error);
             if(error!=null)return null;
@@ -320,7 +324,8 @@ namespace FFmpegForge
                             va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                         }
                         post.Add(va);
-                        if(keep10||!string.IsNullOrEmpty(grade))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
+                        if(HdrStudioProduction.Active(job,s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");
+                        else if(keep10||!string.IsNullOrEmpty(grade))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
                     }
                     needVideoMap = true;
                 }

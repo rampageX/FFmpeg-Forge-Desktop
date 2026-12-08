@@ -40,6 +40,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty-three batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 24 candidate (CI pending)
+
+Signal-domain PQ/HLG 10-bit restoration (denoise/deband), new MKV, original size/rate and full duration. Source and output decoded metadata/bit-depth scan required; any HDR mastering or dynamic side data blocks processing, rather than discarding it. Grade and HDR metadata handling remain gated. Actual FFV1 and HEVC fixture tests, mastering metadata rejection and cancellation added.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Tagged limited-range progressive Rec.709 10-bit wheels/curves/LUT now verified. Colour-space conversions, ACES/OCIO, HDR, 10-bit HSL/saturation and HDR metadata writing remain gated.

@@ -2344,6 +2344,16 @@ namespace FFmpegForge
                     }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
                     catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
                 }
+                bool hdrStudio=HdrStudioProduction.Active(job,s);
+                if(hdrStudio){
+                    try{
+                        UI(()=>statusLbl.Text="Scanning HDR source metadata — "+Path.GetFileName(job.Path));
+                        HdrStudioProduction.Prepare(job,s,()=>cancelRequested);
+                        measuredDestination=outPath;
+                        outPath=Path.Combine(Path.GetDirectoryName(outPath),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(outPath));
+                    }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string reason=ex.Message;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+reason,Theme.Error);RefreshRow(job);});continue;}
+                }
                 BuildJobCommand(job, s, outPath, out exe, out args, out expected, out err, out plan);
                 job.Output = measuredDestination??outPath;
                 if (s.DlssSkipped)
@@ -2734,12 +2744,19 @@ namespace FFmpegForge
                     try{
                         if(cancelRequested)code=-1;
                         if(code==0){
-                            UI(()=>statusLbl.Text="Verifying output loudness — "+Path.GetFileName(job.Path));
-                            var reading=LoudnessProduction.Verify(outPath,s.LoudnessTarget,()=>cancelRequested,p=>{});
+                            string verified;
+                            if(hdrStudio){
+                                UI(()=>statusLbl.Text="Verifying output HDR signal — "+Path.GetFileName(job.Path));
+                                HdrStudioProduction.Verify(job,s,outPath,()=>cancelRequested);
+                                verified="HDR signal, bit depth, metadata gate and frame count";
+                            }else{
+                                UI(()=>statusLbl.Text="Verifying output loudness — "+Path.GetFileName(job.Path));
+                                verified=LoudnessProduction.Verify(outPath,s.LoudnessTarget,()=>cancelRequested,p=>{}).ToString();
+                            }
                             Toolkit.CheckCancel(()=>cancelRequested);
                             File.Move(outPath,measuredDestination);
                             outPath=measuredDestination;job.Output=outPath;
-                            UI(()=>Log("   Verified output: "+reading,Theme.Success));
+                            UI(()=>Log("   Verified output: "+verified,Theme.Success));
                         }
                     }catch(OperationCanceledException){code=-1;}
                     catch(Exception ex){code=3;lastErr=ex.Message;}

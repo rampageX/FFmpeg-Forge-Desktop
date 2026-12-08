@@ -11,7 +11,7 @@ namespace FFmpegForge
         static bool Between(double v,double lo,double hi){return v>=lo&&v<=hi;}
         public static bool Tagged10(Job j){return j.PixFmt=="yuv420p10le"&&j.ColorSpace=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorPrimaries=="bt709"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg")&&j.FieldOrder=="progressive";}
         public static bool Codec10(string key){return new[]{"h265","av1","nvh265","nvav1","ffv1"}.Contains(key);}
-        public static bool Keep10(Job j,ConvSettings s){return Tagged10(j)&&(Active(s)||RestorationProduction.Active(s));}
+        public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s);}
         static bool Curve(string text)
         {
             if(string.IsNullOrWhiteSpace(text))return true;
