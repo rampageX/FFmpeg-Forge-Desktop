@@ -1,0 +1,207 @@
+name: Forge Lite 4.1 migration - professional sequences
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/ProfessionalSequence.cs','src/ToolboxForm.cs','.github/workflows/migrate-41-professional-sequences.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-professional-sequences
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual animations, contact sheets, thumbnails and proxies
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Media (stage12) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=25:duration=4' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=4' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=4' -map 0:v -map 1:a -map 2:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Source fixture failed' }
+          $hdr = Join-Path $root 'HDR.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x144:rate=25:duration=1' -c:v ffv1 -pix_fmt yuv420p10le -color_trc smpte2084 -color_primaries bt2020 -colorspace bt2020nc -y $hdr
+          if ($LASTEXITCODE -ne 0) { throw 'HDR fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Drawing;
+          using System.Text;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class MediaSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static void Reject(Action a,string why){try{a();}catch(InvalidOperationException){return;}throw new Exception("Not rejected: "+why);}
+              static TCtx C(string no) {
+                  var t=Toolbox.All().Single(x=>x.No==no);var c=new TCtx{Log=Console.WriteLine};
+                  foreach(var p in t.P)c.V[p.Key]=p.Kind=="num"?(object)p.Def:p.Kind=="bool"?(object)p.DefB:p.Kind=="choice"?(object)p.DefI:p.DefS;
+                  return c;
+              }
+              static string Run(string no,TCtx c,string path){return Toolbox.All().Single(t=>t.No==no).Run(c,path);}
+              static void Size(string path,int w,int h){using(var im=Image.FromFile(path))Check(im.Width==w&&im.Height==h,"Image dimensions: "+path+" "+im.Width+"x"+im.Height);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"Source & (SDR).mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ToolboxForm(null,"17")){f.AddFile(input);f.Show();Application.DoEvents();f.Close();}
+                  for(int k=0;k<3;k++){
+                      var c=C("17");c.V["fmt"]=k;c.V["start"]=1.0;c.V["dur"]=2.0;c.V["fps"]=10.0;c.V["w"]=160.0;
+                      string o=Run("17",c,input);byte[] data=File.ReadAllBytes(o);
+                      if(k==0){
+                          Check(Encoding.ASCII.GetString(data,0,6)=="GIF89a","GIF header");
+                          Size(o,160,90);
+                          var frames=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                          Check(frames.Contains("nb_read_frames=20"),"GIF frame count: "+frames);
+                      } else if(k==1){
+                          Check(Encoding.ASCII.GetString(data,0,4)=="RIFF"&&Encoding.ASCII.GetString(data,8,4)=="WEBP","WebP signature");
+                          int pos=12,frames=0;while(pos+8<=data.Length){string chunk=Encoding.ASCII.GetString(data,pos,4);int n=BitConverter.ToInt32(data,pos+4);Check(n>=0&&(long)pos+8+n<=data.Length,"WebP chunk");if(chunk=="ANMF")frames++;pos+=8+n+(n&1);}
+                          Check(frames>=2,"Animated WebP missing frames");
+                      } else {
+                          Check(Encoding.ASCII.GetString(data).Contains("acTL"),"APNG animation chunk");
+                          var meta=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=width,height,nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                          Check(meta.Contains("width=160")&&meta.Contains("height=90")&&meta.Contains("nb_read_frames=20"),"APNG shape: "+meta);
+                      }
+                  }
+                  var sheet=C("19");sheet.V["cols"]=2.0;sheet.V["rows"]=2.0;sheet.V["tw"]=160.0;sheet.V["fmt"]=1;
+                  Size(Run("19",sheet,input),338,258);
+                  sheet.V["cols"]=12.0;sheet.V["rows"]=20.0;sheet.V["tw"]=1280.0;
+                  Reject(()=>Run("19",sheet,input),"oversized sheet");
+                  var thumb=C("20");thumb.V["n"]=3.0;thumb.V["w"]=160.0;thumb.V["title"]="中文 & '% : test";
+                  Run("20",thumb,input);Check(thumb.Outputs.Count==3,"Thumbnail count");
+                  foreach(var t in thumb.Outputs)Size(t,160,90);
+                  for(int k=0;k<4;k++){
+                      // Each proxy codec needs an independent basename (editor relink convention).
+                      string source=Path.Combine(dir,"Proxy source "+k+".mkv");File.Copy(input,source);
+                      var c=C("31");c.V["kind"]=k;c.V["h"]=0;
+                      string o=Run("31",c,source);var j=Fx.Info(o);
+                      Check(j.Probed&&j.Width==640&&j.Height==360&&j.AudioStreams==2&&j.VideoCodec==new[]{"prores","dnxhd","h264","mjpeg"}[k],"Proxy codec/size/streams: "+j.Info);
+                      Check(Math.Abs(j.Duration-4)<0.15,"Proxy duration");
+                      Reject(()=>Run("31",c,source),"proxy overwrite");
+                  }
+                  Reject(()=>Run("17",C("17"),Path.Combine(dir,"HDR.mkv")),"HDR route");
+                  var cancel=C("19");cancel.Cancel=()=>true;
+                  try{Run("19",cancel,input);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFileSystemEntries(dir,".forge-*").Any(),"Temporary file leaked");
+                  Console.WriteLine("PASS: three animations, contact sheet geometry, three captioned thumbnails, all four proxy codecs with two audio tracks, cancellation and overwrite gates");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'MediaSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/MediaSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Media smoke compile failed' }
+          & dist/MediaSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Media smoke failed' }
+      - name: Actual linear DPX and OpenEXR sequences
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Professional (stage40) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          foreach($depth in @(8,10)){
+            $pix=if($depth -eq 8){'yuv420p'}else{'yuv420p10le'}
+            $enc=if($depth -eq 8){'libx264'}else{'libx265'}
+            $source=Join-Path $root "source-$depth.mkv"
+            & $ff.FullName -v error -f lavfi -i 'testsrc2=size=160x90:rate=25:duration=0.4' -vf 'setsar=1' -c:v $enc -pix_fmt $pix -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -field_order progressive $source
+            if($LASTEXITCODE -ne 0){throw 'Rec709 sequence fixture failed'}
+          }
+          $hdr=Join-Path $root 'hdr.mkv'
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=160x90:rate=25:duration=0.4' -vf 'setsar=1' -c:v libx265 -pix_fmt yuv420p10le -color_range tv -colorspace bt2020nc -color_primaries bt2020 -color_trc smpte2084 -field_order progressive $hdr
+          if($LASTEXITCODE -ne 0){throw 'HDR refusal fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class SequenceSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Unsupported sequence accepted");}
+              static string Hash(string args){string h=Fx.Capture("-v error -xerror "+args+" -map 0:v:0 -an -sn -dn -fps_mode passthrough -c:v rawvideo -f hash -hash sha256 pipe:1").Trim();Check(h.StartsWith("SHA256="),"Hash failed: "+h);return h;}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string root=args[1];
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var tool=Toolbox.All().Single(x=>x.No=="EXR/DPX");
+                  using(var f=new ToolboxForm(null,tool.No)){f.Show();Application.DoEvents();f.Close();}
+                  foreach(int depth in new[]{8,10})foreach(int kind in new[]{0,1}){
+                      string src=Path.Combine(root,"source-"+depth+".mkv"),pix=kind==0?"gbrp10le":"gbrpf32le",ext=kind==0?".dpx":".exr";
+                      var c=new TCtx{Log=Console.WriteLine};c.V["format"]=kind;
+                      string manifest=tool.Run(c,src),dir=Path.GetDirectoryName(manifest);
+                      var data=MiniJson.Parse(File.ReadAllText(manifest)) as Dictionary<string,object>;
+                      Check(data!=null&&MiniJson.Str(data,"output_signal").Contains("linear RGB"),"Manifest colour meaning missing");
+                      var frames=(List<object>)data["frames"];Check(frames.Count==10&&Directory.GetFiles(dir,"*"+ext).Length==10,"Frame count mismatch");
+                      Check(MiniJson.Str(frames[0],"source_pts_seconds")=="0.000000"&&MiniJson.Str(frames[9],"source_pts_seconds")=="0.360000","Source timestamp manifest mismatch");
+                      string filter="zscale=matrixin=709:primariesin=709:transferin=709:rangein=limited:matrix=gbr:primaries=709:transfer=linear:range=full,format="+pix;
+                      string expected=Hash("-i "+Fx.Q(src)+" -vf "+Fx.Q(filter)+" -pix_fmt "+pix);
+                      string pattern=Path.Combine(dir.Replace("%","%%"),"frame_%06d"+ext);
+                      string actual=Hash("-f image2 -framerate 25 -start_number 1 -i "+Fx.Q(pattern)+" -pix_fmt "+pix);
+                      Check(expected==actual,"Independent linear RGB reference hash mismatch: "+depth+" "+kind);
+                      Console.WriteLine("PASS: "+depth+"-bit input / "+ext+" / "+actual);
+                  }
+                  var reject=new TCtx();reject.V["format"]=0;
+                  Reject(()=>tool.Run(reject,Path.Combine(root,"hdr.mkv")));
+                  reject.Cancel=()=>true;
+                  try{tool.Run(reject,Path.Combine(root,"source-8.mkv"));throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetDirectories(root,".forge-sequence-*").Any(),"Temporary sequence leaked");
+                  Console.WriteLine("PASS: four actual professional sequence routes, independent converted pixel hashes, complete frame/timestamp manifest, percent paths, HDR rejection and cleanup");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP SequenceSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/SequenceSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Sequence smoke compile failed'}
+          & dist/SequenceSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Sequence smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage40-professional-sequences
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
