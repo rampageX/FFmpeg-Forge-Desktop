@@ -335,6 +335,8 @@ namespace FFmpegForge
                 var data=ch.Select(x=>(object)new Dictionary<string,object>{{"start",x.Start},{"end",x.End},{"title",x.Title}}).ToList();
                 c.Log(ch.Count+" chapters");return Save(c,f,"chapters",".json",MiniJson.Write(data,true));
             }});
+            l.Add(new TTool {Cat="Metadata",No="22",Name="MKV chapter editor",Desc="Edit chapter starts, ends and titles. Write a new MKV only after packet, stream and timestamp verification.",Open=(w,h,f)=>{using(var d=new ChapterEditorForm(f))d.ShowDialog(w);}});
+            l.Add(new TTool {Cat="Metadata",No="23",Name="MKV metadata editor",Desc="Edit common file tags and track title/language. Verify all compressed packets and timestamps before keeping the copy.",Input="media",Open=(w,h,f)=>{using(var d=new MetadataEditorForm(f))d.ShowDialog(w);}});
             l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
             return l;
         }
