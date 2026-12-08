@@ -41,6 +41,11 @@ jobs:
           $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/ForgeToolkit.cs') })
           if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
           $root=Join-Path $dirs[0].FullName src
-          Get-ChildItem $root -Filter '*.cs' | Select-Object -ExpandProperty Name
-          Select-String -Path (Join-Path $root 'ToolboxForm.cs') -Pattern 'Name=|Name =|Sticker|Sync|VR|Stereo|Benchmark' -Context 0,3
-          Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'VrModes|Stereo3d|StereoTag|AudioSync|MultiCam|SmartChapter' -Context 0,45
+          $src = Get-Content (Join-Path $root 'ForgeToolkit.cs')
+          $matches = Select-String -Path (Join-Path $root 'ForgeToolkit.cs') -Pattern 'SyncOffset\('
+          foreach ($m in $matches) {
+            $from=[Math]::Max(0,$m.LineNumber-75); $to=[Math]::Min($src.Length-1,$m.LineNumber+95)
+            $src[$from..$to]
+          }
+          $tool = Get-Content (Join-Path $root 'ToolboxForm.cs')
+          $tool[665..755]
