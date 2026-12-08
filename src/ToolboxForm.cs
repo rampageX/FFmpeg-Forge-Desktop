@@ -324,6 +324,10 @@ namespace FFmpegForge
                 }
                 c.Log((starts.Count-1)+" scene changes");return Save(c,f,"scenes",".csv",sb.ToString());
             }}.Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
+            l.Add(new TTool {Cat=C,No="3",Name="Split detected scenes",Desc="Frame-exact SDR CFR 24/25/30 fps split to FFV1 MKV, optional single 48 kHz PCM16 track converted to FLAC. Re-encodes each scene; extra tracks and chapters rejected.",Run=SceneDelivery.Split}
+                .Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
+            l.Add(new TTool {Cat=C,No="EDL",Name="Scene EDL (CMX 3600)",Desc="Video-only non-drop frame EDL, verified CFR 24/25/30 fps, source timecode relative to first frame, record start 01:00:00:00.",Run=SceneDelivery.Edl}
+                .Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
             l.Add(new TTool {Cat=C,No="4",Name="Detect silent passages",Desc="First audio stream: detect and export silence intervals. Does not modify the source.",Input="media",Run=(c,f)=>{
                 var sil=Toolkit.Silences(f,c.N("db"),c.N("dur"),c.Cancel,c.Progress);
                 var sb=new StringBuilder("start,end,duration\n");
