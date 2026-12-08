@@ -99,10 +99,10 @@ jobs:
             if ($s.Eq[0].G -ne 3) { throw 'UI band clone mutated original' }
             $f.Show(); [System.Windows.Forms.Application]::DoEvents(); $f.Close()
           } finally { $f.Dispose() }
-          $pcm = $t.GetMethod('Pcm').Invoke($null,@($in,[double]0,[double]2,[int]48000,[int]1))
+          $pcm = $t.GetMethod('Pcm').Invoke($null,[object[]]@([string]$in,[double]0,[double]2,[int]48000,[int]1))
           if ($pcm.Length -ne 96000) { throw "Unexpected PCM length: $($pcm.Length)" }
           $args = New-Object object[] 3
-          $args[0] = $pcm; $args[1] = [int]48000; $args[2] = [int]120
+          $args[0] = [single[]]$pcm; $args[1] = [int]48000; $args[2] = [int]120
           $spectrum = $t.GetMethod('Spectrum').Invoke($null,$args)
           $peak = 0
           for ($i=1; $i -lt $spectrum.Length; $i++) { if ($spectrum[$i] -gt $spectrum[$peak]) { $peak = $i } }
@@ -111,7 +111,7 @@ jobs:
           foreach ($k in 0,1,2,3) {
             $s.Mbc = $k
             $out = Join-Path $env:RUNNER_TEMP "Audio output $k.wav"
-            $cmd = $t.GetMethod('ExportArgs').Invoke($null,@($in,$out,$s))
+            $cmd = $t.GetMethod('ExportArgs').Invoke($null,[object[]]@([string]$in,[string]$out,$s))
             $err = $null
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = $ff.FullName
