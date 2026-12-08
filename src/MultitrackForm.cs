@@ -136,6 +136,7 @@ namespace FFmpegForge
             AddButton("Split",()=>Safe(()=>SplitAt(timeline.Playhead)));AddButton("Delete",()=>Safe(DeleteSelected));AddButton("Undo",()=>Safe(Undo));
             AddButton("Zoom −",()=>Zoom(0.7));AddButton("Zoom +",()=>Zoom(1.4));
             AddButton("Open…",()=>Safe(OpenProject));AddButton("Save…",()=>Safe(SaveProject));
+            AddButton("Transition / fade…",()=>Safe(EditTransition));
             AddButton("Preview frame",()=>PreviewFrame());AddButton("Render…",()=>ChooseRender());
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg};
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(315)));
@@ -279,6 +280,35 @@ namespace FFmpegForge
             p.W=w;p.H=h;p.Fps=rate;Commit(p,selectedIndex,timeline.Track);
         }
         void ApplyCanvas(){if(!syncing&&!busy&&fps.SelectedItem!=null)Safe(()=>SetCanvas((int)width.Value,(int)height.Value,int.Parse((string)fps.SelectedItem,Fx.IC)));}
+        public void SetEffects(int transition,int overlap,int fadeIn,int fadeOut){
+            var p=Project;var c=GetSelected(p);
+            if(!p.Tracks[c.Track].Video)throw new InvalidOperationException("Select a video clip.");
+            var prev=p.Clips.Where(x=>x.Track==c.Track&&x.Start<c.Start&&x!=c).OrderBy(x=>x.Start).LastOrDefault();
+            if(transition!=0){
+                if(prev==null)throw new InvalidOperationException("A transition needs a preceding clip on the same track.");
+                c.Start=prev.End-overlap;
+            }else{
+                if(c.Transition!=0&&prev!=null)c.Start=prev.End;
+                overlap=0;
+            }
+            c.Transition=transition;c.Overlap=overlap;c.FadeIn=fadeIn;c.FadeOut=fadeOut;Commit(p,selectedIndex,c.Track);
+        }
+        void EditTransition(){
+            var c=GetSelected(project);
+            if(!project.Tracks[c.Track].Video)throw new InvalidOperationException("Select a video clip.");
+            using(var d=new Form{Text="Transition / fade",BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(Theme.S(420),Theme.S(235))}){
+                var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=2,RowCount=6};
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                var kind=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text,Dock=DockStyle.Fill};kind.Items.AddRange(MtProject.TransitionNames);kind.SelectedIndex=c.Transition;
+                var overlap=Numeric(0,project.Fps*10,c.Overlap),fi=Numeric(0,c.Length,c.FadeIn),fo=Numeric(0,c.Length,c.FadeOut);
+                var controls=new Control[]{kind,overlap,fi,fo};var names=new[]{"Transition from preceding clip","Overlap (frames)","Fade in from black (frames)","Fade out to black (frames)"};
+                for(int i=0;i<4;i++){table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));table.Controls.Add(new Label{Text=names[i],Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=Theme.Muted},0,i);controls[i].Dock=DockStyle.Fill;table.Controls.Add(controls[i],1,i);}
+                var hint=new Label{Text="Overlap repositions this clip. Audio gains remain explicit; no automatic audio crossfade.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,4);table.SetColumnSpan(hint,2);
+                var ok=new FlatBtn("Apply"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,5);table.Controls.Add(close,1,5);
+                ok.Click+=(s,e)=>{try{SetEffects(kind.SelectedIndex,(int)overlap.Value,(int)fi.Value,(int)fo.Value);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Transition",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
+                close.Click+=(s,e)=>{d.DialogResult=DialogResult.Cancel;d.Close();};d.Controls.Add(table);DarkNativeScroll.Attach(d);d.Shown+=(s,e)=>DarkTitle.Apply(d.Handle);d.ShowDialog(this);
+            }
+        }
         public void SplitAt(int f){var p=Project;var c=GetSelected(p);p.Split(c,f);Commit(p,p.Clips.Count-1,c.Track);}
         public void DeleteSelected(){var p=Project;var c=GetSelected(p);int t=c.Track;p.Clips.Remove(c);Commit(p,-1,t);}
         public void Undo(){NeedIdle();if(undo.Count==0)return;var p=MtProject.Load(undo.Peek());undo.Pop();project=p;selectedIndex=-1;ClearPreview();RefreshFields();}
@@ -297,12 +327,11 @@ namespace FFmpegForge
         }}
         public static Bitmap RenderPreview(MtProject p,int frame,TCtx c){
             p.Validate();Toolkit.CheckCancel(c.Cancel);
-            var clip=p.Clips.Where(x=>p.Tracks[x.Track].Video&&!p.Tracks[x.Track].Mute&&x.Start<=frame&&x.End>frame).OrderBy(x=>x.Track).FirstOrDefault();
-            if(clip==null){var b=new Bitmap(p.W,p.H);using(var g=Graphics.FromImage(b))g.Clear(Color.Black);return b;}
-            var sub=new MtProject{W=p.W,H=p.H,Fps=p.Fps};sub.Tracks.Add(new MtTrack());sub.Clips.Add(new MtClip{Path=clip.Path,Track=0,Start=0,In=clip.In+frame-clip.Start,Length=1,MuteAudio=true});
+            if(frame<0||frame>=p.Frames){var b=new Bitmap(p.W,p.H);using(var g=Graphics.FromImage(b))g.Clear(Color.Black);return b;}
+            var sub=MtProject.Load(p.Save());foreach(var clip in sub.Clips)clip.MuteAudio=true;
             string tmp=Fx.Temp("mtpreview",".mkv"),png=Fx.Temp("mtpreview",".png");
             try{
-                MultitrackRender.Render(sub,tmp,c);string err;
+                MultitrackRender.RenderRange(sub,tmp,c,frame,1);string err;
                 int rc=Fx.Run("-xerror -protocol_whitelist file -i "+Fx.Q(tmp)+" -map 0:v:0 -frames:v 1 -c:v png -f image2 "+Fx.Q(png),0,null,c.Log,c.Cancel,out err);
                 Toolkit.CheckCancel(c.Cancel);if(rc!=0||!File.Exists(png))throw new InvalidOperationException("Preview decode failed: "+err);
                 using(var b=new Bitmap(png))return new Bitmap(b);
