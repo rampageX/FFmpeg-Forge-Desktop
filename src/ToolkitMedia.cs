@@ -135,7 +135,7 @@ namespace FFmpegForge
                 Need(System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A[0-9A-Fa-f]{6}\z"),"Colour key must be six hexadecimal RGB digits.");
                 key="colorkey=0x"+hex+":0.25:0.08,";
             }
-            int native=j.Fps>0?(int)Math.Floor(j.Fps):j.FpsDen>0?(int)Math.Floor((double)j.FpsNum/j.FpsDen):0;
+            int native=j.FpsDen>0?(int)Math.Floor((double)j.FpsNum/j.FpsDen):0;
             Need(native>=2,"Known source frame rate of at least 2 fps required.");
             int fps=Math.Min(maxFps,native);
             Need(dur*fps>=2,"Sticker requires at least two frames.");
