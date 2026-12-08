@@ -132,6 +132,7 @@ namespace FFmpegForge
             project.Tracks.Add(new MtTrack{Name="V2"});project.Tracks.Add(new MtTrack{Name="V1"});project.Tracks.Add(new MtTrack{Name="A1",Video=false});project.Tracks.Add(new MtTrack{Name="A2",Video=false});
             toolbar=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Theme.Side,Padding=new Padding(6),WrapContents=true};
             AddButton("Add media…",()=>ChooseMedia());
+            AddButton("Sync cameras…",()=>Safe(ChooseCameras));AddButton("Switch camera…",()=>Safe(ChooseCameraCut));
             AddButton("+ Video",()=>Safe(()=>AddTrack(true)));AddButton("+ Audio",()=>Safe(()=>AddTrack(false)));
             AddButton("Split",()=>Safe(()=>SplitAt(timeline.Playhead)));AddButton("Delete",()=>Safe(DeleteSelected));AddButton("Undo",()=>Safe(Undo));
             AddButton("Zoom −",()=>Zoom(0.7));AddButton("Zoom +",()=>Zoom(1.4));
@@ -249,6 +250,50 @@ namespace FFmpegForge
             Work(()=>{int index=Append(p,paths,track,at,()=>cancel);return ()=>Commit(p,index,track);});
         }
         void ChooseMedia(){using(var d=new OpenFileDialog{Multiselect=true,Filter="Matroska media|*.mkv|All files|*.*"})if(d.ShowDialog(this)==DialogResult.OK)ImportAsync(d.FileNames,timeline.Track,-1);}
+        public void CutCamera(int camera,int frame){
+            var p=Project;MulticamTimeline.Cut(p,camera,frame);
+            int index=p.Clips.FindIndex(x=>x.Track==0&&x.Start<=frame&&x.End>frame);
+            Commit(p,index,0);
+        }
+        void ChooseCameraCut(){
+            var names=MulticamTimeline.CameraNames(Project);
+            int at=timeline.Playhead;
+            if(at>=project.Frames)throw new InvalidOperationException("Place the playhead inside the aligned interval.");
+            using(var d=new Form{Text="Switch camera at frame "+at,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(Theme.S(430),Theme.S(140))}){
+                var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=2,RowCount=3};
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(38)));table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(35)));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+                var combo=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text,Dock=DockStyle.Fill};combo.Items.AddRange(names);combo.SelectedIndex=0;
+                table.Controls.Add(combo,0,0);table.SetColumnSpan(combo,2);
+                var hint=new Label{Text="Replace picture until the next existing cut. Reference audio is unchanged.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,1);table.SetColumnSpan(hint,2);
+                var ok=new FlatBtn("Cut"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,2);table.Controls.Add(close,1,2);
+                ok.Click+=(x,e)=>{try{CutCamera(combo.SelectedIndex,at);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Camera cut",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
+                close.Click+=(x,e)=>d.Close();d.Controls.Add(table);d.Shown+=(x,e)=>DarkTitle.Apply(d.Handle);DarkNativeScroll.Attach(d);d.ShowDialog(this);
+            }
+        }
+        void ChooseCameras(){
+            if(project.Clips.Count!=0)throw new InvalidOperationException("Open a new empty editor before synchronizing cameras.");
+            string[] paths;
+            using(var d=new OpenFileDialog{Multiselect=true,Filter="Matroska camera media|*.mkv",Title="Choose 2–9 cameras"}){if(d.ShowDialog(this)!=DialogResult.OK)return;paths=d.FileNames;}
+            if(paths.Length<2||paths.Length>9)throw new InvalidOperationException("Choose 2–9 cameras.");
+            double window=120,lag=30;int reference=0;
+            using(var d=new Form{Text="Synchronize cameras",BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(Theme.S(480),Theme.S(200))}){
+                var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=2,RowCount=5};
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                var combo=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text};combo.Items.AddRange(paths.Select(Path.GetFileName).ToArray());combo.SelectedIndex=0;
+                DarkNumeric win=Numeric(5,300,120),max=Numeric(0.1m,120,30,1,0.1m);
+                var labels=new[]{"Reference camera (master audio)","Analysis window (s)","Maximum offset (s)"};var fields=new Control[]{combo,win,max};
+                for(int i=0;i<3;i++){table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));table.Controls.Add(new Label{Text=labels[i],Dock=DockStyle.Fill,ForeColor=Theme.Muted,TextAlign=ContentAlignment.MiddleLeft},0,i);fields[i].Dock=DockStyle.Fill;table.Controls.Add(fields[i],1,i);}
+                var hint=new Label{Text="Create retained FFV1/FLAC aligned copies beside the reference camera.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,3);table.SetColumnSpan(hint,2);
+                var ok=new FlatBtn("Synchronize"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,4);table.Controls.Add(close,1,4);
+                ok.Click+=(x,e)=>{reference=combo.SelectedIndex;window=(double)win.Value;lag=(double)max.Value;d.DialogResult=DialogResult.OK;d.Close();};close.Click+=(x,e)=>d.Close();d.Controls.Add(table);d.Shown+=(x,e)=>DarkTitle.Apply(d.Handle);DarkNativeScroll.Attach(d);if(d.ShowDialog(this)!=DialogResult.OK)return;
+            }
+            var ordered=new[]{paths[reference]}.Concat(paths.Where((x,i)=>i!=reference)).ToArray();
+            Work(()=>{var c=new TCtx{Log=Log,Cancel=()=>cancel};c.Files.AddRange(ordered);c.V["win"]=window;c.V["lag"]=lag;c.V["copies"]=true;c.V["mosaic"]=false;c.V["timeline"]=true;
+                string report=AudioSync.Multicam(c),file=Path.Combine(Path.GetDirectoryName(report),"aligned.forgetimeline");
+                return ()=>{LoadFrom(file);timeline.Seek(0);Log("Aligned timeline: "+file);};
+            });
+        }
         public void MoveSelected(int frame,int track){
             var p=Project;var c=GetSelected(p);if(track<0||track>=p.Tracks.Count||p.Tracks[c.Track].Video!=p.Tracks[track].Video)throw new InvalidOperationException("Move within compatible track types.");
             c.Start=Math.Max(0,frame);c.Track=track;Commit(p,selectedIndex,track);
