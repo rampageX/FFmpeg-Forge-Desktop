@@ -214,16 +214,15 @@ namespace FFmpegForge
                 T("autocrop", "Remove black bars", "FFmpeg", CFf, "cropdetect on the incoming video; the crop is computed for each file.");
                 T("fps", "Frame rate", "FFmpeg", CFf, "Change the frame rate: drop / duplicate frames, or motion interpolation (FFmpeg minterpolate, slow).").Add(TParam.Num("fps", "Frames per second", 1, 240, 60, 1, 3)).Add(TParam.Pick("mode", "Method", 0, "Drop / duplicate", "Motion interpolation"));
                 T("sharpen", "Sharpen (CAS)", "FFmpeg", CFf, "Contrast-adaptive sharpening.").Add(TParam.Num("str", "Strength", 0, 1, 0.4, 0.05, 2));
-                T("lut", "3D LUT", "FFmpeg", CCol, "Applies a .cube / .3dl LUT.").Add(TParam.File("file", "LUT file", "LUT|*.cube;*.3dl;*.dat;*.m3d;*.csp")).Add(TParam.Num("mix", "Strength (%)", 0, 100, 100));
-                T("color", "Color Studio", "Color", CCol, "A Color Studio grade (wheels, curves, HSL, LUT, colour management, ACES / OpenColorIO, HDR → SDR).").Add(TParam.Pick("src", "Grade", 0, Grades)).Add(new TParam { Key = "grade", Label = "Own grade", Kind = "hidden" });
+                T("lut", "3D LUT", "FFmpeg", CCol, "Applies a .cube / .3dl LUT to tagged Rec.709 SDR. Only 0% and 100% strength are enabled.").Add(TParam.File("file", "LUT file", "LUT|*.cube;*.3dl;*.dat;*.m3d;*.csp")).Add(TParam.Num("mix", "Strength (%)", 0, 100, 100));
+                T("color", "Color Studio", "Color", CCol, "A Color Studio grade (wheels, curves, HSL and LUT) on tagged Rec.709 SDR. Colour management, ACES, OCIO and HDR are pending.").Add(TParam.Pick("src", "Grade", 0, Grades)).Add(new TParam { Key = "grade", Label = "Own grade", Kind = "hidden" });
                 T("loudnorm", "Loudness", "Audio", CAud, "Loudness normalisation (FFmpeg loudnorm, one pass).").Add(TParam.Pick("target", "Target", 0, "Streaming -16 LUFS", "EBU R128 -23 LUFS", "ATSC A/85 -24 LKFS", "Loud -14 LUFS"));
                 T("audiolab", "Audio Lab", "Audio", CAud, "Audio Lab FFmpeg treatments: spectral denoise, declip, declick, vinyl, multiband compressor.")
                     .Add(TParam.Pick("dn", "Noise reduction", 1, "Off", "FFmpeg spectral (afftdn)")).Add(TParam.Pick("str", "Strength", 1, "Light", "Balanced", "Strong")).Add(TParam.Bool("declip", "Declip")).Add(TParam.Bool("declick", "Declick / crackle")).Add(TParam.Bool("vinyl", "Vinyl restoration")).Add(TParam.Pick("mbc", "Multiband compressor", 0, "Off", "Gentle", "Broadcast", "Loud"));
                 // engines (separate pass, lossless intermediate)
                 T("qtgmc", "QTGMC", "Engines", CFf, "QTGMC deinterlacing (VapourSynth); execution pending.").Engine = true;
                 l[l.Count - 1].Add(TParam.Pick("mode", "Rate", 0, "Double rate (50 / 60p)", "Same rate (25 / 30p)")).Add(TParam.Pick("order", "Field order", 0, "Automatic", "Top field first", "Bottom field first"));
-                var rest = T("restore", "Restoration Studio", "Engines", CFf, "Conventional restoration; execution pending.");
-                rest.Engine = true;
+                var rest = T("restore", "Restoration Studio", "Engines", CFf, "Single-pass DVD, anime and compressed restoration; other presets and stabilization are pending.");
                 rest.Add(TParam.Pick("src", "Source", 1, Restoration.SourceNames.Skip(1).Take(7).ToArray())).Add(TParam.Pick("str", "Strength", 1, "Light", "Balanced", "Strong")).Add(TParam.Bool("stab", "Stabilise"));
                 // outputs
                 var o = T("output", "Encoder / output", "Output", COut, "Encodes the result (FFmpeg Forge's formats and encoders). Several outputs can run from the same pipeline.");

@@ -1,0 +1,189 @@
+name: Forge Lite 4.1 migration - Pipeline studio nodes
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/PipelineExec.cs', 'src/PipelineModel.cs', 'src/PipelineStudio.cs', '.github/workflows/migrate-41-pipeline-studios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-pipeline-studios
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual Pipeline outputs, branching, failure and cancellation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg test binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Pipeline (stage19) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (SDR).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4' -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -shortest -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic input failed' }
+          $hdr = Join-Path $root 'HDR10.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x144:rate=25:duration=1' -c:v ffv1 -pix_fmt yuv420p10le -color_trc smpte2084 -colorspace bt2020nc -color_primaries bt2020 -y $hdr
+          if ($LASTEXITCODE -ne 0) { throw 'HDR fixture failed' }
+          $multi = Join-Path $root 'Multi.mkv'
+          & $ff.FullName -hide_banner -loglevel error -i $in -map 0:v -map 0:a -map 0:a -c copy -y $multi
+          if ($LASTEXITCODE -ne 0) { throw 'Multi-audio fixture failed' }
+          $inter = Join-Path $root 'Interlaced.mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=50:duration=2' -vf 'tinterlace=interleave_top,setfield=tff' -c:v mpeg2video -flags +ildct+ilme -field_order tt -pix_fmt yuv420p -y $inter
+          if ($LASTEXITCODE -ne 0) { throw 'Interlaced fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class PipelineExecSmoke
+          {
+              static void Check(bool ok,string why) { if(!ok)throw new Exception(why); }
+              static void Reject(Action a,string why) { try{a();}catch(InvalidOperationException){return;} throw new Exception("Not rejected: "+why); }
+              static PNode Output(Pipeline p,PNode input,string suffix) {
+                  var f=Formats.All.Where(x=>x.Kind==MediaKind.Video||x.Kind==MediaKind.Audio).ToList();
+                  var n=p.Add("output",20,20,"format",f.FindIndex(x=>x.Ext=="mkv"&&x.VCodec=="ffv1").ToString(),"suffix",suffix);
+                  p.Link(input,n);return n;
+              }
+              static Pipeline Graph() {
+                  var p=new Pipeline();var a=p.Add("source",0,0,"start","1","dur","2");
+                  var c=p.Add("condition",0,0,"prop","1","op","0","value","200");p.Link(a,c);
+                  var s=p.Add("scale",0,0,"height","144");p.Link(c,s,0);
+                  var j=p.Add("join",0,0);p.Link(s,j,0,0);p.Link(c,j,1,1);
+                  var eq=p.Add("ffmpeg",0,0,"chain","eq=contrast=1.05:saturation=1.1");p.Link(j,eq);
+                  var d=p.Add("denoise",0,0);p.Link(eq,d);
+                  var f=p.Add("fps",0,0,"fps","20");p.Link(d,f);
+                  var cas=p.Add("sharpen",0,0);p.Link(f,cas);
+                  var audio=p.Add("audiolab",0,0,"dn","1","mbc","1");p.Link(cas,audio);
+                  var volume=p.Add("ffaudio",0,0,"chain","volume=volume=0.5");p.Link(audio,volume);
+                  var ln=p.Add("loudnorm",0,0);p.Link(volume,ln);
+                  Output(p,ln," (A)");Output(p,a," (B)");return p;
+              }
+              static List<PipelineOutput> Plan(Pipeline p,string i,string dir) {
+                  return PipelineExec.Plan(p,new[]{i},dir,Console.WriteLine,()=>false);
+              }
+              static void Verify(string path,int h,string fps) {
+                  var root=MiniJson.Parse(Fx.Probe("-show_entries stream=codec_type,codec_name,height,avg_frame_rate,sample_rate,channels:format=duration -of json "+Fx.Q(path)));
+                  var streams=(List<object>)((Dictionary<string,object>)root)["streams"];
+                  var v=streams.Single(s=>MiniJson.Str(s,"codec_type")=="video");
+                  var a=streams.Single(s=>MiniJson.Str(s,"codec_type")=="audio");
+                  Check(MiniJson.Num(v,"height",0)==h && MiniJson.Str(v,"avg_frame_rate")==fps && MiniJson.Str(v,"codec_name")=="ffv1","Wrong video output: "+path);
+                  Check(MiniJson.Str(a,"codec_name")=="flac" && MiniJson.Str(a,"sample_rate")=="48000" && MiniJson.Num(a,"channels",0)==2,"Wrong audio output");
+                  Check(Math.Abs(MiniJson.Num(((Dictionary<string,object>)root)["format"],"duration",0)-2)<0.2,"Wrong trim duration");
+              }
+              [STAThread]
+              static void Main(string[] args) {
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  var dir=args[1];var input=Path.Combine(dir,"Source & (SDR).mkv");var p=Graph();
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var form=new PipelineStudioForm(null)){form.Show();Application.DoEvents();form.Close();}
+                  var plans=Plan(p,input,dir);
+                  Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
+                  var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
+                  var alt=Plan(p,input,dir);Check(alt.Count==2 && !alt[0].Arguments.Contains("scale="),"False branch failed");
+                  c.P["value"]="200";
+                  var raw=p.Nodes.Single(n=>n.Type=="ffmpeg");raw.P["chain"]="movie=C:/secret.mp4";
+                  Reject(()=>Plan(p,input,dir),"external file filter");raw.P["chain"]="eq=contrast=1.05:saturation=1.1";
+                  var out2=p.Nodes.Last();out2.P["suffix"]=" (A)";
+                  Reject(()=>Plan(p,input,dir),"output collision");out2.P["suffix"]=" (B)";
+                  Reject(()=>Plan(p,Path.Combine(dir,"HDR10.mkv"),dir),"HDR input");
+                  Reject(()=>Plan(p,Path.Combine(dir,"Multi.mkv"),dir),"extra audio stream");
+                  var unsupported=new Pipeline();var a0=unsupported.Add("source",0,0);var cache=unsupported.Add("cache",0,0);unsupported.Link(a0,cache);Output(unsupported,cache," (cache)");
+                  Reject(()=>Plan(unsupported,input,dir),"unverified cache node");
+                  try{PipelineExec.Execute(plans,null,Console.WriteLine,()=>true);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(plans.All(x=>!File.Exists(x.Destination)),"Cancelled plan produced output");
+                  File.WriteAllText(plans[0].Destination,"do not overwrite");
+                  Reject(()=>PipelineExec.Execute(plans,null,Console.WriteLine,()=>false),"late output collision");
+                  Check(File.ReadAllText(plans[0].Destination)=="do not overwrite","Existing file changed");File.Delete(plans[0].Destination);
+                  PipelineExec.Execute(plans,null,Console.WriteLine,()=>false);
+                  Verify(plans[0].Destination,144,"20/1");Verify(plans[1].Destination,240,"25/1");
+                  Reject(()=>Plan(p,input,dir),"existing file preflight");
+                  Check(!Directory.GetFiles(dir,".forge-*").Any(),"Temporary output leaked");
+                  var ip=new Pipeline();var src=ip.Add("source",0,0);var deint=ip.Add("deint",0,0);ip.Link(src,deint);Output(ip,deint," (deint)");
+                  var inter=Path.Combine(dir,"Interlaced.mkv");
+                  var ipPlan=Plan(ip,inter,dir);PipelineExec.Execute(ipPlan,null,Console.WriteLine,()=>false);
+                  var meta=Fx.Probe("-select_streams v:0 -show_entries stream=avg_frame_rate,field_order -of default=nw=1 "+Fx.Q(ipPlan[0].Destination));
+                  Check(meta.Contains("avg_frame_rate=50/1") && !meta.Contains("field_order=tt"),"Deinterlace output invalid: "+meta);
+                  var failed=new Pipeline();var fa=failed.Add("source",0,0);Output(failed,fa," (failure)");
+                  var fail=Plan(failed,input,dir);fail[0].Arguments+=" -c:v nonexistent_test_encoder";
+                  Reject(()=>PipelineExec.Execute(fail,null,Console.WriteLine,()=>false),"FFmpeg failure");
+                  Check(!File.Exists(fail[0].Destination) && !Directory.GetFiles(dir,".forge-*").Any(),"Failed output leaked");
+                  var studio=new Pipeline();var ss=studio.Add("source",0,0,"start","1","dur","2");
+                  var rr=studio.Add("restore",0,0,"src","1","str","1");studio.Link(ss,rr);
+                  var own=new GradeSettings {Enabled=true,Saturation=0.65};own.Wheels[2][0]=0.12;
+                  var cc=studio.Add("color",0,0,"src","4","grade",own.Serialize());studio.Link(rr,cc);
+                  string lut=Path.Combine(dir,"Grade & (test).cube");
+                  ColorGrade.WriteCube(lut,2,(r,g,b)=>new[]{r*0.8,g,b*0.9},"Pipeline test");
+                  var ll=studio.Add("lut",0,0,"file",lut,"mix","100");studio.Link(cc,ll);
+                  Output(studio,ll," (studios)");Output(studio,ss," (studio baseline)");
+                  var sp=Plan(studio,input,dir);
+                  Check(sp.Count==2&&sp[0].Arguments.Contains("deblock=")&&sp[0].Arguments.Contains("lutrgb=")&&sp[0].Arguments.Contains("lut3d=")&&!sp[1].Arguments.Contains("-vf"),"Studio composition or isolation");
+                  rr.P["src"]="0";Reject(()=>Plan(studio,input,dir),"complex VHS preset");rr.P["src"]="1";
+                  rr.P["stab"]="1";Reject(()=>Plan(studio,input,dir),"stabilization");rr.P["stab"]="0";
+                  ll.P["mix"]="50";Reject(()=>Plan(studio,input,dir),"partial LUT strength");ll.P["mix"]="100";
+                  ll.P["file"]=Path.Combine(dir,"missing.cube");Reject(()=>Plan(studio,input,dir),"missing LUT");ll.P["file"]=lut;
+                  cc.P["grade"]="sat=invalid";Reject(()=>Plan(studio,input,dir),"malformed grade");cc.P["grade"]=own.Serialize();
+                  cc.P["src"]="0";Reject(()=>Plan(studio,input,dir),"missing main grade");
+                  var grades=new[]{own,new GradeSettings(),new GradeSettings(),new GradeSettings()};
+                  Check(PipelineExec.Plan(studio,new[]{input},dir,null,()=>false,grades)[0].Arguments.Contains("lutrgb="),"Main grade selection");
+                  cc.P["src"]="4";
+                  PipelineExec.Execute(sp,null,Console.WriteLine,()=>false);
+                  Verify(sp[0].Destination,240,"25/1");Verify(sp[1].Destination,240,"25/1");
+                  string hashes="-select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=data_hash -of csv=p=0 ";
+                  var changed=Fx.Probe(hashes+Fx.Q(sp[0].Destination));var original=Fx.Probe(hashes+Fx.Q(sp[1].Destination));
+                  Check(!string.IsNullOrWhiteSpace(changed)&&!string.IsNullOrWhiteSpace(original)&&changed!=original,"Studio filters did not change encoded video");
+                  Console.WriteLine("PASS: stage 9 regression and actual composed Restoration, Color Studio, LUT, isolated baseline, main grade selection and fail-closed gates");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'PipelineExecSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/PipelineExecSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline execution smoke compile failed' }
+          & dist/PipelineExecSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline execution smoke failed' }
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage19-pipeline-studios
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error

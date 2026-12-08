@@ -1098,7 +1098,7 @@ namespace FFmpegForge
             {
                 if (running) return;
                 if (!ReadyForLiteTool()) return;
-                using (var f = new PipelineStudioForm(null)) f.ShowDialog(this);
+                using (var f = new PipelineStudioForm(null,liteGrades)) f.ShowDialog(this);
             });
             m.Items.Add("Forge AutoPilot (diagnostics)…", null, (s, e) =>
             {

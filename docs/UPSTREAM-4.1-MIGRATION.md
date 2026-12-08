@@ -35,6 +35,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All eighteen batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 19 candidate (CI pending)
+
+Pipeline nodes: ordinary DVD/anime/compressed restoration without stabilization, tagged limited-range Rec.709 SDR Color Studio (node grade or snapshot of main A–D), and 0%/100% local .cube/.3dl LUT. Complex restoration, partial LUT strength, caching, HDR and multitrack remain gated. This candidate is not counted as passed until actual Windows CI completes.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Colour-space conversions, ACES/OCIO, HDR/high bit depth and HDR metadata writing remain gated.

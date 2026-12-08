@@ -20,7 +20,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
@@ -80,7 +80,7 @@ namespace FFmpegForge
         }
         sealed class Info
         {
-            public string Path, Demuxer, Field, Codec;
+            public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range;
             public int W,H,Channels,Rate;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
@@ -90,7 +90,7 @@ namespace FFmpegForge
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
             var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demuxer+
-                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,avg_frame_rate,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
+                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,avg_frame_rate,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Could not probe source.");
             var chapters=ArrayAt(root,"chapters");
@@ -105,7 +105,7 @@ namespace FFmpegForge
             Require(pix=="yuv420p" && (trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28") &&
                 !prim.StartsWith("bt2020") && !matrix.StartsWith("bt2020"),"Only SDR 8-bit yuv420p is enabled; HDR, wide gamut and high bit depth remain gated.");
             var i=new Info {Path=p,Demuxer=demuxer,W=(int)N(video,"width"),H=(int)N(video,"height"),Field=S(video,"field_order"),Codec=S(video,"codec_name"),
-                Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
+                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
             Require(i.W>0 && i.H>0 && i.Duration>0 && !double.IsInfinity(i.Duration),"Invalid source dimensions or duration.");
             var fps=S(video,"avg_frame_rate").Split('/');
             i.Fps=fps.Length==2?Fx.D(fps[0])/Fx.D(fps[1]):double.NaN;
@@ -121,9 +121,9 @@ namespace FFmpegForge
         }
         sealed class Evaluator
         {
-            readonly Pipeline p; readonly Info i;
+            readonly Pipeline p; readonly Info i; readonly GradeSettings[] grades;
             readonly Dictionary<int,Route[]> memo=new Dictionary<int,Route[]>();
-            public Evaluator(Pipeline p,Info i) {this.p=p;this.i=i;}
+            public Evaluator(Pipeline p,Info i,GradeSettings[] grades) {this.p=p;this.i=i;this.grades=grades;}
             Route Input(PNode n,int port)
             {
                 var l=p.Links.FirstOrDefault(x=>x.To==n.Id && x.ToPort==port);
@@ -148,6 +148,25 @@ namespace FFmpegForge
                 Require(!double.IsNaN(x)&&!double.IsInfinity(x)&&!double.IsNaN(y)&&!double.IsInfinity(y)&&op!=6,"Invalid numeric condition.");
                 switch(op) {case 0:return x>y;case 1:return x>=y;case 2:return x<y;case 3:return x<=y;case 4:return x==y;case 5:return x!=y;}
                 throw new InvalidOperationException("Unknown condition.");
+            }
+            Job GradeJob(Route r)
+            {
+                Require(i.Field=="progressive"||r.Deinterlaced,"Color Studio requires a progressive or explicitly deinterlaced source.");
+                return new Job {Path=i.Path,Kind=MediaKind.Video,Probed=true,HasVideo=true,Width=i.W,Height=i.H,
+                    PixFmt="yuv420p",FieldOrder="progressive",ColorSpace=i.Matrix,ColorPrimaries=i.Primaries,ColorTransfer=i.Transfer,ColorRange=i.Range};
+            }
+            void Grade(Route r,GradeSettings g)
+            {
+                Require(g!=null,"Missing Color Studio grade.");
+                g=g.Clone();g.Enabled=true;
+                Require(g.HdrMaxCll==0&&g.HdrMaxFall==0,"HDR metadata writing is not enabled in Pipeline.");
+                if(!string.IsNullOrEmpty(g.Lut))g.Lut=LocalFile(g.Lut);
+                if(!string.IsNullOrEmpty(g.MatchLut))g.MatchLut=LocalFile(g.MatchLut);
+                var job=GradeJob(r);
+                var settings=new ConvSettings {Grade=g,Format=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1")};
+                string error;var chain=ColorProduction.Chain(job,settings,out error);
+                Require(error==null,error);
+                if(!string.IsNullOrEmpty(chain))r.V.Add(chain);
             }
             Route[] Eval(PNode n)
             {
@@ -180,6 +199,40 @@ namespace FFmpegForge
                                 r.V.Add("fps="+J(n.Num("fps",60)));break;
                             case "sharpen":r.V.Add("cas=strength="+J(n.Num("str",0.4)));break;
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
+                            case "restore":
+                                string preset=Restoration.SourceKeys[1+n.Int("src",1)];
+                                Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"),
+                                    "Only DVD, anime and compressed Restoration presets without stabilization are enabled.");
+                                Require(i.Field=="progressive"||i.Interlaced||r.Deinterlaced,"Restoration requires known field order.");
+                                var restore=new RestoreSettings {Enabled=true,Strength=n.Int("str",1)};
+                                Restoration.ApplyPreset(restore,preset);
+                                Require(!restore.Repair&&!restore.Dust&&!restore.Color&&!restore.Stabilize&&!restore.ChromaAb,
+                                    "Restoration preset requires an unsupported complex or multipass filter.");
+                                if(i.Interlaced&&!r.Deinterlaced){r.V.Add("bwdif=mode=send_frame:parity=auto:deint=all");r.Deinterlaced=true;}
+                                var restoreSettings=new ConvSettings {Restore=restore};
+                                var clean=Restoration.PreChain(new Job {Width=i.W,Height=i.H},restoreSettings,null);
+                                var grain=Restoration.PostChain(restoreSettings);
+                                if(!string.IsNullOrEmpty(clean))r.V.Add(clean);
+                                if(!string.IsNullOrEmpty(grain))r.V.Add(grain);
+                                break;
+                            case "color":
+                                int slot=n.Int("src",0);
+                                GradeSettings grade;
+                                if(slot==4){
+                                    string raw=n.Get("grade");
+                                    Require(!string.IsNullOrEmpty(raw)&&raw.Length<=16000,"Set the node's own grade in Color Studio first.");
+                                    grade=GradeSettings.Parse(raw);
+                                    Require(grade.Serialize()==raw,"Unsupported or malformed serialized Color Studio grade; re-save the grade in the editor.");
+                                }else{
+                                    Require(grades!=null&&grades.Length==4&&grades[slot]!=null,"Main-window grade is not available.");
+                                    grade=grades[slot];
+                                }
+                                Grade(r,grade);break;
+                            case "lut":
+                                double mix=n.Num("mix",100);
+                                Require(mix==100||mix==0,"Only 0% (identity) or 100% LUT strength is enabled.");
+                                if(mix==100)Grade(r,new GradeSettings {Lut=LocalFile(n.Get("file"))});
+                                break;
                             case "audiolab":
                                 var settings=new AudioLabSettings {Enabled=true,Denoise=n.Int("dn",1),Strength=n.Int("str",1),Declip=n.Bool("declip",false),Declick=n.Bool("declick",false),Vinyl=n.Bool("vinyl",false),Mbc=n.Int("mbc",0)};
                                 Require(settings.Mbc==0||i.Rate>=48000,"Multiband compressor requires at least 48 kHz in this slice.");
@@ -195,7 +248,7 @@ namespace FFmpegForge
             public Route Output(PNode n) { return Input(n,0); }
         }
 
-        public static List<PipelineOutput> Plan(Pipeline graph,IEnumerable<string> inputs,string destination,Action<string> log,Func<bool> cancel)
+        public static List<PipelineOutput> Plan(Pipeline graph,IEnumerable<string> inputs,string destination,Action<string> log,Func<bool> cancel,GradeSettings[] grades=null)
         {
             string error; var p=Pipeline.FromJson(graph.ToJson(),out error);
             Require(p!=null,error);var issues=p.Validate();Require(issues.Count==0,string.Join("; ",issues.ToArray()));
@@ -235,7 +288,7 @@ namespace FFmpegForge
                 var i=Inspect(path); double start=src.Num("start",0),dur=src.Num("dur",0);
                 Require(start<i.Duration,"Trim starts beyond EOF: "+path);
                 dur=dur>0?Math.Min(dur,i.Duration-start):i.Duration-start;
-                var e=new Evaluator(p,i);int count=0;
+                var e=new Evaluator(p,i,grades);int count=0;
                 foreach(var n in outputs) {
                     Cancel(cancel);var r=e.Output(n);if(r==null)continue;
                     Require(!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before output.");

@@ -243,6 +243,7 @@ namespace FFmpegForge
     public class PipelineStudioForm : Form
     {
         readonly IToolHost host;
+        readonly GradeSettings[] mainGrades;
         Pipeline P = new Pipeline();
         readonly PipeCanvas canvas;
         readonly Panel inspector;
@@ -257,9 +258,10 @@ namespace FFmpegForge
 
         public static string CommunityDir { get { return Path.Combine(AppPaths.Portable ? AppPaths.AppDir : AppPaths.DataDir, "Pipelines"); } }
 
-        public PipelineStudioForm(IToolHost host)
+        public PipelineStudioForm(IToolHost host,GradeSettings[] grades=null)
         {
             this.host = host;
+            mainGrades=grades==null?null:grades.Select(g=>g==null?null:g.Clone()).ToArray();
             Text = "FFmpeg Forge Lite" + " — Forge Pipeline Studio";
             BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9.5f); KeyPreview = true;
             StartPosition = FormStartPosition.CenterParent; var area = Screen.FromPoint(Cursor.Position).WorkingArea; ClientSize = new Size(Math.Min(Theme.S(1380),area.Width-40),Math.Min(Theme.S(820),area.Height-80)); MinimumSize = new Size(Theme.S(900),Theme.S(560));
@@ -356,7 +358,7 @@ namespace FFmpegForge
             busy=true;cancel=false;bar.Value=0;runButton.Enabled=false;stopButton.Enabled=true;
             new Thread(()=>{
                 try {
-                    var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel);
+                    var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel,mainGrades);
                     if(cancel)throw new OperationCanceledException();
                     Log("Preflight passed: "+plan.Count+" output(s), independently encoded.");
                     PipelineExec.Execute(plan,p=>PostRun(()=>bar.Value=p),Log,()=>cancel);
@@ -624,6 +626,7 @@ namespace FFmpegForge
             using (var d = new ColorStudioForm(j, vers, 0))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
+                if(!string.IsNullOrEmpty(d.Versions[d.Current].MatchLut)){Log("Auto Color Match is not serialized in node grades; export it as a LUT first.");return;}
                 Snapshot();
                 n.P["grade"] = d.Versions[d.Current].Serialize(); n.P["src"] = "4";
                 ShowNode(); canvas.Invalidate();
