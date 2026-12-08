@@ -60,7 +60,7 @@ namespace FFmpegForge
             var v=streams[0];
             string pix=S(v,"pix_fmt");int w=(int)MiniJson.Num(v,"width",0),h=(int)MiniJson.Num(v,"height",0);
             Need((pix=="yuv420p"||pix=="yuv420p10le")&&w>0&&h>0&&(long)w*h<=33554432&&S(v,"field_order")=="progressive"&&S(v,"sample_aspect_ratio")=="1:1","Progressive square-pixel 8/10-bit 4:2:0 video required.");
-            Need(S(v,"color_range")=="tv"&&S(v,"color_space")=="bt709"&&S(v,"color_primaries")=="bt709"&&S(v,"color_transfer")=="bt709","Explicit limited-range Rec.709 matrix, primaries and transfer tags required.");
+            Need(S(v,"color_range")=="tv"&&S(v,"color_space")=="bt709"&&S(v,"color_primaries")=="bt709"&&S(v,"color_transfer")=="bt709","Explicit limited-range Rec.709 matrix, primaries and transfer tags required. Found range="+S(v,"color_range")+", matrix="+S(v,"color_space")+", primaries="+S(v,"color_primaries")+", transfer="+S(v,"color_transfer")+".");
             var stream=v as Dictionary<string,object>;
             Need(stream!=null&&!stream.ContainsKey("side_data_list"),"Video stream side data (rotation or HDR, for example) is not supported.");
             c.Log("Scanning source frame order and timestamps…");
