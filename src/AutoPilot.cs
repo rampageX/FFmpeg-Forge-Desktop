@@ -163,9 +163,15 @@ namespace FFmpegForge
                 // 1. interlacing
                 status("Interlacing (idet)…");
                 string o = Capture("-loglevel info " + ss + "-i " + Q(job.Path) + " -map 0:v:0 -an -sn -vf idet -frames:v 600 -f null -", 120000, cancel);
-                var m = Regex.Match(o, @"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)");
-                if (m.Success) { double tff = Num(m.Groups[1].Value), bff = Num(m.Groups[2].Value), pr = Num(m.Groups[3].Value); r.Interlaced = LikelyInterlaced(tff, bff, pr); status("idet votes: " + m.Value); }
-                else status("idet: no multi-frame summary returned; field-order metadata only.");
+                var m = Regex.Matches(o, @"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)").Cast<Match>()
+                    .OrderByDescending(x => Num(x.Groups[1].Value) + Num(x.Groups[2].Value) + Num(x.Groups[3].Value)).FirstOrDefault();
+                if (m != null && Num(m.Groups[1].Value) + Num(m.Groups[2].Value) + Num(m.Groups[3].Value) > 0)
+                {
+                    double tff = Num(m.Groups[1].Value), bff = Num(m.Groups[2].Value), pr = Num(m.Groups[3].Value);
+                    r.Interlaced = LikelyInterlaced(tff, bff, pr);
+                    status("idet votes: " + m.Value);
+                }
+                else status("idet: no classified frames in multi-frame summaries; field-order metadata only.");
                 string fo = job.FieldOrder ?? "";
                 if (fo == "tt" || fo == "bb" || fo == "tb" || fo == "bt") r.Interlaced = true;
                 if (cancel()) return null;
