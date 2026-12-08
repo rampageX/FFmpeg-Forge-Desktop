@@ -128,7 +128,11 @@ namespace FFmpegForge
             string on="gte(n,"+m.First+")*lt(n,"+last+")";
             // maskedmerge uses the full-range native planes. Timeline enable
             // bypasses the effect entirely outside the selected frame interval.
-            return "[0:v:0]split[orig][fx];[fx]"+m.EffectFilter()+",format=yuv420p,"+Tags+"[processed];[orig][processed][1:v:0]maskedmerge=enable='"+on+"'"+trim+",setsar=1,"+Tags+"[out]";
+            // Maskedmerge operates on sample codes, not colour appearance. Give
+            // all three inputs identical full-range negotiation tags without
+            // rescaling their samples; restore the original limited tag after.
+            string codes="setparams=range=full:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+            return "[0:v:0]split[orig0][fx];[orig0]"+codes+"[orig];[fx]"+m.EffectFilter()+",format=yuv420p,"+Tags+","+codes+"[processed];[1:v:0]"+codes+"[mask];[orig][processed][mask]maskedmerge=enable='"+on+"'"+trim+",setsar=1,"+Tags+"[out]";
         }
         static string Inputs(string path,string mask,Source s){
             return "-copyts -f matroska -noautorotate -i "+Fx.Q(path)+" -f rawvideo -pixel_format yuv420p -video_size "+s.W+"x"+s.H+" -framerate "+s.Fps+" -i "+Fx.Q(mask);
