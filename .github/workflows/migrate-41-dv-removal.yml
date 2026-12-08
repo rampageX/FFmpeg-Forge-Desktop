@@ -318,7 +318,8 @@ jobs:
           gh release download 1.7.2 -R quietvoid/hdr10plus_tool -p $name -D $root
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ tool download failed' }
           $zip=Join-Path $root $name
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset[0].digest.Substring(7)) { throw 'HDR10+ archive digest mismatch' }
+          if ($asset[0].digest -ne 'sha256:82b2d560073941b14c6511a431f429e33e134e5caefb60d7e8f6f6e6da8e16ba') { throw 'HDR10+ pinned release digest changed' }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '82b2d560073941b14c6511a431f429e33e134e5caefb60d7e8f6f6e6da8e16ba') { throw 'HDR10+ archive digest mismatch' }
           Write-Host "HDR10+ verified digest: $($asset[0].digest)"
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $root 'hdr10plus-tool')
           $hp=Get-ChildItem (Join-Path $root 'hdr10plus-tool') -Recurse -File -Filter hdr10plus_tool.exe | Select-Object -First 1
@@ -387,7 +388,7 @@ jobs:
               [STAThread] static void Main(string[] args){
                   Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
                   string root=args[1],src=Path.Combine(root,"profile-a.hevc"),mkv=Path.Combine(root,"profile-a.mkv"),plain=Path.Combine(root,"base.hevc");
-                  string reference=Path.Combine(root,"reference-hdr10plus.json"),rawJson=Path.Combine(root,"profile-a (HDR10+).json"),mkvJson=Path.Combine(root,"profile-a (HDR10+ 2).json");
+                  string reference=Path.Combine(root,"reference-hdr10plus.json"),rawJson=Path.Combine(root,"profile-a (HDR10+).json"),mkvJson=Path.Combine(root,"profile-a (HDR10+) 2.json");
                   string removed=Path.Combine(root,"profile-a (no HDR10+).hevc"),injected=Path.Combine(root,"base (HDR10+).hevc"),dvInjected=Path.Combine(root,"base (DV).hevc");
                   string h=Hash(src),b=Hash(plain),pixels=Pixel(plain),work=Path.Combine(root,"inject-work");Directory.CreateDirectory(work);
                   Check(ColorTools.Hdr10Plus!=null&&Hdr.DoviTool!=null,"Helper discovery failed");
