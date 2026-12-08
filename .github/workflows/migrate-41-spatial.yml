@@ -1,0 +1,130 @@
+name: Forge Lite 4.1 migration - spatial conversions
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/SpatialVideo.cs','.github/workflows/migrate-41-spatial.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-spatial
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual VR and stereo transformations, copied audio and timing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Spatial (stage42) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          foreach($shape in @('320x160','192x128','160x160','320x180')){
+            $src=Join-Path $root "$shape.mkv"
+            & $ff.FullName -v error -f lavfi -i "testsrc2=size=$($shape):rate=25:duration=0.4" -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.4' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=0.4' -map 0:v -map 1:a -map 2:a -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a flac $src
+            if($LASTEXITCODE -ne 0){throw 'VR fixture failed'}
+          }
+          $sbs=Join-Path $root 'eyes.mkv'
+          & $ff.FullName -v error -f lavfi -i 'color=red:size=160x96:rate=25:duration=0.4' -f lavfi -i 'color=blue:size=160x96:rate=25:duration=0.4' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.4' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=0.4' -filter_complex '[0:v][1:v]hstack,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[out]' -map '[out]' -map 2:a -map 3:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a flac $sbs
+          if($LASTEXITCODE -ne 0){throw 'Stereo fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class SpatialSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid spatial request accepted");}
+              static TCtx C(int k){var c=new TCtx{Log=Console.WriteLine};c.V["mode"]=k;c.V["enc"]=1;c.V["w"]=192.0;c.V["yaw"]=15.0;c.V["pitch"]=-10.0;c.V["fov"]=90.0;return c;}
+              static string Hash(string path,string filter){return Fx.Capture("-v error -xerror -i "+Fx.Q(path)+" -map 0:v:0 "+(filter==null?"":"-vf "+Fx.Q(filter))+" -pix_fmt yuv420p -c:v rawvideo -fps_mode passthrough -f hash -hash sha256 pipe:1").Trim();}
+              static void Dim(string path,int w,int h){
+                  var j=Fx.Info(path);Check(j.Probed&&j.Width==w&&j.Height==h&&j.AudioStreams==2,"Geometry or audio mismatch: "+path);
+              }
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],sbs=Path.Combine(dir,"eyes.mkv");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var vr=Toolbox.All().Single(x=>x.No=="15");var st=Toolbox.All().Single(x=>x.No=="16");
+                  foreach(var t in new[]{vr,st})using(var f=new ToolboxForm(null,t.No)){f.Show();Application.DoEvents();f.Close();}
+                  string[] shapes={"320x160","192x128","320x160","160x160","320x160","320x160","320x180","320x160","320x160","320x160"};
+                  int[] heights={128,96,96,192,96,108,96,192,128,96};
+                  string[] routes={"e:c3x2","c3x2:e","dfisheye:e:ih_fov=195:iv_fov=195","fisheye:hequirect:ih_fov=180:iv_fov=180","fisheye:hequirect:in_stereo=sbs:out_stereo=sbs:ih_fov=190:iv_fov=190","e:flat:yaw=15:pitch=-10:h_fov=90:v_fov=58.715507","flat:e:ih_fov=90:iv_fov=58.715507","e:sg:pitch=-90:h_fov=290:v_fov=290","e:eac","e:e:yaw=15:pitch=-10"};
+                  string vfov=Fx.F(2*Math.Atan(9.0/16)*180/Math.PI);
+                  routes[5]="e:flat:yaw=15:pitch=-10:h_fov=90:v_fov="+vfov;
+                  routes[6]="flat:e:ih_fov=90:iv_fov="+vfov;
+                  for(int k=0;k<10;k++){
+                      string src=Path.Combine(dir,shapes[k]+".mkv"),outp=vr.Run(C(k),src);Dim(outp,192,heights[k]);
+                      string expected=Hash(src,"v360="+routes[k]+":w="+(k==4?96:192)+":h="+heights[k]+":interp=lanczos,setsar=1");
+                      Check(expected.StartsWith("SHA256=")&&expected==Hash(outp,null),"VR converted pixels mismatch "+k);
+                      Console.WriteLine("PASS VR "+k+" "+expected);
+                  }
+                  string tb=st.Run(C(0),sbs);Dim(tb,160,192);
+                  string back=st.Run(C(1),tb);Dim(back,320,96);
+                  Check(Hash(sbs,null)==Hash(back,null),"SBS/TB roundtrip pixels differ");
+                  string half=st.Run(C(3),sbs);Dim(half,160,96);Dim(st.Run(C(2),half),320,96);
+                  string ht=st.Run(C(5),tb);Dim(ht,160,96);Dim(st.Run(C(4),ht),160,192);
+                  foreach(int k in new[]{6,7,8,9,10}){
+                      bool isTb=k==7||k==9;string src=isTb?tb:sbs;
+                      string outp=st.Run(C(k),src);Dim(outp,k==10?320:160,96);
+                      string chain=new[]{"","","","","","","stereo3d=sbsl:arcd","stereo3d=abl:arcd","stereo3d=sbsl:ml","stereo3d=abl:ml","stereo3d=sbsl:sbsr"}[k];
+                      Check(Hash(src,chain+",setsar=1")==Hash(outp,null),"Stereo converted pixels mismatch "+k);
+                  }
+                  var lossy=C(0);lossy.V["enc"]=0;Dim(st.Run(lossy,sbs),160,192);
+                  var bad=C(0);bad.V["w"]=100.0;Reject(()=>vr.Run(bad,Path.Combine(dir,"320x160.mkv")));
+                  Reject(()=>st.Run(C(0),tb));
+                  var cancel=C(0);cancel.Cancel=()=>true;
+                  try{st.Run(cancel,sbs);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFiles(dir,".forge-spatial-*").Any(),"Temporary file leaked");
+                  Console.WriteLine("PASS: 10 VR, 11 stereo presets, exact lossless reference pixels and SBS/TB roundtrip, H264, two copied audio tracks and cancellation");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP SpatialSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/SpatialSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Spatial smoke compile failed'}
+          & dist/SpatialSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Spatial smoke failed'}
+      - name: Upload internal candidate EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-stage42-spatial
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
