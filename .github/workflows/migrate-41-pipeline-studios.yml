@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - Pipeline studio nodes and cache
+name: Forge Lite 4.1 migration - Pipeline LUT strength and auto crop
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg test binary missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'Pipeline (stage20) & tests'
+          $root = Join-Path $env:RUNNER_TEMP 'Pipeline (stage21) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $in = Join-Path $root 'Source & (SDR).mkv'
           & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=4' -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=4' -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -shortest -y $in
@@ -158,7 +158,7 @@ jobs:
                   Check(sp.Count==2&&sp[0].Arguments.Contains("deblock=")&&sp[0].Arguments.Contains("lutrgb=")&&sp[0].Arguments.Contains("lut3d=")&&!sp[1].Arguments.Contains("-vf"),"Studio composition or isolation");
                   rr.P["src"]="0";Reject(()=>Plan(studio,input,dir),"complex VHS preset");rr.P["src"]="1";
                   rr.P["stab"]="1";Reject(()=>Plan(studio,input,dir),"stabilization");rr.P["stab"]="0";
-                  ll.P["mix"]="50";Reject(()=>Plan(studio,input,dir),"partial LUT strength");ll.P["mix"]="100";
+                  ll.P["mix"]="50";Check(Plan(studio,input,dir)[0].Arguments.Contains("blend=all_expr"),"Partial LUT missing blend");ll.P["mix"]="100";
                   ll.P["file"]=Path.Combine(dir,"missing.cube");Reject(()=>Plan(studio,input,dir),"missing LUT");ll.P["file"]=lut;
                   cc.P["grade"]="sat=invalid";Reject(()=>Plan(studio,input,dir),"malformed grade");cc.P["grade"]=own.Serialize();
                   cc.P["src"]="0";Reject(()=>Plan(studio,input,dir),"missing main grade");
@@ -198,7 +198,34 @@ jobs:
                       Check(Fx.Capture(aa)==Fx.Capture(ab),"Cached decoded audio mismatch");
                   }
                   Check(!Directory.GetFiles(dir,".forge-*").Any(),"Cache cleanup failed");
-                  Console.WriteLine("PASS: previous Pipeline regressions plus verified single-run cache, shared materialization, exact decoded frames/timestamps and PCM hashes, fail-closed guards and cleanup");
+                  var lp=new Pipeline();var ls=lp.Add("source",0,0,"dur","1");
+                  var l0=lp.Add("lut",0,0,"file",lut,"mix","0");lp.Link(ls,l0);Output(lp,l0," (mix0)");
+                  var l50=lp.Add("lut",0,0,"file",lut,"mix","50");lp.Link(ls,l50);Output(lp,l50," (mix50)");
+                  var l100=lp.Add("lut",0,0,"file",lut,"mix","100");lp.Link(ls,l100);Output(lp,l100," (mix100)");
+                  var chained=lp.Add("lut",0,0,"file",lut,"mix","25");lp.Link(l50,chained);Output(lp,chained," (mix chained)");
+                  var lplans=Plan(lp,input,dir);PipelineExec.Execute(lplans,null,Console.WriteLine,()=>false);
+                  var pixels=new List<byte[]>();
+                  for(int k=0;k<3;k++){
+                      string rawpath=Path.Combine(dir,"mix"+k+".yuv");string rawerr;
+                      int rc=Fx.Run("-i "+Fx.Q(lplans[k].Destination)+" -map 0:v:0 -frames:v 1 -pix_fmt yuv420p -c:v rawvideo -threads 1 -f rawvideo "+Fx.Q(rawpath),1,null,null,()=>false,out rawerr);
+                      Check(rc==0,"Raw pixel comparison failed: "+rawerr);pixels.Add(File.ReadAllBytes(rawpath));
+                  }
+                  Check(pixels[0].Length==320*240*3/2&&pixels[0].Length==pixels[1].Length&&pixels[1].Length==pixels[2].Length&&!pixels[0].SequenceEqual(pixels[2]),"LUT endpoints wrong");
+                  for(int k=0;k<pixels[0].Length;k++)Check(Math.Abs(pixels[1][k]-(pixels[0][k]+pixels[2][k])*0.5)<=1,"50 percent LUT blend not the endpoint midpoint");
+                  Check(lplans[3].Arguments.Contains("pl"+l50.Id+"a")&&lplans[3].Arguments.Contains("pl"+chained.Id+"a"),"LUT node labels collide");
+                  string bars=Path.Combine(dir,"Bars & (test).mkv");string berr;
+                  int bc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x160:rate=25:duration=2,pad=320:240:0:40")+
+                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive "+Fx.Q(bars),2,null,null,()=>false,out berr);
+                  Check(bc==0,"Black bars fixture failed: "+berr);
+                  var ap=new Pipeline();var aps=ap.Add("source",0,0);var ac=ap.Add("autocrop",0,0);ap.Link(aps,ac);Output(ap,ac," (autocrop)");Output(ap,aps," (uncropped)");
+                  var applan=Plan(ap,bars,dir);
+                  Check(applan[0].Arguments.Contains("crop=320:160:0:40")&&!applan[1].Arguments.Contains("crop="),"Auto crop measurement or isolation failed");
+                  Check(!Plan(ap,input,dir)[0].Arguments.Contains("crop="),"Unexpected crop on full image");
+                  aps.P["start"]="1";Reject(()=>Plan(ap,bars,dir),"trimmed auto crop");aps.P["start"]="0";
+                  PipelineExec.Execute(applan,null,Console.WriteLine,()=>false);
+                  string acmeta=Fx.Probe("-select_streams v:0 -show_entries stream=width,height -of default=nw=1 "+Fx.Q(applan[0].Destination));
+                  Check(acmeta.Contains("width=320")&&acmeta.Contains("height=160"),"Actual crop output dimensions incorrect");
+                  Console.WriteLine("PASS: Pipeline regressions, cache, actual LUT 0/50/100 percent pixel midpoint, chained LUTs, actual full-scan crop and no-crop output");
               }
           }
           '@
@@ -212,6 +239,6 @@ jobs:
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage20-pipeline-cache
+          name: forge41-stage21-pipeline-lut-crop
           path: dist/FFmpegForge.exe
           if-no-files-found: error

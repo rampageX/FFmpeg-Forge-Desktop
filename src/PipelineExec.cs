@@ -27,7 +27,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
@@ -131,8 +131,10 @@ namespace FFmpegForge
         {
             readonly Pipeline p; readonly Info i; readonly GradeSettings[] grades;
             readonly string destination;readonly double start,duration;
+            readonly Action<string> log;readonly Func<bool> cancel;
+            string crop;bool cropMeasured;
             readonly Dictionary<int,Route[]> memo=new Dictionary<int,Route[]>();
-            public Evaluator(Pipeline p,Info i,GradeSettings[] grades,string destination,double start,double duration) {this.p=p;this.i=i;this.grades=grades;this.destination=destination;this.start=start;this.duration=duration;}
+            public Evaluator(Pipeline p,Info i,GradeSettings[] grades,string destination,double start,double duration,Action<string> log,Func<bool> cancel) {this.p=p;this.i=i;this.grades=grades;this.destination=destination;this.start=start;this.duration=duration;this.log=log;this.cancel=cancel;}
             Route Input(PNode n,int port)
             {
                 var l=p.Links.FirstOrDefault(x=>x.To==n.Id && x.ToPort==port);
@@ -164,7 +166,7 @@ namespace FFmpegForge
                 return new Job {Path=i.Path,Kind=MediaKind.Video,Probed=true,HasVideo=true,Width=i.W,Height=i.H,
                     PixFmt="yuv420p",FieldOrder="progressive",ColorSpace=i.Matrix,ColorPrimaries=i.Primaries,ColorTransfer=i.Transfer,ColorRange=i.Range};
             }
-            void Grade(Route r,GradeSettings g)
+            string GradeChain(Route r,GradeSettings g)
             {
                 Require(g!=null,"Missing Color Studio grade.");
                 g=g.Clone();g.Enabled=true;
@@ -175,7 +177,55 @@ namespace FFmpegForge
                 var settings=new ConvSettings {Grade=g,Format=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1")};
                 string error;var chain=ColorProduction.Chain(job,settings,out error);
                 Require(error==null,error);
+                return chain;
+            }
+            void Grade(Route r,GradeSettings g)
+            {
+                var chain=GradeChain(r,g);
                 if(!string.IsNullOrEmpty(chain))r.V.Add(chain);
+            }
+            void Lut(Route r,PNode n)
+            {
+                double mix=n.Num("mix",100);
+                if(mix==0)return;
+                var chain=GradeChain(r,new GradeSettings {Lut=LocalFile(n.Get("file"))});
+                Require(!string.IsNullOrEmpty(chain),"LUT did not produce a filter.");
+                if(mix==100){r.V.Add(chain);return;}
+                // Blend in the established limited-range Rec.709 YUV420 output domain.
+                // Node-specific labels are safe even when several LUT nodes are chained.
+                string label="pl"+n.Id.ToString(Fx.IC);
+                r.V.Add("format=yuv420p,split["+label+"a]["+label+"b];["+label+"b]"+chain+
+                    "["+label+"g];["+label+"a]["+label+"g]blend=all_expr='A*(1-"+J(mix/100)+")+B*"+J(mix/100)+"':shortest=1");
+            }
+            void AutoCrop(Route r)
+            {
+                Require(r.V.Count==0&&r.Cache==null&&i.Field=="progressive"&&i.Range=="tv"&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709",
+                    "Auto crop currently requires tagged limited-range progressive Rec.709 video before any video filter or cache.");
+                Require(start==0&&Math.Abs(duration-i.Duration)<0.000001,"Auto crop currently requires the full source.");
+                Require(i.W%2==0&&i.H%2==0,"Auto crop requires even source dimensions.");
+                if(!cropMeasured) {
+                    if(log!=null)log("Scanning every frame for black borders: "+i.Path);
+                    int left=i.W,top=i.H,right=-1,bottom=-1,found=0;bool invalid=false;
+                    var rx=new Regex(@"x1:(-?\d+) x2:(-?\d+) y1:(-?\d+) y2:(-?\d+)");
+                    int code=Fx.Scan("-loglevel info -protocol_whitelist file -f "+i.Demuxer+" -i "+Fx.Q(i.Path)+
+                        " -map 0:v:0 -vf cropdetect=limit=16:round=2:reset=1:skip=0 -an -sn -dn -f null -",line=>{
+                        if(!line.Contains("crop=")||!line.Contains("cropdetect"))return;
+                        var m=rx.Match(line);int x1,x2,y1,y2;
+                        if(!m.Success||!int.TryParse(m.Groups[1].Value,out x1)||!int.TryParse(m.Groups[2].Value,out x2)||
+                            !int.TryParse(m.Groups[3].Value,out y1)||!int.TryParse(m.Groups[4].Value,out y2)||
+                            x1<0||y1<0||x2>=i.W||y2>=i.H||x2<x1||y2<y1){invalid=true;return;}
+                        left=Math.Min(left,x1);top=Math.Min(top,y1);right=Math.Max(right,x2);bottom=Math.Max(bottom,y2);found++;
+                    },cancel);
+                    Cancel(cancel);
+                    Require(code==0&&!invalid&&found>0,"Black-border measurement failed or contained indeterminate frames.");
+                    left=left&~1;top=top&~1;right=(right+2)&~1;bottom=(bottom+2)&~1;
+                    int w=right-left,h=bottom-top;
+                    Require(w>=16&&h>=16&&right<=i.W&&bottom<=i.H,"Invalid black-border measurement.");
+                    crop=w==i.W&&h==i.H?null:"crop="+w+":"+h+":"+left+":"+top;
+                    cropMeasured=true;
+                    if(log!=null)log(crop==null?"Auto crop: no consistent black border found.":"Auto crop: "+crop);
+                }
+                if(crop!=null)r.V.Add(crop);
             }
             void Cache(Route r,PNode n)
             {
@@ -226,6 +276,7 @@ namespace FFmpegForge
                             case "sharpen":r.V.Add("cas=strength="+J(n.Num("str",0.4)));break;
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
                             case "cache":Cache(r,n);break;
+                            case "autocrop":AutoCrop(r);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
                                 Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"),
@@ -255,11 +306,7 @@ namespace FFmpegForge
                                     grade=grades[slot];
                                 }
                                 Grade(r,grade);break;
-                            case "lut":
-                                double mix=n.Num("mix",100);
-                                Require(mix==100||mix==0,"Only 0% (identity) or 100% LUT strength is enabled.");
-                                if(mix==100)Grade(r,new GradeSettings {Lut=LocalFile(n.Get("file"))});
-                                break;
+                            case "lut":Lut(r,n);break;
                             case "audiolab":
                                 var settings=new AudioLabSettings {Enabled=true,Denoise=n.Int("dn",1),Strength=n.Int("str",1),Declip=n.Bool("declip",false),Declick=n.Bool("declick",false),Vinyl=n.Bool("vinyl",false),Mbc=n.Int("mbc",0)};
                                 Require(settings.Mbc==0||i.Rate>=48000,"Multiband compressor requires at least 48 kHz in this slice.");
@@ -312,10 +359,11 @@ namespace FFmpegForge
             var src=p.Nodes.Single(n=>n.Type=="source");
             foreach(var path in inputList) {
                 Cancel(cancel); if(log!=null)log("Checking "+path);
+                var inputInfo=new FileInfo(path);long originalSize=inputInfo.Length;DateTime originalWrite=inputInfo.LastWriteTimeUtc;
                 var i=Inspect(path); double start=src.Num("start",0),dur=src.Num("dur",0);
                 Require(start<i.Duration,"Trim starts beyond EOF: "+path);
                 dur=dur>0?Math.Min(dur,i.Duration-start):i.Duration-start;
-                var e=new Evaluator(p,i,grades,destination,start,dur);int count=0;
+                var e=new Evaluator(p,i,grades,destination,start,dur,log,cancel);int count=0;
                 foreach(var n in outputs) {
                     Cancel(cancel);var r=e.Output(n);if(r==null)continue;r=r.Copy(); // output-specific audio filters must not mutate a memoized route
                     Require(!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before output.");
@@ -338,8 +386,8 @@ namespace FFmpegForge
                         args+=" "+CommandBuilder.AudioArgs(fmt.ACodec,n.Int("akbps",0))+" -ar "+i.Rate;
                     } else args+=" -an";
                     args+=" -map_metadata 0 -map_chapters -1"+(fmt.Ext=="mp4"?" -movflags +faststart":"");
-                    var info=new FileInfo(path);
-                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=info.Length,InputWriteTime=info.LastWriteTimeUtc,Cache=r.Cache});
+                    inputInfo.Refresh();Require(inputInfo.Exists&&inputInfo.Length==originalSize&&inputInfo.LastWriteTimeUtc==originalWrite,"Source changed during preflight: "+path);
+                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,Cache=r.Cache});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);

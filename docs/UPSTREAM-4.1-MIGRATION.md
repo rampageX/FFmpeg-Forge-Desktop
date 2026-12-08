@@ -37,6 +37,10 @@ All runs below completed successfully on the isolated migration branch. These ar
 
 All twenty batches also passed existing STA regressions and committed validated sources. This does not establish full functional or hardware acceptance of every imported tool.
 
+### Batch 21 candidate (CI pending)
+
+LUT 0–100% mixing in tagged limited-range Rec.709 YUV420, with unique internal labels for each node; 0% is an identity route and 100% reuses the existing grade core. Auto crop scans the full progressive tagged Rec.709 source before video filters or cache, using the outward even-aligned union of all valid frame detections at black threshold 16; indeterminate frames are rejected rather than guessing. Input size/write time is checked across preflight. CI tests actual pixel midpoints, chained LUTs, crop and no-crop outputs. Not yet counted as passed.
+
 ### Outstanding gates
 
 - Color Studio: tagged limited-range Rec.709 SDR 8-bit main conversion (LGGO, curves, HSL, compatible LUTs) verified, combined Restoration/Audio Lab path tested. Colour-space conversions, ACES/OCIO, HDR/high bit depth and HDR metadata writing remain gated.
