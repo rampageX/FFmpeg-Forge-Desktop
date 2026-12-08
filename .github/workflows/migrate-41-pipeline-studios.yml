@@ -215,7 +215,7 @@ jobs:
                   Check(lplans[3].Arguments.Contains("pl"+l50.Id+"a")&&lplans[3].Arguments.Contains("pl"+chained.Id+"a"),"LUT node labels collide");
                   string bars=Path.Combine(dir,"Bars & (test).mkv");string berr;
                   int bc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x160:rate=25:duration=2,pad=320:240:0:40")+
-                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive "+Fx.Q(bars),2,null,null,()=>false,out berr);
+                    " -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive "+Fx.Q(bars),2,null,null,()=>false,out berr);
                   Check(bc==0,"Black bars fixture failed: "+berr);
                   var ap=new Pipeline();var aps=ap.Add("source",0,0);var ac=ap.Add("autocrop",0,0);ap.Link(aps,ac);Output(ap,ac," (autocrop)");Output(ap,aps," (uncropped)");
                   var applan=Plan(ap,bars,dir);
