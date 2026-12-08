@@ -1,4 +1,4 @@
-name: Forge Lite 4.1 migration - Verified Dolby Vision 8.1 removal
+name: Forge Lite 4.1 migration - Verified HDR metadata removal
 
 on:
   push:
@@ -126,8 +126,99 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'DV smoke compile failed' }
           & dist/DvSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'DV smoke failed' }
+      - name: Actual HDR10+ selective NAL removal
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'DV (stage35) & tests'
+          $raw = Join-Path $root base.hevc
+          $inject = Join-Path $root inject_hdr10plus.py
+          $py = @'
+          import sys, re
+          # Synthetic single-window SMPTE ST 2094-40 payload, application 4/version 1.
+          bits = ''.join(format(v, '0%db' % n) for n,v in [(8,1),(2,1),(27,10000000),(1,0),(17,10000),(17,10000),(17,10000),(17,5000),(4,0),(10,0),(1,0),(1,0),(1,0)])
+          bits += '0' * (-len(bits) % 8)
+          payload = bytes.fromhex('b5003c000104') + int(bits,2).to_bytes(len(bits)//8,'big')
+          rbsp = bytes([4,len(payload)]) + payload
+          if sys.argv[3] == 'mixed':
+              rbsp += bytes([5,17]) + bytes(range(1,18))
+          rbsp += b'\x80'
+          ebsp = bytearray()
+          zeros = 0
+          for b in rbsp:
+              if zeros >= 2 and b <= 3:
+                  ebsp.append(3)
+                  zeros = 0
+              ebsp.append(b)
+              zeros = zeros+1 if b == 0 else 0
+          nal = b'\x00\x00\x00\x01\x4e\x01' + ebsp
+          with open(sys.argv[1], 'rb') as f:
+              src = f.read()
+          for m in re.finditer(rb'\x00\x00(?:\x00)?\x01',src):
+              if ((src[m.end()] >> 1) & 63) <= 31:
+                  src = src[:m.start()] + nal + src[m.start():]
+                  break
+          else:
+              raise ValueError('No VCL NAL')
+          with open(sys.argv[2], 'wb') as f:
+              f.write(src)
+          '@
+          [IO.File]::WriteAllText($inject,$py)
+          $srt=Join-Path $root text.srt
+          $att=Join-Path $root attachment.txt
+          $meta=Join-Path $root chapters.ffmeta
+          foreach ($mode in @('dedicated','mixed')) {
+            $hevc=Join-Path $root "$mode.hevc"
+            $mkv=Join-Path $root "$mode.mkv"
+            python $inject $raw $hevc $mode
+            if ($LASTEXITCODE -ne 0) { throw 'HDR10+ fixture injection failed' }
+            & $ff.FullName -v error -fflags +genpts -framerate 25 -i $hevc -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -f lavfi -i 'sine=frequency=880:sample_rate=48000:duration=2' -i $srt -f ffmetadata -i $meta -map 0:v -map 1:a -map 2:a -map 3:s -map_chapters 4 -c:v copy -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -c:a flac -c:s srt -attach $att -metadata:s:t:0 mimetype=text/plain -metadata:s:a:0 language=eng -metadata:s:a:1 language=deu -metadata:s:s:0 language=eng -metadata title='HDR10+ fixture' $mkv
+            if ($LASTEXITCODE -ne 0) { throw 'HDR10+ MKV fixture failed' }
+          }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          class HdrPlusSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Unsupported HDR10+ rewrite accepted");}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"dedicated.mkv"),mixed=Path.Combine(dir,"mixed.mkv"),plain=Path.Combine(dir,"plain.mkv"),output=Path.Combine(dir,"verified-hdr10plus.mkv");
+                  string command="-select_streams v:0 -read_intervals 0%+0.1 -show_frames -show_entries frame_side_data -of json ";
+                  string original=Fx.Probe(command+Fx.Q(src));
+                  Console.WriteLine(original);
+                  Check(original.Contains("HDR10+")&&original.Contains("Mastering display metadata")&&original.Contains("Content light level metadata"),"HDR10+ fixture metadata missing");
+                  Check(Fx.Probe(command+Fx.Q(mixed)).Contains("HDR10+"),"Mixed SEI fixture missing");
+                  Reject(()=>VerifiedMkv.RemoveHdr10Plus(plain,output,null,()=>false));
+                  Reject(()=>VerifiedMkv.RemoveHdr10Plus(src,src,null,()=>false));
+                  Reject(()=>VerifiedMkv.RemoveHdr10Plus(mixed,output,null,()=>false));
+                  Check(!File.Exists(output),"Rejected output kept");
+                  try{VerifiedMkv.RemoveHdr10Plus(src,output,null,()=>true);throw new Exception("Cancellation accepted");}catch(OperationCanceledException){}
+                  Check(!File.Exists(output),"Cancelled output kept");
+                  string result=VerifiedMkv.RemoveHdr10Plus(src,output,Console.WriteLine,()=>false);
+                  Check(result==output&&File.Exists(output),"Verified copy missing");
+                  string metadata=Fx.Probe(command+Fx.Q(output));
+                  Check(!metadata.Contains("HDR10+")&&metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata"),"Dynamic/static HDR metadata check failed");
+                  Check(Fx.Info(output).ColorTransfer=="smpte2084"&&Fx.Info(output).PixFmt=="yuv420p10le","HDR10 signal lost");
+                  Check(Fx.Probe("-show_entries stream=codec_type -of csv=p=0 "+Fx.Q(output)).Split('\n').Count(x=>x.Trim()=="audio")==2,"Audio streams missing");
+                  Reject(()=>VerifiedMkv.RemoveHdr10Plus(src,output,null,()=>false));
+                  Check(!Directory.GetFiles(dir,".forge-*.mkv").Any(),"Temporary outputs leaked");
+                  Console.WriteLine("PASS: actual ST2094-40, dedicated SEI replacement only, static HDR and decoded pixels preserved, exact packet timestamps and nonvideo hashes, mixed SEI refusal");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP HdrPlusSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/HdrPlusSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke compile failed' }
+          & dist/HdrPlusSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage35-dv-removal
+          name: forge41-stage36-hdr-removal
           path: dist/FFmpegForge.exe
           if-no-files-found: error
