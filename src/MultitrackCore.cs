@@ -60,7 +60,7 @@ namespace FFmpegForge
         static Dictionary<string,object> Obj(object o,params string[] keys){
             var d=o as Dictionary<string,object>;Need(d!=null&&d.Count==keys.Length&&keys.All(k=>d.ContainsKey(k)),"Unknown or missing project fields.");return d;
         }
-        static double Number(object o){double d;Need(o is double||o is int||o is long,"Numeric project field required.");d=Convert.ToDouble(o,Fx.IC);Need(!double.IsNaN(d)&&!double.IsInfinity(d),"Invalid numeric field.");return d;}
+        static double Number(object o){double d;Need(o is double||o is int||o is long||o is decimal,"Numeric project field required.");d=Convert.ToDouble(o,Fx.IC);Need(!double.IsNaN(d)&&!double.IsInfinity(d),"Invalid numeric field.");return d;}
         static int Integer(object o){double d=Number(o);Need(d>=int.MinValue&&d<=int.MaxValue&&d==Math.Truncate(d),"Integer project field required.");return (int)d;}
         static string Str(object o){Need(o is string,"String project field required.");return (string)o;}
         static bool Bool(object o){Need(o is bool,"Boolean project field required.");return (bool)o;}
