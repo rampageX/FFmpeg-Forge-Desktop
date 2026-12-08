@@ -1,0 +1,342 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace FFmpegForge
+{
+    /// What the toolbox needs from the main window.
+    public class TTool
+    {
+        public string Cat, Name, Desc, No = "";
+        public string Input = "video";        // video | audio | media | image | multi | none
+        public List<TParam> P = new List<TParam>();
+        public Func<TCtx, string, string> Run;     // one file → output (null = failed / nothing written)
+        public Func<TCtx, string> RunAll;          // multi / none
+        public Action<IWin32Window, IToolHost, string> Open;   // own window
+        public Func<string> Missing;
+        public TTool Add(TParam p) { P.Add(p); return this; }
+    }
+
+    public class TCtx
+    {
+        public Dictionary<string, object> V = new Dictionary<string, object>();
+        public List<string> Files = new List<string>();
+        public Action<string> Log = s => { };
+        public Action<double> Progress = p => { };
+        public Func<bool> Cancel = () => false;
+        public Action<string> Image = s => { };
+        public IToolHost Host;
+        public List<string> Outputs = new List<string>();
+        public string S(string k) { object v; return V.TryGetValue(k, out v) && v != null ? v.ToString() : ""; }
+        public double N(string k) { object v; return V.TryGetValue(k, out v) && v is double ? (double)v : 0; }
+        public int I(string k) { object v; return V.TryGetValue(k, out v) && v is int ? (int)v : 0; }
+        public bool B(string k) { object v; return V.TryGetValue(k, out v) && v is bool && (bool)v; }
+        public int Ff(string args, double expected, out string err) { return Fx.Run(args, expected, Progress, l => Log("  " + l), Cancel, out err); }
+    }
+
+    public class ToolboxForm : Form
+    {
+        readonly IToolHost host;
+        readonly List<TTool> tools;
+        readonly ListBox toolList, files, outputs;
+        readonly Label title, desc, missing;
+        readonly TableLayoutPanel parms;
+        readonly TextBox logBox;
+        readonly PictureBox preview;
+        readonly FlatBtn bRun, bCancel;
+        readonly GradientBar bar;
+        readonly Dictionary<string, Control> inputs = new Dictionary<string, Control>();
+        TTool cur;
+        volatile bool busy, cancel;
+
+        public ToolboxForm(IToolHost host, string selectTool)
+        {
+            this.host = host;
+            tools = Toolbox.All();
+            Text = "FFmpeg Forge Lite" + " — Forge Toolbox";
+            BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9.5f);
+            StartPosition = FormStartPosition.CenterParent; var area = Screen.FromPoint(Cursor.Position).WorkingArea; ClientSize = new Size(Math.Min(Theme.S(1340),area.Width-40),Math.Min(Theme.S(800),area.Height-80)); MinimumSize = new Size(Theme.S(900),Theme.S(560));
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            toolList = new ListBox { Dock = DockStyle.Left, Width = Theme.S(245), BackColor = Theme.Side, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Theme.S(27), IntegralHeight = false };
+            string lastCat = null;
+            foreach (var t in tools) { if (t.Cat != lastCat) { toolList.Items.Add(t.Cat); lastCat = t.Cat; } toolList.Items.Add(t); }
+            toolList.DrawItem += DrawTool;
+            toolList.SelectedIndexChanged += (s, e) => { var t = toolList.SelectedItem as TTool; if (t != null) Select(t); };
+
+            var center = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(16), Theme.S(12), Theme.S(16), Theme.S(8)), BackColor = Theme.Bg };
+            title = new Label { Dock = DockStyle.Top, Height = Theme.S(34), Font = new Font("Segoe UI Semibold", 14f), ForeColor = Theme.Text };
+            desc = new Label { Dock = DockStyle.Top, Height = Theme.S(84), ForeColor = Theme.Muted };
+            missing = new Label { Dock = DockStyle.Top, Height = Theme.S(24), ForeColor = Theme.Accent1, Visible = false };
+            var filesBox = new Panel { Dock = DockStyle.Top, Height = Theme.S(118), BackColor = Theme.Bg, Padding = new Padding(0, Theme.S(4), 0, Theme.S(6)) };
+            files = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, HorizontalScrollbar = true, SelectionMode = SelectionMode.MultiExtended };
+            var fb = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Theme.S(150), FlowDirection = FlowDirection.TopDown, BackColor = Theme.Bg, Padding = new Padding(Theme.S(6), 0, 0, 0) };
+            Func<string, EventHandler, FlatBtn> mk = (t, h) => { var b = new FlatBtn(t) { Width = Theme.S(140), Height = Theme.S(30), Margin = new Padding(0, 0, 0, Theme.S(4)) }; b.Click += h; return b; };
+            fb.Controls.Add(mk("Add files…", (s, e) => { using (var d = new OpenFileDialog { Multiselect = true, Filter = "All files|*.*" }) if (d.ShowDialog(this) == DialogResult.OK) foreach (var f in d.FileNames) AddFile(f); }));
+            fb.Controls.Add(mk("From the queue", (s, e) => { if (host != null) foreach (var f in host.QueueFiles()) AddFile(f); }));
+            fb.Controls.Add(mk("Remove", (s, e) => { foreach (var i in files.SelectedIndices.Cast<int>().OrderByDescending(x => x).ToList()) files.Items.RemoveAt(i); }));
+            filesBox.Controls.Add(files); filesBox.Controls.Add(fb);
+            files.AllowDrop = true;
+            files.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            files.DragDrop += (s, e) => { foreach (var f in (string[])e.Data.GetData(DataFormats.FileDrop)) AddFile(f); };
+            parms = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(0, Theme.S(6), Theme.S(8), 0) };
+            parms.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.S(175))); parms.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var runBar = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(52), BackColor = Theme.Bg, Padding = new Padding(0, Theme.S(8), 0, Theme.S(4)) };
+            bRun = new FlatBtn("Run") { Dock = DockStyle.Left, Width = Theme.S(150), Primary = true, Icon = "play" };
+            bCancel = new FlatBtn("Cancel") { Dock = DockStyle.Left, Width = Theme.S(110), Enabled = false };
+            bar = new GradientBar { Dock = DockStyle.Fill, Height = Theme.S(10) };
+            var barWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(12), Theme.S(13), 0, Theme.S(13)), BackColor = Theme.Bg };
+            barWrap.Controls.Add(bar);
+            bRun.Click += (s, e) => RunTool();
+            bCancel.Click += (s, e) => { cancel = true; Log("Cancelling…"); };
+            runBar.Controls.Add(barWrap); runBar.Controls.Add(bCancel); runBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = Theme.S(8), BackColor = Theme.Bg }); runBar.Controls.Add(bRun);
+            center.Controls.Add(parms); center.Controls.Add(runBar); center.Controls.Add(filesBox); center.Controls.Add(missing); center.Controls.Add(desc); center.Controls.Add(title);
+
+            var right = new Panel { Dock = DockStyle.Right, Width = Theme.S(340), BackColor = Theme.Panel, Padding = new Padding(Theme.S(10)) };
+            preview = new PictureBox { Dock = DockStyle.Top, Height = Theme.S(0), Visible = false, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
+            logBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
+            var outBox = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(170), BackColor = Theme.Panel, Padding = new Padding(0, Theme.S(8), 0, 0) };
+            outputs = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, HorizontalScrollbar = true };
+            outputs.DoubleClick += (s, e) => OpenOutput();
+            var ob = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Theme.S(40), BackColor = Theme.Panel, Padding = new Padding(0, Theme.S(6), 0, 0) };
+            Func<string, EventHandler, FlatBtn> mk2 = (t, h) => { var b = new FlatBtn(t) { Width = Theme.S(136), Height = Theme.S(30), Margin = new Padding(0, 0, Theme.S(4), 0) }; b.Click += h; return b; };
+            ob.Controls.Add(mk2("Open", (s, e) => OpenOutput()));
+            ob.Controls.Add(mk2("Show in folder", (s, e) => { var o = outputs.SelectedItem as string; if (o != null) try { Process.Start("explorer.exe", "/select,\"" + o + "\""); } catch { } }));
+            
+            outBox.Controls.Add(outputs); outBox.Controls.Add(ob);
+            outBox.Controls.Add(new Label { Text = "Results (double-click to open)", Dock = DockStyle.Top, Height = Theme.S(20), ForeColor = Theme.Muted });
+            right.Controls.Add(logBox); right.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.S(8), BackColor = Theme.Panel }); right.Controls.Add(preview); right.Controls.Add(outBox);
+
+            Controls.Add(center); Controls.Add(right); Controls.Add(toolList);
+            if (host != null) foreach (var f in host.QueueFiles().Take(1)) AddFile(f);
+            var first = tools.FirstOrDefault(t => selectTool != null && (t.Name == selectTool || t.No == selectTool)) ?? tools[0];
+            toolList.SelectedItem = first;
+            Log("FFmpeg Forge Lite" + " — Forge Toolbox: " + tools.Count + " tools. Choose a tool on the left, add files, set the options, Run.");
+        }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }
+        protected override void OnFormClosing(FormClosingEventArgs e) { if (busy) { cancel = true; e.Cancel = true; Log("Cancelling — close again when it has stopped."); } base.OnFormClosing(e); }
+
+        public void AddFile(string f) { if (!files.Items.Contains(f)) files.Items.Add(f); }
+
+        void DrawTool(object s, DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            var it = toolList.Items[e.Index];
+            var g = e.Graphics;
+            bool sel = (e.State & DrawItemState.Selected) != 0 && it is TTool;
+            using (var b = new SolidBrush(sel ? Theme.Selection : Theme.Side)) g.FillRectangle(b, e.Bounds);
+            if (it is string)
+                TextRenderer.DrawText(g, ((string)it).ToUpperInvariant(), Font, new Rectangle(e.Bounds.X + Theme.S(12), e.Bounds.Y + Theme.S(6), e.Bounds.Width, e.Bounds.Height), Theme.Cyan, TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            else
+            {
+                var t = (TTool)it;
+                TextRenderer.DrawText(g, t.No, Font, new Rectangle(e.Bounds.X + Theme.S(8), e.Bounds.Y, Theme.S(30), e.Bounds.Height), Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, t.Name, Font, new Rectangle(e.Bounds.X + Theme.S(44), e.Bounds.Y, e.Bounds.Width - Theme.S(44), e.Bounds.Height), sel ? Theme.Text : Color.FromArgb(214, 218, 226), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                if (sel) using (var b = new SolidBrush(Theme.Cyan)) g.FillRectangle(b, e.Bounds.X, e.Bounds.Y + 4, Theme.S(3), e.Bounds.Height - 8);
+            }
+        }
+
+        void Select(TTool t)
+        {
+            cur = t;
+            title.Text = t.Name;
+            desc.Text = t.Desc;
+            string m = t.Missing != null ? t.Missing() : null;
+            missing.Text = m ?? ""; missing.Visible = m != null;
+            bRun.Text = t.Open != null ? "Open…" : "Run";
+            parms.SuspendLayout();
+            while(parms.Controls.Count>0) parms.Controls[0].Dispose(); parms.RowStyles.Clear(); inputs.Clear();
+            int row = 0;
+            foreach (var p in t.P)
+            {
+                var lbl = new Label { Text = p.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Muted, AutoEllipsis = true };
+                Control c;
+                switch (p.Kind)
+                {
+                    case "choice":
+                        var cb = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Dock = DockStyle.Fill };
+                        cb.Items.AddRange(p.Choices); cb.SelectedIndex = Math.Min(p.DefI, p.Choices.Length - 1); c = cb; break;
+                    case "bool":
+                        c = new CheckBox { Text = "", Checked = p.DefB, Dock = DockStyle.Fill, ForeColor = Theme.Text }; break;
+                    case "text":
+                        c = new TextBox { Text = p.DefS, Dock = DockStyle.Fill, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle }; break;
+                    case "file":
+                    case "folder":
+                        var pn = new Panel { Dock = DockStyle.Fill, Height = Theme.S(28), BackColor = Theme.Bg };
+                        var tb = new TextBox { Dock = DockStyle.Fill, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Text = p.DefS };
+                        var bb = new FlatBtn("…") { Dock = DockStyle.Right, Width = Theme.S(40) };
+                        var pp = p;
+                        bb.Click += (s, e) =>
+                        {
+                            if (pp.Kind == "folder") { using (var d = new FolderBrowserDialog()) if (d.ShowDialog(this) == DialogResult.OK) tb.Text = d.SelectedPath; }
+                            else using (var d = new OpenFileDialog { Filter = pp.Filter ?? "All files|*.*" }) if (d.ShowDialog(this) == DialogResult.OK) tb.Text = d.FileName;
+                        };
+                        pn.Controls.Add(tb); pn.Controls.Add(bb); pn.Tag = tb; c = pn; break;
+                    default:
+                        c = new DarkNumeric { Minimum = (decimal)p.Min, Maximum = (decimal)p.Max, Value = (decimal)Math.Max(p.Min, Math.Min(p.Max, p.Def)), Increment = (decimal)p.Step, DecimalPlaces = p.Dec, Dock = DockStyle.Fill, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+                        break;
+                }
+                parms.RowStyles.Add(new RowStyle(SizeType.Absolute, Theme.S(34)));
+                parms.Controls.Add(lbl, 0, row); parms.Controls.Add(c, 1, row);
+                inputs[p.Key] = c; row++;
+            }
+            parms.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            parms.RowCount = row + 1;
+            parms.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg }, 0, row);
+            parms.ResumeLayout();
+        }
+
+        void Log(string s)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) { try { BeginInvoke((Action)(() => Log(s))); } catch { } return; }
+            if (logBox.TextLength > 120000) logBox.Text = logBox.Text.Substring(60000);
+            logBox.AppendText(s + Environment.NewLine);
+        }
+
+        void ShowImage(string png)
+        {
+            if (png == null || !File.Exists(png)) return;
+            try { BeginInvoke((Action)(() => { var old = preview.Image; try { preview.Image = Image.FromStream(new MemoryStream(File.ReadAllBytes(png))); } catch { } if (old != null) old.Dispose(); })); } catch { }
+        }
+
+        void OpenOutput() { var o = outputs.SelectedItem as string; if (o != null) try { Process.Start(o); } catch { } }
+
+        TCtx Ctx()
+        {
+            var c = new TCtx { Host = host, Log = Log, Image = ShowImage, Cancel = () => cancel };
+            c.Progress = p => { try { BeginInvoke((Action)(() => bar.Value = Math.Max(0, Math.Min(1, p)))); } catch { } };
+            foreach (var p in cur.P)
+            {
+                var ctl = inputs[p.Key];
+                if (ctl is ComboBox) c.V[p.Key] = ((ComboBox)ctl).SelectedIndex;
+                else if (ctl is CheckBox) c.V[p.Key] = ((CheckBox)ctl).Checked;
+                else if (ctl is NumericUpDown) c.V[p.Key] = (double)((NumericUpDown)ctl).Value;
+                else if (ctl is TextBox) c.V[p.Key] = ((TextBox)ctl).Text;
+                else if (ctl.Tag is TextBox) c.V[p.Key] = ((TextBox)ctl.Tag).Text.Trim();
+            }
+            c.Files = files.Items.Cast<string>().ToList();
+            return c;
+        }
+
+        void RunTool()
+        {
+            if (busy || cur == null) return;
+            var t = cur;
+            if (t.Open != null) { t.Open(this, host, files.SelectedItem as string ?? files.Items.Cast<string>().FirstOrDefault()); return; }
+            string m = t.Missing != null ? t.Missing() : null;
+            if (m != null) { Log(m); return; }
+            if (!File.Exists(Runner.FFmpeg) || !File.Exists(Runner.FFprobe)) { Log("FFmpeg was not found (main window > FFmpeg location…)."); return; }
+            var c = Ctx();
+            if (t.Input != "none" && c.Files.Count == 0) { Log("Add a file first (Add files…, From the queue, or drag files onto the list)."); return; }
+            busy = true; cancel = false; bRun.Enabled = false; bCancel.Enabled = true; bar.Value = 0;
+            Log("— " + t.Name);
+            var sw = Stopwatch.StartNew();
+            bool failed = false;
+            new Thread(() =>
+            {
+                try
+                {
+                    if (t.RunAll != null)
+                    {
+                        string o = t.RunAll(c);
+                        if (o != null) c.Outputs.Add(o);
+                    }
+                    else
+                    {
+                        int n = 0;
+                        foreach (var f in c.Files)
+                        {
+                            if (cancel) break;
+                            int k = n++;
+                            if (!File.Exists(f)) { failed = true; Log("Missing: " + f); continue; }
+                            Log(Path.GetFileName(f));
+                            var inner = c.Progress;
+                            var cc = c; var baseProg = c.Progress; int count = c.Files.Count;
+                            c.Progress = p => baseProg((k + Math.Max(0, Math.Min(1, p))) / count);
+                            string o = t.Run(c, f);
+                            c.Progress = baseProg;
+                            if (o != null) c.Outputs.Add(o);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { cancel = true; }
+                catch (Exception ex) { failed = true; Log("Error: " + ex.Message); }
+                double secs = sw.Elapsed.TotalSeconds;
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        busy = false; bRun.Enabled = true; bCancel.Enabled = false; bar.Value = cancel || failed ? 0 : 1;
+                        foreach (var o in c.Outputs.Distinct()) { if (!outputs.Items.Contains(o)) outputs.Items.Insert(0, o); Log("→ " + o); }
+                        Log(cancel ? "Cancelled." : failed ? "Failed; see log." : "Finished in " + secs.ToString("0.0") + " s.");
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        }
+    }
+
+
+    public static partial class Toolbox
+    {
+        static string Save(TCtx c,string path,string tag,string ext,string content)
+        {
+            Toolkit.CheckCancel(c.Cancel);
+            string dest=Fx.OutPath(path,tag,ext);
+            // CreateNew refuses overwriting even if another process races with OutPath.
+            using(var fs=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                using(var w=new StreamWriter(fs,new UTF8Encoding(false))) w.Write(content);
+            }
+            return dest;
+        }
+
+        static Job Video(string f)
+        {
+            var j=Fx.Info(f);
+            if(!j.Probed || !j.HasVideo || !(j.Duration>0)) throw new InvalidOperationException("Readable video and duration required.");
+            if(j.IsHdr || j.Is10Bit || j.PixFmt!="yuv420p") throw new InvalidOperationException("This visual analysis is currently calibrated for SDR 8-bit yuv420p.");
+            return j;
+        }
+        public static List<TTool> All()
+        {
+            var l=new List<TTool>();
+            const string C="Analyse";
+            l.Add(new TTool {Cat=C,No="1",Name="Detect black bars",Desc="Samples 12 points; reports a suggested crop only. Review it before applying.",Run=(c,f)=>{
+                var j=Video(f);int w,h,x,y;
+                if(!Toolkit.CropDetect(j,out w,out h,out x,out y,c.Cancel)){c.Log("No crop suggested.");return null;}
+                c.Log("crop="+w+":"+h+":"+x+":"+y);return null;
+            }});
+            l.Add(new TTool {Cat=C,No="2",Name="Detect scenes",Desc="FFmpeg scdet scene-change timestamps and scores in CSV. Threshold and minimum scene interval.",Run=(c,f)=>{
+                var j=Video(f);var sc=Toolkit.Scenes(f,c.N("thr"),c.N("gap"),c.Cancel,c.Progress);
+                var sb=new StringBuilder("scene,start,end,score\n");var starts=new List<double>{0};starts.AddRange(sc.Where(x=>x.Key>0&&x.Key<j.Duration).Select(x=>x.Key));
+                var scores=sc.Where(x=>x.Key>0&&x.Key<j.Duration).ToList();
+                for(int i=0;i<starts.Count;i++) {
+                    double a=starts[i],b=i+1<starts.Count?starts[i+1]:j.Duration;
+                    sb.Append((i+1)+","+Fx.Time(a)+","+Fx.Time(b)+","+(i==0?"":Fx.F(scores[i-1].Value))+"\n");
+                }
+                c.Log((starts.Count-1)+" scene changes");return Save(c,f,"scenes",".csv",sb.ToString());
+            }}.Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
+            l.Add(new TTool {Cat=C,No="4",Name="Detect silent passages",Desc="First audio stream: detect and export silence intervals. Does not modify the source.",Input="media",Run=(c,f)=>{
+                var sil=Toolkit.Silences(f,c.N("db"),c.N("dur"),c.Cancel,c.Progress);
+                var sb=new StringBuilder("start,end,duration\n");
+                foreach(var s in sil)sb.Append(Fx.Time(s.Key)+","+Fx.Time(s.Value)+","+Fx.F(s.Value-s.Key)+"\n");
+                c.Log(sil.Count+" silence intervals");return Save(c,f,"silences",".csv",sb.ToString());
+            }}.Add(TParam.Num("db","Threshold (dB)",-90,-10,-40)).Add(TParam.Num("dur","Minimum duration (s)",0.1,30,0.8,0.1,1)));
+            l.Add(new TTool {Cat="Metadata",No="C",Name="Export chapter list",Desc="Read chapter start, end and title without changing the source.",Input="media",Run=(c,f)=>{
+                var ch=Toolkit.ReadChapters(f);
+                var data=ch.Select(x=>(object)new Dictionary<string,object>{{"start",x.Start},{"end",x.End},{"title",x.Title}}).ToList();
+                c.Log(ch.Count+" chapters");return Save(c,f,"chapters",".json",MiniJson.Write(data,true));
+            }});
+            l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
+            return l;
+        }
+    }
+}
