@@ -61,7 +61,7 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'Color (stage16) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
           $in = Join-Path $root 'Source & (709).mkv'
-          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
           if ($LASTEXITCODE -ne 0) { throw 'Rec.709 fixture failed' }
           $code = @'
           using System;
@@ -82,7 +82,7 @@ jobs:
               [STAThread] static void Main(string[] args){
                   Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
                   string dir=args[1],src=Path.Combine(dir,"Source & (709).mkv");
-                  var j=Fx.Info(src);Check(j.Probed&&j.ColorSpace=="bt709"&&j.ColorRange=="tv","Fixture tags");
+                  var j=Fx.Info(src);Check(j.Probed&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709","Fixture tags: "+j.PixFmt+" "+j.ColorSpace+" "+j.ColorRange+" "+j.ColorPrimaries+" "+j.ColorTransfer);
                   var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),o=Path.Combine(dir,"grade.mkv");
                   string plain=Build(j,s,baseline);
                   s.Grade=new GradeSettings{Enabled=true};Check(Build(j,s,baseline)==plain,"Neutral grade changes command");

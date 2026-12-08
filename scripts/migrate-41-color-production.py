@@ -80,7 +80,7 @@ namespace FFmpegForge
             if(error!=null)return null;
             if(string.IsNullOrEmpty(chain)){error="Enabled non-neutral grade produced no filter chain.";return null;}
             // Restore 4:2:0 8-bit for the established encoder route (including FFV1).
-            return chain+",format=yuv420p";
+            return chain+",format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
         }
     }
 }
