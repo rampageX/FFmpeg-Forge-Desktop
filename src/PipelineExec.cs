@@ -67,7 +67,7 @@ namespace FFmpegForge
             {"aac","aac"},{"mp3","mp3"},{"opus","opus"},{"vorbis","vorbis"},{"flac","flac"},{"pcm16","pcm_s16le"},{"pcm24","pcm_s24le"},{"pcm16be","pcm_s16be"},{"alac","alac"},{"ac3","ac3"},{"eac3","eac3"},{"mp2","mp2"},{"wmav2","wmav2"},{"wavpack","wavpack"},{"tta","tta"}
         };
         static readonly Dictionary<string,string> AudioMuxers=new Dictionary<string,string>{
-            {"mp3","mp3"},{"m4a","ipod"},{"aac","adts"},{"wav","wav"},{"flac","flac"},{"ogg","ogg"},{"opus","opus"},{"wma","asf"},{"aiff","aiff"},{"ac3","ac3"},{"eac3","eac3"},{"mp2","mp2"},{"mka","matroska"},{"wv","wv"},{"tta","tta"},{"caf","caf"},{"au","au"},{"w64","w64"},{"oga","ogg"}
+            {"mp3","mp3"},{"m4a","ipod"},{"aac","adts"},{"wav","wav"},{"flac","flac"},{"ogg","ogg"},{"opus","opus"},{"wma","asf"},{"aiff","aiff"},{"ac3","ac3"},{"eac3","eac3"},{"mp2","mp2"},{"mka","matroska"},{"wv","wv"},{"tta","tta"},{"au","au"},{"w64","w64"},{"oga","ogg"}
         };
         static readonly Dictionary<string,string> VideoNames=new Dictionary<string,string>{
             {"h264","h264"},{"h265","hevc"},{"av1","av1"},{"vp9","vp9"},{"vp8","vp8"},{"mpeg4","mpeg4"},{"mpeg2","mpeg2video"},{"wmv2","wmv2"},{"theora","theora"}
