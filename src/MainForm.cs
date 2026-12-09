@@ -122,6 +122,8 @@ namespace FFmpegForge
         bool sessionSaveError;
         bool sessionRestoring;
         bool sessionConfigNeedsReview;
+        bool sessionRawNeedsReview;
+        Action sessionRefreshTracks, sessionRefreshCover;
         Font fUI, fSmall, fSection, fMono;
         ToolTip tips;
 
@@ -368,6 +370,7 @@ namespace FFmpegForge
             tips.SetToolTip(cbCover, "Thumbnail of the converted video: a frame of the result (at the time you choose) or your own picture.\n" +
                 "MP4 / M4V: cover art (attached picture). MKV: cover.jpg attachment (some players and Explorer add-ons show it).\n" +
                 "The video itself is not changed: the cover is added after the conversion, without re-encoding.");
+            sessionRefreshCover=coverRows;
             coverRows();
             cbSeqExport = Combo("Video file (the chosen format)", "Image sequence — PNG (lossless)", "Image sequence — JPEG (high quality)");
             // "PNG/JPG SEQUENCE": two exclusive ticks (none ticked = normal video file); cbSeqExport keeps the value
@@ -705,6 +708,7 @@ namespace FFmpegForge
             bClrTrack.Click += (s2, e2) => { extraTracks.Clear(); refreshTracks(); };
             chkKeepVideo.CheckedChanged += (s2, e2) => UpdateTracksInfo();
             cbExistingAudio.SelectedIndexChanged += (s2, e2) => UpdateTracksInfo();
+            sessionRefreshTracks=refreshTracks;
             refreshTracks();
             stack.Controls.Add(secTracks);
 
@@ -2290,6 +2294,10 @@ namespace FFmpegForge
                 if(MessageBox.Show(this,"A previous configuration could not be fully recovered or a format/codec became unavailable. Review the current settings before proceeding. Use the currently displayed settings?","Review conversion settings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 sessionConfigNeedsReview=false;
             }
+            if(sessionRawNeedsReview){
+                if(MessageBox.Show(this,"This session restored user-supplied FFmpeg filters, graph, extra inputs or command arguments. These may read or write files or open network protocols. Inspect the Filters and Destination settings and command preview before authorizing execution. Execute the currently displayed settings?","Review restored FFmpeg parameters",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                sessionRawNeedsReview=false;
+            }
             if (string.IsNullOrEmpty(Runner.FFmpeg)) { ChooseFFmpeg(); if (string.IsNullOrEmpty(Runner.FFmpeg)) return; }
             if (list.Items.Count > 0) ShowPage(0);     // follow the progress on the Files page
             if (list.Items.Count == 0) { AddFilesDialog(); if (list.Items.Count == 0) return; }
@@ -3860,19 +3868,24 @@ namespace FFmpegForge
             if(CurrentFormat==null||CurrentFormat.Dynamic)reasons.Add("dynamic or unavailable format");
             if(!Formats.VideoCodecs.Any(x=>x.Key==SessionComboValue(cbVCodec))||!Formats.AudioCodecsForVideo.Any(x=>x.Key==SessionComboValue(cbACodec)))reasons.Add("dynamic encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
-            if(filters.Count>0||txtGraph.Text.Length>0||txtExtraInputs.Text.Length>0||txtCustom.Text.Length>0)reasons.Add("filters or custom arguments");
-            if(extraTracks.Count>0||cbCover.SelectedIndex==2)reasons.Add("external tracks or cover");
             if(list.Items.Cast<ListViewItem>().Any(x=>((Job)x.Tag).AutoPilotRepair!=null))reasons.Add("source-bound repair");
             return String.Join("; ",reasons.ToArray());
         }
         Dictionary<string,string> CaptureSessionSettings()
         {
-            var d=new Dictionary<string,string>{{"schema","forge-conversion-2"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
+            var d=new Dictionary<string,string>{{"schema","forge-conversion-3"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
             d.Add("restoration",StudioRecovery.SaveRestore(liteRestore));
             d.Add("audio_lab",StudioRecovery.SaveAudio(liteAudio));
             for(int i=0;i<4;i++)d.Add("grade_"+(char)('a'+i),StudioRecovery.SaveGrade(liteGrades[i]));
             d.Add("grade_index",liteGradeCurrent.ToString(CultureInfo.InvariantCulture));
             d.Add("grade_enabled",liteGradeEnabled?"1":"0");
+            d.Add("filter_rows",AdvancedRecovery.SaveFilters(filters));
+            d.Add("filter_graph",txtGraph.Text);
+            d.Add("custom_args",txtCustom.Text);
+            d.Add("extra_input_text",txtExtraInputs.Text);
+            d.Add("extra_input_refs",AdvancedRecovery.SaveInputs(ExtraInputs()));
+            d.Add("extra_tracks",AdvancedRecovery.SaveTracks(extraTracks));
+            d.Add("cover_ref",AdvancedRecovery.SaveCover(coverPath));
             foreach(var entry in SessionControls()){
                 Control c=entry.Value;
                 string v=c is ComboBox?SessionComboValue((ComboBox)c):c is CheckBox?(((CheckBox)c).Checked?"1":"0"):c is NumericUpDown?((NumericUpDown)c).Value.ToString(CultureInfo.InvariantCulture):c is TrackBar?((TrackBar)c).Value.ToString(CultureInfo.InvariantCulture):c.Text;
@@ -3888,8 +3901,8 @@ namespace FFmpegForge
         {
             var controls=SessionControls();
             SessionRequire(d!=null&&d.ContainsKey("schema"),"Missing conversion configuration schema.");
-            bool old=d["schema"]=="forge-conversion-1";
-            SessionRequire((old||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
+            bool old=d["schema"]=="forge-conversion-1", advanced=d["schema"]=="forge-conversion-3";
+            SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);
             SessionRequire(SessionUnsupported()=="","Current unsupported advanced settings must be cleared or reviewed before restoring this configuration.");
             if(old)SessionRequire(!liteRestore.Enabled&&!liteAudio.Enabled&&!liteGradeEnabled,"Legacy configuration does not contain studio settings; review them manually.");
@@ -3914,6 +3927,21 @@ namespace FFmpegForge
                 SessionRequire(StudioRecovery.SaveRestore(recoveredRestore)==d["restoration"]&&StudioRecovery.SaveAudio(recoveredAudio)==d["audio_lab"],"Noncanonical studio settings.");
                 for(int i=0;i<4;i++)SessionRequire(StudioRecovery.SaveGrade(recoveredGrades[i])==d["grade_"+(char)('a'+i)],"Noncanonical grade or changed LUT.");
             }
+            List<FilterEntry> recoveredFilters=null;
+            List<ExtraTrack> recoveredTracks=null;
+            string recoveredGraph=null,recoveredArgs=null,recoveredInputs=null,recoveredCover=null;
+            if(advanced){
+                SessionRequire(new[]{"filter_rows","filter_graph","custom_args","extra_input_text","extra_input_refs","extra_tracks","cover_ref"}.All(d.ContainsKey),"Missing advanced configuration fields.");
+                recoveredFilters=AdvancedRecovery.LoadFilters(d["filter_rows"]);
+                recoveredGraph=AdvancedRecovery.RawText(d["filter_graph"]);
+                recoveredArgs=AdvancedRecovery.RawText(d["custom_args"]);
+                recoveredInputs=AdvancedRecovery.RawText(d["extra_input_text"]);
+                var paths=AdvancedRecovery.LoadInputs(d["extra_input_refs"]);
+                SessionRequire(recoveredInputs.Split(';').Select(x=>x.Trim().Trim('"')).Where(x=>x.Length>0).SequenceEqual(paths),"Extra input text and references disagree.");
+                recoveredTracks=AdvancedRecovery.LoadTracks(d["extra_tracks"]);
+                recoveredCover=AdvancedRecovery.LoadCover(d["cover_ref"]);
+                SessionRequire(AdvancedRecovery.SaveFilters(recoveredFilters)==d["filter_rows"]&&AdvancedRecovery.SaveInputs(paths)==d["extra_input_refs"]&&AdvancedRecovery.SaveTracks(recoveredTracks)==d["extra_tracks"]&&AdvancedRecovery.SaveCover(recoveredCover)==d["cover_ref"],"Noncanonical advanced configuration or changed resource.");
+            }else SessionRequire(filters.Count==0&&txtGraph.Text.Length==0&&txtCustom.Text.Length==0&&txtExtraInputs.Text.Length==0&&extraTracks.Count==0&&cbCover.SelectedIndex!=2&&String.IsNullOrEmpty(coverPath),"Legacy snapshot has no advanced configuration; review current settings manually.");
             MediaKind kind;
             SessionRequire(Enum.TryParse<MediaKind>(d["category"],out kind)&&(kind==MediaKind.Video||kind==MediaKind.Audio||kind==MediaKind.Image)&&kind.ToString()==d["category"],"Invalid category.");
             SessionRequire(Formats.Of(kind).Count(f=>!f.Dynamic&&f.Label==d["format"])==1,"Saved format is not available.");
@@ -3930,7 +3958,7 @@ namespace FFmpegForge
                     SessionRequire(idx>=0,"Unavailable option: "+entry.Key+" / "+value);
                     if(combo==cbVCodec)SessionRequire(Formats.VideoCodecs.Any(x=>x.Key==value),"Dynamic video encoder not supported by this schema.");
                     if(combo==cbACodec)SessionRequire(Formats.AudioCodecsForVideo.Any(x=>x.Key==value),"Dynamic audio encoder not supported by this schema.");
-                    if(combo==cbCover)SessionRequire(idx!=2,"External cover requires manual restoration.");
+                    if(combo==cbCover)SessionRequire(idx!=2||(advanced&&recoveredCover!=null),"External cover is missing or unavailable.");
                     // Codec indices can change during catalog discovery; resolve again on apply.
                     apply.Add(()=>{int i=SessionComboIndex(combo,value);SessionRequire(i>=0,"Option became unavailable.");combo.SelectedIndex=i;});
                 }else if(c is CheckBox){
@@ -3954,13 +3982,22 @@ namespace FFmpegForge
                 SetCategory(kind);
                 int f=SessionComboIndex(cbFormat,d["format"]);SessionRequire(f>=0,"Saved format became unavailable.");
                 cbFormat.SelectedIndex=f;
+                if(advanced)coverPath=recoveredCover;
                 foreach(var action in apply)action();
                 liteLoudnessTarget=loud;
                 if(!old){liteRestore=recoveredRestore;liteAudio=recoveredAudio;liteGrades=recoveredGrades;liteGradeCurrent=recoveredGradeIndex;liteGradeEnabled=recoveredGradeEnabled;}
+                if(advanced){
+                    filters.Clear();filters.AddRange(recoveredFilters);RefreshFilterList(-1);
+                    txtGraph.Text=recoveredGraph;txtCustom.Text=recoveredArgs;txtExtraInputs.Text=recoveredInputs;
+                    extraTracks.Clear();extraTracks.AddRange(recoveredTracks);
+                    if(sessionRefreshTracks!=null)sessionRefreshTracks();
+                    if(sessionRefreshCover!=null)sessionRefreshCover();
+                }
                 UpdateNavSummary();
             }finally{loadingSettings=before;}
             var actual=CaptureSessionSettings();
-            SessionRequire(d.All(kv=>(old&&kv.Key=="schema")||(actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value)),"Restored configuration differs from the saved values; review before using.");
+            SessionRequire(d.All(kv=>(!advanced&&kv.Key=="schema")||(actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value)),"Restored configuration differs from the saved values; review before using.");
+            sessionRawNeedsReview=advanced&&(filters.Count>0||txtGraph.Text.Length>0||txtCustom.Text.Length>0||txtExtraInputs.Text.Length>0);
         }
 
         // Only the real application entry point enables recovery; isolated designer/test
@@ -3972,7 +4009,7 @@ namespace FFmpegForge
                     sessionRecovery=new SessionRecovery(AppPaths.DataDir);
                     var saved=sessionRecovery.Load();
                     if(saved!=null){
-                        var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list and supported encoding configuration? Review all settings, especially overwrite and output paths. No jobs start automatically.\n\nYes: restore. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
+                        var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list and supported encoding configuration? Review all settings, especially overwrite, output paths and custom FFmpeg parameters. No jobs start automatically.\n\nYes: restore. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
                             "Recover previous session",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
                         if(choice==DialogResult.Cancel){sessionRecovery.Dispose();sessionRecovery=null;return;}
                         if(choice==DialogResult.Yes){
