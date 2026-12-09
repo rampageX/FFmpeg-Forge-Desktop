@@ -16,7 +16,7 @@ namespace FFmpegForge
         public string DeliveryMuxer,DeliveryVideo,DeliveryAudio,DeliveryLayout;
         public int DeliveryChannels,DeliveryRate,CopiedAudioCount;
         public string AllAudioCodec,AllAudioMuxer;
-        public string DeepPixel,DeepMatrix,DeepPrimaries,DeepTransfer,DeepRange,DeepCodec,DeepMuxer;
+        public string DeepPixel,DeepMatrix,DeepPrimaries,DeepTransfer,DeepRange,DeepCodec,DeepMuxer,DeepMaster,DeepLight;
         public int ProfessionalWidth,ProfessionalHeight,ProfessionalChannels,ProfessionalAudioRate;
         public long InputSize;
         public DateTime InputWriteTime;
@@ -522,7 +522,7 @@ namespace FFmpegForge
                 var inputInfo=new FileInfo(path);long originalSize=inputInfo.Length;DateTime originalWrite=inputInfo.LastWriteTimeUtc;
                 // Share evaluation for outputs with the same audio selection, including cache nodes.
                 // Different selections have different audio-channel conditions and filter admission.
-                var infos=new Dictionary<int,Info>();var evaluators=new Dictionary<int,Evaluator>();int count=0;bool deepChecked=false;
+                var infos=new Dictionary<int,Info>();var evaluators=new Dictionary<int,Evaluator>();int count=0;StaticHdr deep=null;
                 foreach(var n in outputs) {
                     Cancel(cancel);
                     int selection=n.Int("atrack",0);if(selection==0)selection=src.Int("atrack",0);
@@ -545,7 +545,8 @@ namespace FFmpegForge
                     Require(audioOnly||!i.AudioOnly&&!i.ExplicitAudio,"Audio-only input or explicit track selection requires audio-only output.");
                     if(i.Deep&&!audioOnly){
                         Require(!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||key=="nvh265"||key=="nvav1"||!i.Hdr&&key=="h264")&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&r.Cache==null&&!r.TimingChanged&&start==0&&Math.Abs(dur-i.Duration)<0.000001,"10-bit video requires full progressive source and native 10-bit MKV/MP4 encoder, without cache or timing changes.");
-                        if(!deepChecked){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);deepChecked=true;}
+                        if(deep==null){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");deep=VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);}
+                        Require(!deep.Any||i.Transfer=="smpte2084"&&(key=="ffv1"||key=="h265"),"Static HDR10 metadata preservation currently requires PQ FFV1 or software HEVC.");
                     }
                     if(copyAll)Require(!audioOnly&&fmt.Ext=="mkv"&&!pro&&delivery==null&&VideoKeys.Contains(key)&&n.Int("akbps",0)==0&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced,"Copy all audio requires ordinary MKV video output, full source, no audio bitrate, audio filters, cache or timing changes.");
                     if(encodeAll)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&(fmt.ACodec=="aac"||fmt.ACodec=="flac")&&(!FixedAudio(fmt.ACodec)||n.Int("akbps",0)==0)&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced&&i.Field=="progressive","Encode all audio requires full progressive MKV source and ordinary MKV/MP4 output without timing changes or cache; FLAC has no bitrate setting.");
@@ -580,6 +581,7 @@ namespace FFmpegForge
                         string va=CommandBuilder.VideoArgs(key,settings,fmt.Ext);
                         if(i.Deep){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                             va+=" -color_range "+i.Range+" -color_primaries "+i.Primaries+" -color_trc "+i.Transfer+" -colorspace "+i.Matrix+" -field_order progressive -fps_mode passthrough";
+                            if(deep.Any&&key=="h265")va+=" -x265-params "+Fx.Q("hdr10=1:repeat-headers=1"+(deep.Master==null?"":":master-display="+deep.Master)+(deep.Light==null?"":":max-cll="+deep.Light));
                         }
                         args+=" "+va;
                     }
@@ -605,7 +607,7 @@ namespace FFmpegForge
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
                         DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null,
-                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=i.Matrix,DeepPrimaries=i.Primaries,DeepTransfer=i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska"});
+                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=i.Matrix,DeepPrimaries=i.Primaries,DeepTransfer=i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly?deep.Master:null,DeepLight=i.Deep&&!audioOnly?deep.Light:null});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -669,40 +671,77 @@ namespace FFmpegForge
             Require(mux!="mp4"||defaults==1,"MP4 all-track encoding requires exactly one default audio track.");
             return args;
         }
-        // Check both coded stream metadata and decoded frame metadata. Do not silently
-        // discard mastering, CLL, HDR10+ or Dolby Vision data in the tag-only route.
-        static void VerifyDeep(string path,string demux,string pix,string matrix,string prim,string transfer,string range,string codec,Func<bool> cancel)
+        sealed class StaticHdr
+        {
+            public string Master,Light;
+            public bool Any {get{return Master!=null||Light!=null;}}
+            public StaticHdr Copy(){return new StaticHdr{Master=Master,Light=Light};}
+            public bool Same(StaticHdr other){return Master==other.Master&&Light==other.Light;}
+        }
+        // Normalize the exact rational values to the integer units of ST 2086/HEVC.
+        // Reject missing, out-of-range or nonrepresentable metadata, never round it.
+        static long HdrUnits(object o,string key,long scale,long maximum)
+        {
+            string raw=S(o,key);
+            string[] parts=raw.Split('/');
+            long num=0,den=1;
+            Require((parts.Length==1||parts.Length==2)&&long.TryParse(parts[0],System.Globalization.NumberStyles.None,Fx.IC,out num)&&num>=0&&num<=uint.MaxValue&&
+                (parts.Length==1||long.TryParse(parts[1],System.Globalization.NumberStyles.None,Fx.IC,out den)&&den>0&&den<=int.MaxValue),"Invalid HDR metadata value: "+key);
+            long scaled=num*scale;
+            Require(scaled%den==0&&scaled/den<=maximum,"HDR metadata cannot be preserved exactly: "+key);
+            return scaled/den;
+        }
+        static string HdrPair(object x,string key)
+        {
+            return "("+HdrUnits(x,key+"_x",50000,50000).ToString(Fx.IC)+","+HdrUnits(x,key+"_y",50000,50000).ToString(Fx.IC)+")";
+        }
+        static void ReadStaticHdr(object stream,StaticHdr hdr)
+        {
+            var data=ArrayAt(stream,"side_data_list");
+            if(data==null)return;
+            foreach(var x in data){
+                string type=S(x,"side_data_type");
+                if(type=="Mastering display metadata"){
+                    long min=HdrUnits(x,"min_luminance",10000,uint.MaxValue),max=HdrUnits(x,"max_luminance",10000,uint.MaxValue);
+                    Require(max>min,"Invalid HDR mastering luminance range.");
+                    string m="G"+HdrPair(x,"green")+"B"+HdrPair(x,"blue")+"R"+HdrPair(x,"red")+"WP"+HdrPair(x,"white_point")+"L("+max.ToString(Fx.IC)+","+min.ToString(Fx.IC)+")";
+                    Require(hdr.Master==null||hdr.Master==m,"Mastering display metadata changes within source/output.");
+                    hdr.Master=m;
+                }else if(type=="Content light level metadata"){
+                    long cll=HdrUnits(x,"max_content",1,65535),fall=HdrUnits(x,"max_average",1,65535);
+                    string light=cll.ToString(Fx.IC)+","+fall.ToString(Fx.IC);
+                    Require(hdr.Light==null||hdr.Light==light,"Content light level metadata changes within source/output.");
+                    hdr.Light=light;
+                }else Require(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message","10-bit side data requires a separately verified preservation route: "+type);
+            }
+        }
+        static StaticHdr VerifyDeep(string path,string demux,string pix,string matrix,string prim,string transfer,string range,string codec,Func<bool> cancel)
         {
             Cancel(cancel);
             string probe="-protocol_whitelist file -f "+demux+" -select_streams v:0 ";
-            var streamRoot=MiniJson.Parse(Fx.Probe(probe+"-show_streams -show_entries stream=codec_name,pix_fmt,color_space,color_primaries,color_transfer,color_range:stream_side_data=side_data_type -of json "+Fx.Q(path),30000));
+            const string fields="side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,white_point_x,white_point_y,min_luminance,max_luminance,max_content,max_average";
+            var streamRoot=MiniJson.Parse(Fx.Probe(probe+"-show_streams -show_entries stream=codec_name,pix_fmt,color_space,color_primaries,color_transfer,color_range:stream_side_data="+fields+" -of json "+Fx.Q(path),30000));
             var streams=ArrayAt(streamRoot,"streams");
             Require(streams!=null&&streams.Count==1,"Cannot verify 10-bit video stream.");
             string[] keys={"pix_fmt","color_space","color_primaries","color_transfer","color_range"};
             string[] expected={pix,matrix,prim,transfer,range};
             for(int k=0;k<keys.Length;k++)Require(S(streams[0],keys[k])==expected[k],"10-bit stream "+keys[k]+" mismatch.");
             if(codec!=null)Require(S(streams[0],"codec_name")==codec,"10-bit encoder codec mismatch.");
-            CheckDeepSideData(streams[0]);
+            var containerHdr=new StaticHdr();ReadStaticHdr(streams[0],containerHdr);
             // ffprobe's bounded capture refuses oversized results rather than skipping frames.
-            var frameRoot=MiniJson.Parse(Fx.Probe(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data=side_data_type -of json "+Fx.Q(path),120000));
+            var frameRoot=MiniJson.Parse(Fx.Probe(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data="+fields+" -of json "+Fx.Q(path),120000));
             var frames=ArrayAt(frameRoot,"frames");
             Require(frames!=null&&frames.Count>0,"Cannot verify decoded 10-bit frames.");
+            StaticHdr first=null;
             foreach(var frame in frames){
                 Cancel(cancel);
                 for(int k=0;k<keys.Length;k++)Require(S(frame,keys[k])==expected[k],"Decoded 10-bit frame "+keys[k]+" mismatch.");
                 Require(N(frame,"interlaced_frame")==0,"Interlaced 10-bit frames not yet verified.");
-                CheckDeepSideData(frame);
+                var effective=containerHdr.Copy();ReadStaticHdr(frame,effective);
+                if(first==null)first=effective;
+                else Require(first.Same(effective),"Static HDR metadata is missing or changes across decoded frames.");
             }
-            Cancel(cancel);
-        }
-        static void CheckDeepSideData(object stream)
-        {
-            var data=ArrayAt(stream,"side_data_list");
-            if(data==null)return;
-            foreach(var x in data){
-                string type=S(x,"side_data_type");
-                Require(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message","10-bit side data requires a separately verified preservation route: "+type);
-            }
+            Cancel(cancel);return first;
         }
         static void VerifyAllAudio(PipelineOutput p,string output,Func<bool> cancel)
         {
@@ -875,7 +914,7 @@ namespace FFmpegForge
                         VerifiedMkv.VerifyResumeAudioMetadata(p.Source,temp,p.CopiedAudioCount);
                         if(log!=null)log("Verified copied audio packets, timing and metadata: "+p.CopiedAudioCount+" track(s).");
                     }
-                    if(p.DeepPixel!=null){VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);if(log!=null)log("Verified native 10-bit stream and decoded frame color tags.");}
+                    if(p.DeepPixel!=null){var actual=VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);Require(actual.Master==p.DeepMaster&&actual.Light==p.DeepLight,"Static HDR mastering or content light metadata changed or disappeared.");if(log!=null)log("Verified native 10-bit stream, decoded frame color tags and static HDR metadata.");}
                     VerifyAllAudio(p,temp,cancel);
                     VerifyDelivery(p,temp,cancel);
                     VerifyProfessional(p,temp,cancel);
