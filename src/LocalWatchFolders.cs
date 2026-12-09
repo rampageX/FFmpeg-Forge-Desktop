@@ -34,7 +34,11 @@ namespace FFmpegForge
             new Profile("flac","Audio to FLAC",MediaKind.Audio,"flac",null,"flac"),
             new Profile("wav","Audio to PCM24 WAV",MediaKind.Audio,"wav",null,"pcm24"),
             new Profile("opus","Audio to Opus",MediaKind.Audio,"opus",null,"opus"),
-            new Profile("alac","Audio to ALAC M4A",MediaKind.Audio,"m4a",null,"alac")
+            new Profile("alac","Audio to ALAC M4A",MediaKind.Audio,"m4a",null,"alac"),
+            new Profile("png","Still image to PNG (lossless RGB)",MediaKind.Image,"png","png",null),
+            new Profile("jpg","Still image to JPEG (opaque)",MediaKind.Image,"jpg","mjpeg",null),
+            new Profile("webp","Still image to WebP (lossless RGB)",MediaKind.Image,"webp","libwebp",null),
+            new Profile("avif","Still image to AVIF (opaque)",MediaKind.Image,"avif","libaom-av1",null)
         };
         public static Profile Find(string key){return Profiles.FirstOrDefault(p=>p.Key==key);}
         public static string LocalDirectory(string path,bool create)
@@ -48,7 +52,7 @@ namespace FFmpegForge
                 if(!d.Exists){if(!create)throw new InvalidOperationException("Directory missing: "+d.FullName);Directory.CreateDirectory(d.FullName);d.Refresh();}
                 if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("Reparse point refused: "+d.FullName);
             }
-            return new DirectoryInfo(path).FullName.TrimEnd('\\');
+            return Path.GetPathRoot(path)==path?path:new DirectoryInfo(path).FullName.TrimEnd('\\');
         }
         public static string ConvertFile(string path,string directory,string key,Action<string> log,Func<bool> cancel)
         {
@@ -57,6 +61,7 @@ namespace FFmpegForge
             if(Formats.KindFromExt(path)!=p.Kind)throw new InvalidOperationException("Input type does not match the selected preset.");
             AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);AdvancedRecovery.RequireLocalResource(Runner.FFprobe);
             directory=LocalDirectory(directory,false);
+            if(p.Kind==MediaKind.Image)return ConvertImage(path,directory,p,log,cancel);
             var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
             int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"?f.VCodec=="h264":f.VCodec==p.Codec)));
             if(index<0)throw new InvalidOperationException("Quick preset format unavailable.");
@@ -69,6 +74,59 @@ namespace FFmpegForge
             if(plans.Count!=1)throw new InvalidOperationException("Expected one quick conversion output.");
             PipelineExec.Execute(plans,null,log,cancel);
             return plans[0].Destination;
+        }
+
+        static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
+            {"png","png_pipe"},{"jpg","jpeg_pipe"},{"jpeg","jpeg_pipe"},{"bmp","bmp_pipe"},{"tif","tiff_pipe"},{"tiff","tiff_pipe"},{"webp","webp_pipe"}
+        };
+        sealed class ImageInfo {public int Width,Height;public string Pixel,Codec;public bool Alpha;}
+        static ImageInfo ImageProbe(string path,string demuxer)
+        {
+            string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -count_frames -show_entries stream=codec_type,codec_name,width,height,pix_fmt,nb_read_frames -of json "+Fx.Q(path),30000);
+            var root=MiniJson.Parse(raw) as Dictionary<string,object>;object value;
+            var streams=root!=null&&root.TryGetValue("streams",out value)?value as List<object>:null;
+            if(streams==null||streams.Count!=1||MiniJson.Str(streams[0],"codec_type")!="video"||MiniJson.Num(streams[0],"nb_read_frames",0)!=1)
+                throw new InvalidOperationException("Quick image conversion requires exactly one decoded still frame and no other streams.");
+            string pixel=MiniJson.Str(streams[0],"pix_fmt");
+            var info=new ImageInfo{Width=(int)MiniJson.Num(streams[0],"width",0),Height=(int)MiniJson.Num(streams[0],"height",0),Pixel=pixel,Codec=MiniJson.Str(streams[0],"codec_name")};
+            info.Alpha=new[]{"rgba","bgra","argb","abgr","yuva420p","yuva422p","yuva444p","ya8","gbrap"}.Contains(pixel);
+            if(info.Width<1||info.Height<1||(long)info.Width*info.Height>33554432)
+                throw new InvalidOperationException("Quick image size is outside the supported range.");
+            return info;
+        }
+        static string ConvertImage(string path,string directory,Profile p,Action<string> log,Func<bool> cancel)
+        {
+            string demux;
+            if(!ImageDemuxers.TryGetValue(Formats.ExtOf(path),out demux))throw new InvalidOperationException("Quick image input supports PNG, JPEG, BMP, TIFF and static WebP.");
+            // The output must not discard transparency, high bit depth or a palette.
+            var stamp=new FileInfo(path);long bytes=stamp.Length;DateTime write=stamp.LastWriteTimeUtc;
+            if(cancel!=null&&cancel())throw new OperationCanceledException();
+            var src=ImageProbe(path,demux);
+            if(!new[]{"rgb24","bgr24","rgba","bgra","argb","abgr","gray","gray8","ya8","yuv420p","yuv422p","yuv444p","yuvj420p","yuvj422p","yuvj444p","yuva420p","yuva422p","yuva444p","gbrp","gbrap"}.Contains(src.Pixel))
+                throw new InvalidOperationException("Quick image requires supported 8-bit pixels; indexed or higher-bit-depth input is refused.");
+            if(src.Alpha&&(p.Key=="jpg"||p.Key=="avif"))throw new InvalidOperationException("Selected quick image preset cannot retain alpha.");
+            string target=Path.Combine(directory,Path.GetFileNameWithoutExtension(path)+" (quick "+p.Key+")."+p.Ext);
+            if(File.Exists(target)||Directory.Exists(target))throw new InvalidOperationException("Output exists: "+target);
+            string temp=Path.Combine(directory,".forge-"+Guid.NewGuid().ToString("N")+"."+p.Ext);
+            string encoder,outputDemux,expected;
+            switch(p.Key){
+                case "png":encoder="-c:v png -compression_level 9 -pix_fmt "+(src.Alpha?"rgba":"rgb24")+" -f image2 -update 1";outputDemux="png_pipe";expected="png";break;
+                case "jpg":encoder="-c:v mjpeg -q:v 2 -pix_fmt yuvj444p -f image2 -update 1";outputDemux="jpeg_pipe";expected="mjpeg";break;
+                case "webp":encoder="-c:v libwebp -lossless 1 -quality 100 -compression_level 6 -pix_fmt bgra -f webp";outputDemux="webp_pipe";expected="webp";break;
+                case "avif":encoder="-c:v libaom-av1 -still-picture 1 -cpu-used 6 -crf 12 -pix_fmt yuv444p -f avif";outputDemux="mov";expected="av1";break;
+                default:throw new InvalidOperationException("Unknown quick image encoder.");
+            }
+            try{
+                string error;
+                int rc=Fx.Run("-protocol_whitelist file -f "+demux+" -i "+Fx.Q(path)+" -map 0:v:0 -frames:v 1 -an -sn -dn "+encoder+" "+Fx.Q(temp),1,null,log,cancel,out error);
+                if(cancel!=null&&cancel())throw new OperationCanceledException();
+                if(rc!=0||!File.Exists(temp))throw new InvalidOperationException("Quick image encoding failed: "+error);
+                var result=ImageProbe(temp,outputDemux);
+                if(result.Codec!=expected||result.Width!=src.Width||result.Height!=src.Height||src.Alpha&&!result.Alpha)throw new InvalidOperationException("Quick image output failed codec, size or alpha verification.");
+                stamp.Refresh();if(!stamp.Exists||stamp.Length!=bytes||stamp.LastWriteTimeUtc!=write)throw new InvalidOperationException("Source changed while encoding.");
+                LocalDirectory(directory,false);File.Move(temp,target);
+                return target;
+            }finally{if(File.Exists(temp))File.Delete(temp);}
         }
     }
 
@@ -126,6 +184,7 @@ namespace FFmpegForge
         readonly List<KeyValuePair<LocalWatchRule,LocalWatchScan>> scans=new List<KeyValuePair<LocalWatchRule,LocalWatchScan>>();
         readonly List<LocalWatchRule> rules=new List<LocalWatchRule>();
         volatile bool stop;
+        volatile bool cancelCurrent;
         volatile bool busy;
         public bool Busy{get{return busy;}}
         public LocalWatchRule[] Rules{get{return rules.Select(Clone).ToArray();}}
@@ -190,14 +249,15 @@ namespace FFmpegForge
         public void Start(string file,string destination,string preset)
         {
             if(stop||busy||!allowed())throw new InvalidOperationException("Another conversion is running.");
-            busy=true;
+            cancelCurrent=false;busy=true;
             new Thread(()=>{
-                try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop));}
+                try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop||cancelCurrent));}
                 catch(OperationCanceledException){log("Local quick conversion cancelled.");}
                 catch(Exception ex){log("Local quick conversion failed: "+ex.Message);}
                 finally{busy=false;}
             }){IsBackground=true,Name="Forge local quick conversion"}.Start();
         }
+        public void Cancel(){if(busy)cancelCurrent=true;}
         public void Dispose(){stop=true;timer.Stop();timer.Dispose();}
     }
     public sealed class LocalWatchForm:Form
@@ -217,7 +277,7 @@ namespace FFmpegForge
             AddButton(top,"Convert file…",145,()=>Quick());
             AddButton(top,"Add watch…",125,()=>Add());
             var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
-            AddButton(bottom,"Enable / disable",150,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Close",100,()=>Close());
+            AddButton(bottom,"Enable / disable",150,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Cancel task",115,()=>{service.Cancel();status.Text="Cancellation requested.";});AddButton(bottom,"Close",100,()=>Close());
             status=new Label{Dock=DockStyle.Bottom,Height=Theme.S(64),Padding=new Padding(Theme.S(8)),ForeColor=Theme.Muted,Text="New stable files only; no overwrite or encoder fallback. Existing files are skipped when a watch rule starts. The main log reports results."};
             list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,HorizontalScrollbar=true};
             Controls.Add(list);Controls.Add(status);Controls.Add(bottom);Controls.Add(top);RefreshRules();

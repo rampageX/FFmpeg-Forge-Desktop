@@ -34,6 +34,18 @@ class LocalWatchSmoke
             try{service.Configure(new[]{new LocalWatchRule{Folder=input,Destination=input,Preset="mkv",Enabled=true}});throw new Exception("Loop accepted");}catch(InvalidOperationException){}
         }
         using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))Check(service.Rules.Length==1&&service.Rules[0].Enabled,"Reload rules");
+        string opaque=Path.Combine(root,"Opaque & (image).png"),alpha=Path.Combine(root,"Alpha.png");
+        Check(Fx.Run("-f lavfi -i testsrc2=size=160x144:rate=1 -frames:v 1 -c:v png -pix_fmt rgb24 -f image2 -update 1 "+Fx.Q(opaque),1,null,null,()=>false,out err)==0,"Opaque image fixture: "+err);
+        Check(Fx.Run("-f lavfi -i "+Fx.Q("color=red@0.5:size=160x144:rate=1,format=rgba")+" -frames:v 1 -c:v png -pix_fmt rgba -f image2 -update 1 "+Fx.Q(alpha),1,null,null,()=>false,out err)==0,"Alpha fixture: "+err);
+        foreach(string kind in new[]{"png","jpg","webp","avif"})Check(File.Exists(LocalQuickConvert.ConvertFile(opaque,output,kind,Console.WriteLine,()=>false)),"Quick image missing "+kind);
+        foreach(string kind in new[]{"png","webp"}){
+            string converted=LocalQuickConvert.ConvertFile(alpha,output,kind,Console.WriteLine,()=>false);
+            string arg="-map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt rgba -f hash -hash sha256 -";
+            string sourceHash=Fx.Capture("-loglevel error -i "+Fx.Q(alpha)+" "+arg).Trim();
+            Check(sourceHash.StartsWith("SHA256=")&&sourceHash==Fx.Capture("-loglevel error -i "+Fx.Q(converted)+" "+arg).Trim(),"Alpha image pixels changed: "+kind);
+        }
+        try{LocalQuickConvert.ConvertFile(alpha,output,"jpg",null,()=>false);throw new Exception("Alpha dropped");}catch(InvalidOperationException){}
+        Console.WriteLine("PASS: four still-image presets, native RGBA PNG/WebP pixel hashes, alpha refusal");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }
 }

@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - local quick conversion and watch folders
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/LocalWatchFolders.cs', 'src/MainForm.cs', 'tests/LocalWatchSmoke.cs', '.github/workflows/migrate-41-local-watch.yml']
+    paths: ['src/LocalWatchFolders.cs', 'src/MainForm.cs', 'tests/LocalWatchSmoke.cs', 'tests/PipelineCacheProcessSmoke.cs', 'src/CacheStore.cs', '.github/workflows/migrate-41-local-watch.yml']
   workflow_dispatch:
 
 permissions:
@@ -63,3 +63,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Watch smoke compilation failed' }
           & $exe $ff.FullName $sandbox
           if ($LASTEXITCODE -ne 0) { throw 'Watch smoke failed' }
+      - name: Independent process persistent Pipeline cache
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'Watch folder tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'PipelineCacheProcessSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/PipelineCacheProcessSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Cache process smoke compilation failed' }
+          $isolated = Join-Path $sandbox 'process-cache'
+          New-Item -ItemType Directory -Force $isolated | Out-Null
+          $env:TEMP = $isolated
+          $env:TMP = $isolated
+          & $exe $ff.FullName $sandbox first
+          if ($LASTEXITCODE -ne 0) { throw 'First process failed' }
+          & $exe $ff.FullName $sandbox second
+          if ($LASTEXITCODE -ne 0) { throw 'Second process failed' }
