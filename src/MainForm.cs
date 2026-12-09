@@ -132,6 +132,9 @@ namespace FFmpegForge
         const string StQueued = "Queued", StConverting = "Converting…", StDone = "Done", StError = "Error", StCancelled = "Cancelled";
 
         LocalWatchFolders localWatch;
+        LocalHardwareMonitor hardwareMonitor;
+        System.Windows.Forms.Timer hardwareTimer;
+        Label hardwareLabel;
         public MainForm()
         {
             using (var g = CreateGraphics()) Theme.Scale = g.DpiX / 96f;
@@ -162,7 +165,13 @@ namespace FFmpegForge
             DragEnter += OnDragEnter; DragDrop += OnDragDrop; DragLeave += (s, e) => { dropHint.Highlight = false; dropHint.Invalidate(); };
             FormClosing += OnClosing;
             Shown += (s, e) => {InitFFmpeg();localWatch=new LocalWatchFolders(Path.Combine(AppPaths.DataDir,"watchfolders-lite.tsv"),()=>!running,x=>UI(()=>Log(x,Theme.Muted)),()=>!Application.OpenForms.Cast<Form>().Any(f=>f.Modal));};
-            FormClosed += (s,e)=>{if(localWatch!=null)localWatch.Dispose();};
+            Shown+=(s,e)=>{
+                hardwareMonitor=new LocalHardwareMonitor();
+                hardwareTimer=new System.Windows.Forms.Timer{Interval=1500};
+                hardwareTimer.Tick+=(sender,ev)=>{var sample=hardwareMonitor.Current;hardwareLabel.Text=sample.Text;tips.SetToolTip(hardwareLabel,sample.Details);};
+                hardwareTimer.Start();
+            };
+            FormClosed += (s,e)=>{if(localWatch!=null)localWatch.Dispose();if(hardwareTimer!=null){hardwareTimer.Stop();hardwareTimer.Dispose();}if(hardwareMonitor!=null)hardwareMonitor.Dispose();};
         }
 
         // =====================================================================
@@ -837,10 +846,11 @@ namespace FFmpegForge
             btnOpenOut.Click += (s, e) => OpenOutputFolder();
             foreach (var b in new[] { btnConvert, btnCancel, btnOpenOut }) { b.Margin = new Padding(Theme.S(18), b == btnConvert ? 0 : Theme.S(2), 0, 0); fRight.Controls.Add(b); }
             var fLeft = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Padding = new Padding(0, Theme.S(2), Theme.S(24), 0) };
-            statusLbl = new DotLabel { Dock = DockStyle.Top, Height = Theme.S(30), ForeColor = Theme.Text, BackColor = Theme.Side, Text = "Ready.", Font = new Font("Segoe UI", 10.5f) };
-            var barGap = new Panel { Dock = DockStyle.Top, Height = Theme.S(10), BackColor = Theme.Side };
+            statusLbl = new DotLabel { Dock = DockStyle.Top, Height = Theme.S(24), ForeColor = Theme.Text, BackColor = Theme.Side, Text = "Ready.", Font = new Font("Segoe UI", 10.5f) };
+            hardwareLabel=new Label{Dock=DockStyle.Top,Height=Theme.S(20),AutoEllipsis=true,ForeColor=Theme.Muted,BackColor=Theme.Side,Font=fSmall,Text="Hardware readings pending"};
+            var barGap = new Panel { Dock = DockStyle.Top, Height = Theme.S(4), BackColor = Theme.Side };
             overall = new GradientBar { Dock = DockStyle.Top, Height = Theme.S(8) };
-            fLeft.Controls.Add(overall); fLeft.Controls.Add(barGap); fLeft.Controls.Add(statusLbl);
+            fLeft.Controls.Add(overall); fLeft.Controls.Add(barGap); fLeft.Controls.Add(hardwareLabel); fLeft.Controls.Add(statusLbl);
             footer.Controls.Add(fLeft); footer.Controls.Add(fRight);
             fLeft.BringToFront();
 
