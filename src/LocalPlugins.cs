@@ -210,7 +210,10 @@ namespace FFmpegForge
             Need(inventory.TryGetValue("streams",out streams)&&streams is List<object>&&inventory.TryGetValue("chapters",out chapters)&&chapters is List<object>,"Invalid source inventory.");
             var ss=(List<object>)streams;
             Need(ss.Count(x=>MiniJson.Str(x,"codec_type")=="video")==1&&ss.All(x=>new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))&&((List<object>)chapters).Count==0,"Only one video, optional audio and no other streams/chapters are admitted.");
-            var j=Fx.Info(source);Need(j.Probed&&j.HasVideo&&!j.IsHdr&&!j.Is10Bit&&!j.IsInterlaced&&j.PixFmt=="yuv420p"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.Duration>0,"Tagged limited-range progressive Rec.709 SDR 8-bit MKV required.");
+            var video=ss.Single(x=>MiniJson.Str(x,"codec_type")=="video");
+            foreach(var tag in new[]{new[]{"pix_fmt","yuv420p"},new[]{"field_order","progressive"},new[]{"color_primaries","bt709"},new[]{"color_transfer","bt709"},new[]{"color_space","bt709"},new[]{"color_range","tv"}})
+                Need(MiniJson.Str(video,tag[0])==tag[1],"Plugin requires "+tag[0]+"="+tag[1]+"; found "+(MiniJson.Str(video,tag[0])??"unmarked")+".");
+            var j=Fx.Info(source);Need(j.Probed&&j.HasVideo&&j.Width>0&&j.Height>0&&j.Duration>0,"Plugin source probe failed.");
             string dir=Folder(Path.GetDirectoryName(source),false);
             string output=Fx.OutPath(source,"plugin",".mkv",dir),tmp=Path.Combine(dir,".forge-plugin-"+Guid.NewGuid().ToString("N")+".mkv");
             bool owned=false;var stamp=new FileInfo(source);long size=stamp.Length;DateTime write=stamp.LastWriteTimeUtc;
