@@ -45,7 +45,7 @@ namespace FFmpegForge
 
         public static void Reset()
         {
-            if (Dir == null) Dir = Path.Combine(Path.GetTempPath(), "FFmpegForge-preview-" + System.Diagnostics.Process.GetCurrentProcess().Id);
+            if (Dir == null) Dir = CacheStore.TempDir("live-preview");
             try { Directory.CreateDirectory(Dir); } catch { }
             foreach (var f in new[] { Before, After }) try { if (File.Exists(f)) File.Delete(f); } catch { }
         }
