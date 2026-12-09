@@ -635,9 +635,9 @@ public static class SessionRecoverySmoke
                 }
                 Check(diff/n<12,"Plugin output did not match flipped picture.");
             }
-            string audio1=Fx.Capture("-i "+Fx.Q(input)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
-            string audio2=Fx.Capture("-i "+Fx.Q(output)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
-            Check(audio1.Trim()==audio2.Trim(),"Plugin audio payload differs.");
+            string audio1=Fx.Capture("-loglevel error -i "+Fx.Q(input)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
+            string audio2=Fx.Capture("-loglevel error -i "+Fx.Q(output)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
+            Check(audio1.Trim().StartsWith("SHA256=")&&audio1.Trim()==audio2.Trim(),"Plugin audio payload differs: "+audio1.Trim()+" / "+audio2.Trim());
             string vintage=LocalPlugins.Export(example,LocalPlugins.Defaults(example),input);
             Check(File.Exists(vintage)&&Fx.Info(vintage).VideoCodec=="ffv1","Vintage plugin output missing.");
             LocalPlugins.Enable(lib,flip,false);
