@@ -55,7 +55,7 @@ jobs:
           if (-not $ff) { throw 'FFmpeg fixture missing' }
           $root = Join-Path $env:RUNNER_TEMP 'Benchmark (stage51) & 100% tests'
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:exe /out:dist/BenchmarkSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll tests/BenchmarkSmoke.cs
+          & $csc /nologo /target:exe /out:dist/BenchmarkSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\BenchmarkSmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'Benchmark smoke compile failed'}
           & dist/BenchmarkSmoke.exe $ff.FullName $root
           if($LASTEXITCODE -ne 0){throw 'Benchmark smoke failed'}
