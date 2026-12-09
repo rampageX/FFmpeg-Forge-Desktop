@@ -332,6 +332,53 @@ public static class SessionRecoverySmoke
         File.Delete(file);
         Console.WriteLine("PASS: source-bound AutoPilot project/autosave persistence, original fingerprint, queue isolation, review and fail-closed production revalidation");
     }
+    static void SourceTrimConfiguration(MainForm f,string root)
+    {
+        var baseline=Capture(f);
+        string source=Path.Combine(root,"Timeline & 中文.mkv"),other=Path.Combine(root,"Timeline other.mkv");
+        File.WriteAllText(source,"source fixture");File.WriteAllText(other,"other fixture");
+        var j=new Job{Path=source,Probed=true,Kind=MediaKind.Video,HasVideo=true,Duration=10,FpsNum=25,FpsDen=1};
+        var k=new Job{Path=other,Probed=true,Kind=MediaKind.Video,HasVideo=true,Duration=10};
+        j.TimelineTrim=SourceTrim.Create(j,1.24,3.6);
+        var shared=new ConvSettings{Format=Formats.All.First(x=>x.Ext=="mkv"&&x.Kind==MediaKind.Video),VCodec="h264",TrimStart=0.5,TrimEnd=8};
+        string error;
+        var effective=SourceTrim.ForJob(j,shared,out error);
+        Check(effective!=null&&effective.TrimStart==1.24&&effective.TrimEnd==3.6,"Trim override failed: "+error);
+        var unaffected=SourceTrim.ForJob(k,shared,out error);
+        Check(unaffected.TrimStart==0.5&&unaffected.TrimEnd==8&&shared.TrimStart==0.5,"Trim leaked across files.");
+        j.TimelineTrim=SourceTrim.Create(j,-1,3.6);
+        effective=SourceTrim.ForJob(j,shared,out error);
+        Check(effective!=null&&effective.TrimStart==0.5&&effective.TrimEnd==3.6,"Unset boundary did not inherit global.");
+        shared.TrimStart=4;
+        Check(SourceTrim.ForJob(j,shared,out error)==null,"Conflicting global trim admitted.");
+        shared.TrimStart=0.5;
+        j.TimelineTrim=SourceTrim.Create(j,1.24,3.6);
+        Reject(()=>SourceTrim.Create(j,3,2));Reject(()=>SourceTrim.Create(j,0,11));Reject(()=>SourceTrim.Create(j,Double.NaN,3));
+        shared.SmartResume=true;Check(SourceTrim.ForJob(j,shared,out error)==null,"Resume trim admitted.");shared.SmartResume=false;
+        shared.VCodec="copy";Check(SourceTrim.ForJob(j,shared,out error)==null,"Stream copy trim admitted.");shared.VCodec="h264";
+        var view=(ListView)Field(f,"list");
+        view.Items.Clear();f.AddFromCommandLine(new[]{source,other});
+        ((Job)view.Items[0].Tag).TimelineTrim=j.TimelineTrim;
+        var snapshot=(SessionRecovery.Snapshot)Invoke(f,"CurrentSessionSnapshot");
+        Check(snapshot.JobTrims.Count==1&&snapshot.JobTrims[source]==j.TimelineTrim.Serialize(),"Timeline snapshot missing.");
+        string project=Path.Combine(root,"Timeline project.forgeproj");
+        SessionRecovery.SaveProject(project,snapshot,false);
+        var loaded=SessionRecovery.OpenProject(project);
+        Check(loaded.JobTrims[source]==snapshot.JobTrims[source],"Timeline persistence mismatch.");
+        Invoke(f,"ApplyProjectSnapshot",loaded);
+        Check(((Job)view.Items[0].Tag).TimelineTrim.In==1.24&&((Job)view.Items[1].Tag).TimelineTrim==null,"Timeline restore isolation.");
+        using(var recovery=new SessionRecovery(root)){
+            recovery.Save(snapshot);Check(recovery.Load().JobTrims[source]==snapshot.JobTrims[source],"Autosave timeline lost.");
+            Reject(()=>recovery.Save(new SessionRecovery.Snapshot{Files=new[]{other},Settings=baseline,JobTrims=snapshot.JobTrims}));
+            recovery.Discard();
+        }
+        File.AppendAllText(source,"changed");
+        Check(SourceTrim.ForJob(j,shared,out error)==null,"Changed source admitted.");
+        Reject(()=>Invoke(f,"ApplyProjectSnapshot",loaded));
+        Check(Queue(f).SequenceEqual(new[]{source,other}),"Failed restore changed queue.");
+        view.Items.Clear();Restore(f,baseline);File.Delete(project);
+        Console.WriteLine("PASS: per-source In/Out override and inheritance, duration and conflict gates, project/autosave isolation and changed-source refusal");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -356,7 +403,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
