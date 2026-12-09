@@ -4062,7 +4062,7 @@ namespace FFmpegForge
             SessionRequire(before.Settings["unsupported"]=="","Clear unsupported current options before opening a project: "+before.Settings["unsupported"]);
             bool rawBefore=sessionRawNeedsReview,reviewBefore=sessionConfigNeedsReview;
             var previous=list.Items.Cast<ListViewItem>().ToArray();
-            int progressBefore=overall.Value;
+            double progressBefore=overall.Value;
             string statusBefore=statusLbl.Text;
             bool wasRestoring=sessionRestoring;
             sessionRestoring=true;
