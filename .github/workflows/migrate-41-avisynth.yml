@@ -81,7 +81,7 @@ jobs:
           $plugin='ffms2-5.0-msvc.7z'
           gh release download 5.0 -R FFMS/ffms2 -p $plugin -D $root
           if($LASTEXITCODE -ne 0){throw 'FFMS2 CI fixture download failed'}
-          Write-Host "FFMS2 official release fixture digest: $((Get-FileHash (Join-Path $root $plugin) -Algorithm SHA256).Hash.ToLowerInvariant())"
+          if ((Get-FileHash (Join-Path $root $plugin) -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e867a3df7262865107df40f230f5b8e1455905eba9b8852e6f35b1227537caeb') { throw 'Pinned FFMS2 fixture digest mismatch' }
           7z x -y "-o$root/ffms" (Join-Path $root $plugin) | Select-Object -Last 4
           if($LASTEXITCODE -ne 0){throw 'FFMS2 extraction failed'}
           $plugins=@(Find-X64Dll (Join-Path $root 'ffms') 'ffms2.dll')

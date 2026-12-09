@@ -18,11 +18,11 @@ class AviSynthSmoke
         string root=args[1],src=Path.Combine(root,"Source & (avs).mkv"),err,refv=Path.Combine(root,"Reference.mkv");
         Directory.CreateDirectory(root);
         Check(Fx.Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=4 -f lavfi -i sine=frequency=1000:sample_rate=48000:duration=4 -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a pcm_s16le -ac 2 -shortest "+Fx.Q(src),4,null,null,()=>false,out err)==0,"Source: "+err);
-        Check(LocalAviSynth.Prepare(src,"FlipHorizontal()",2,root).Contains("FFVideoSource(\""+src.Replace('\\','/')+"\")"),"Explicit source loader");
+        Check(LocalAviSynth.Prepare(src,"FlipHorizontal()",2,root).Contains("FFVideoSource(\""+src.Replace('\\','/')+"\", cache=false)"),"Explicit source loader");
         Reject(()=>LocalAviSynth.Prepare(src,"FlipHorizontal()",0,root));
         Reject(()=>LocalAviSynth.Prepare(src,"FFVideoSource(\"%SOURCE%\")",2,root));
         // Real AviSynth runtime; the test supplies a local FFMS2 DLL explicitly.
-        string code="LoadPlugin(\""+args[2].Replace('\\','/')+"\")\nFFVideoSource(\"%SOURCE%\")\nFlipHorizontal()\n";
+        string code="LoadPlugin(\""+args[2].Replace('\\','/')+"\")\nFFVideoSource(\"%SOURCE%\", cache=false)\nFlipHorizontal()\n";
         var p=Graph(code," (avs)",0);
         Reject(()=>PipelineExec.Plan(p,new[]{src},root,Console.WriteLine,()=>false));
         var plan=PipelineExec.Plan(p,new[]{src},root,Console.WriteLine,()=>false,null,true);
@@ -34,7 +34,7 @@ class AviSynthSmoke
         var bad=Graph(code+"Trim(0,1)\n"," (bad avs)",0);
         var bp=PipelineExec.Plan(bad,new[]{src},root,Console.WriteLine,()=>false,null,true);
         Reject(()=>PipelineExec.Execute(bp,null,Console.WriteLine,()=>false));
-        Check(!File.Exists(bp[0].Destination)&&!File.Exists(bp[0].Cache.Path)&&!File.Exists(plan[0].Cache.Path),"Script temporary output leak");
+        Check(!File.Exists(bp[0].Destination)&&!File.Exists(bp[0].Cache.Path)&&!File.Exists(plan[0].Cache.Path)&&!Directory.GetFiles(root,"*.ffindex").Any(),"Script temporary output or source index leak");
         Console.WriteLine("PASS: actual AviSynth+ FFMS2 source, pixel-identical horizontal flip, original audio, trust and changed frame count refusal");
     }
 }

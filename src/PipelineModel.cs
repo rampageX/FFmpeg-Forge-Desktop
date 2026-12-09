@@ -229,7 +229,7 @@ namespace FFmpegForge
                 var py=T("python","Python node","Code",CCode,"Trusted local NumPy RGB per-frame process(frame,t,index,params). Choose a local Python with NumPy; no AI runtime or downloads. Same size/rate, SDR 8-bit.");
                 py.Engine=true;py.Add(new TParam{Key="code",Label="Code",Kind="code",DefS="def process(frame, t, index, params):\n    return frame\n"}).Add(TParam.Text("params","Parameters (key=value; …)","strength=0.5")).Add(TParam.File("runtime","Local Python","Python|python.exe;python3.exe"));
                 var avs=T("avisynth","AviSynth+ script","Code",CCode,"Trusted local AviSynth+ code through FFmpeg. Use %SOURCE% or one explicit installed source plugin. Retain native 8-bit YUV420 size/rate; original audio copied; no fallback or automatic install.");
-                avs.Engine=true;avs.Add(TParam.Pick("loader","Source loader",0,"Script owns %SOURCE%","LWLibavVideoSource","FFVideoSource","DirectShowSource")).Add(TParam.Folder("folder","Local working folder (optional)")).Add(new TParam{Key="code",Label="Script",Kind="code",DefS="FFVideoSource(\"%SOURCE%\")\n"});
+                avs.Engine=true;avs.Add(TParam.Pick("loader","Source loader",0,"Script owns %SOURCE%","LWLibavVideoSource","FFVideoSource","DirectShowSource")).Add(TParam.Folder("folder","Local working folder (optional)")).Add(new TParam{Key="code",Label="Script",Kind="code",DefS="FFVideoSource(\"%SOURCE%\", cache=false)\n"});
                 // outputs
                 var o = T("output", "Encoder / output", "Output", COut, "Encodes the result (FFmpeg Forge's formats and encoders). Several outputs can run from the same pipeline.");
                 o.Outputs = new string[0];
