@@ -206,7 +206,7 @@ namespace FFmpegForge
             // Force the input demuxer during the actual encode; refuse playlists.
             string raw=Fx.Probe("-protocol_whitelist file -f matroska -show_format -show_streams -show_chapters -of json "+Fx.Q(source));
             var inventory=MiniJson.Parse(raw) as Dictionary<string,object>;Need(inventory!=null,"Invalid local MKV.");
-            object streams,chapters;
+            object streams=null,chapters=null;
             Need(inventory.TryGetValue("streams",out streams)&&streams is List<object>&&inventory.TryGetValue("chapters",out chapters)&&chapters is List<object>,"Invalid source inventory.");
             var ss=(List<object>)streams;
             Need(ss.Count(x=>MiniJson.Str(x,"codec_type")=="video")==1&&ss.All(x=>new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))&&((List<object>)chapters).Count==0,"Only one video, optional audio and no other streams/chapters are admitted.");
