@@ -833,7 +833,6 @@ namespace FFmpegForge
 
         public static bool SetFFmpeg(string path)
         {
-            if (ForgeCli.LocalMode && !ForgeCli.IsLocalBinary(path)) return false;
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
             FFmpeg = path;
             string dir = System.IO.Path.GetDirectoryName(path);
@@ -868,7 +867,7 @@ namespace FFmpegForge
 
         static string RunCapture(string exe, string args, int timeoutMs)
         {
-            var psi = new ProcessStartInfo(exe, ForgeCli.InputOptions(exe,args))
+            var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
@@ -877,13 +876,6 @@ namespace FFmpegForge
             using (var p = Process.Start(psi))
             {
                 var errTask = p.StandardError.ReadToEndAsync();
-                if(ForgeCli.LocalMode){
-                    var stdout=p.StandardOutput.ReadToEndAsync();
-                    if(!p.WaitForExit(timeoutMs)){try{p.Kill();}catch{}p.WaitForExit(5000);throw new TimeoutException("Local probe timed out.");}
-                    p.WaitForExit();
-                    if(p.ExitCode!=0)throw new InvalidOperationException(errTask.Result);
-                    return stdout.Result+"\n"+errTask.Result;
-                }
                 string o = p.StandardOutput.ReadToEnd();
                 if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } }
                 return o + "\n" + errTask.Result;
@@ -1035,7 +1027,7 @@ namespace FFmpegForge
         public static int Run(string exe, string args, double expected, Action<double> onProgress, Action<string> onLog, Func<bool> cancelled, out string lastErrors)
         {
             var errs = new List<string>();
-            var psi = new ProcessStartInfo(exe, ForgeCli.InputOptions(exe,args))
+            var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,

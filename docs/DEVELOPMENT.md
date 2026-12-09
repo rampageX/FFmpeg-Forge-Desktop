@@ -25,7 +25,9 @@ Lite 2.3.5 uses only the Graphite Aurora palette from the upstream 3.0.1 Git tag
 
 ## Owner-mandated local-only scope (2026-12-09)
 
-- Do not implement or ship LAN Server, REST API (including loopback), distributed encoding, remote workers, discovery, remote control, network-dependent application workflows or remote plugin/preset services. Disabled by default is not sufficient: omit these features and their UI/settings/CLI/Pipeline entry points.
-- Continue all remaining conventional local desktop features, local CLI, local watch folders, local presets/plugins and local Pipeline processing. Exclude AI, OFX and Photoshop additions as before.
+- Do not implement or ship LAN Server, REST API (including loopback), distributed encoding, remote workers, discovery, remote control, network-dependent application workflows or remote plugin/preset services. Disabled by default is not sufficient: omit these features and their UI/settings/Pipeline entry points.
+- Continue all remaining conventional local desktop features, local watch folders, local presets/plugins and local Pipeline processing. Exclude AI, OFX and Photoshop additions as before.
 - Preserve existing Lite download/update and dependency installation entry points unchanged, per owner clarification. Do not add new network features or alter existing ones as part of this migration. Build-time and CI source/dependency acquisition is also unaffected.
 - Keep local path validation, strict argument construction, LF source files and isolated Windows CI. No merge into main or release without owner approval.
+
+- Owner clarification (2026-12-09): GUI-only product. Do not introduce a Forge CLI, console launcher, headless mode or CLI-specific build/package/tests. Existing GUI launch with file arguments and its invocation of FFmpeg/helper executables are retained. Stages 72–73 are withdrawn, not pending work.

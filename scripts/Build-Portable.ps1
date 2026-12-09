@@ -74,7 +74,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot extract upstream helper files' }
     $runtime = Join-Path $unpack 'FFmpeg'
     Copy-Item -LiteralPath $exe -Destination $stage
-    Copy-Item -LiteralPath (Join-Path $dest 'forge.exe') -Destination $stage
     $helperFiles = @('ForgeRTX.exe', 'dovi_tool.exe', 'LICENSE-dovi_tool.txt',
                      'LICENSE-GPL-3.0.txt', 'SHADER_LICENSES.txt', 'portable.txt')
     foreach ($name in $helperFiles) {
@@ -89,7 +88,6 @@ try {
 FFmpeg Forge Lite 2.3.5 (Windows portable)
 ==========================================
 Extract the ZIP and run FFmpegForge.exe.
-Run forge.exe help in a terminal for local CLI commands.
 Click "FFmpeg location..." and choose your own ffmpeg.exe.
 Keep ffprobe.exe alongside ffmpeg.exe for media metadata and progress.
 The package does NOT bundle FFmpeg, FFprobe or FFplay executables.
@@ -113,7 +111,7 @@ portable.txt keeps application settings beside the application.
     $z = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $entries = @($z.Entries | ForEach-Object FullName)
-        if ($entries -notcontains 'FFmpegForge.exe' -or $entries -notcontains 'forge.exe') { throw 'ZIP is missing the GUI or CLI EXE' }
+        if ($entries -notcontains 'FFmpegForge.exe') { throw 'ZIP is missing the new EXE' }
         foreach ($entry in $entries) {
             if ($entry -match '(?i)(^|/)(ffmpeg|ffprobe|ffplay)\.exe$' -or
                 $entry -match '(?i)^(bin|FFmpeg|Source|LiteSource)/') {
