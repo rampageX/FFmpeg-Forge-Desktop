@@ -45,7 +45,10 @@ class LocalWatchSmoke
             Check(sourceHash.StartsWith("SHA256=")&&sourceHash==Fx.Capture("-loglevel error -i "+Fx.Q(converted)+" "+arg).Trim(),"Alpha image pixels changed: "+kind);
         }
         try{LocalQuickConvert.ConvertFile(alpha,output,"jpg",null,()=>false);throw new Exception("Alpha dropped");}catch(InvalidOperationException){}
-        Console.WriteLine("PASS: four still-image presets, native RGBA PNG/WebP pixel hashes, alpha refusal");
+        string animated=Path.Combine(root,"Animated.png");
+        Check(Fx.Run("-f lavfi -i testsrc2=size=160x144:rate=2:duration=1 -c:v apng -f apng "+Fx.Q(animated),1,null,null,()=>false,out err)==0,"APNG fixture: "+err);
+        try{LocalQuickConvert.ConvertFile(animated,output,"png",null,()=>false);throw new Exception("Animation silently discarded");}catch(InvalidOperationException){}
+        Console.WriteLine("PASS: four still-image presets, native RGBA PNG/WebP pixel hashes, alpha and animation refusal");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }
 }

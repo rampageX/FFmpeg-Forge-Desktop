@@ -77,7 +77,7 @@ namespace FFmpegForge
         }
 
         static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
-            {"png","png_pipe"},{"jpg","jpeg_pipe"},{"jpeg","jpeg_pipe"},{"bmp","bmp_pipe"},{"tif","tiff_pipe"},{"tiff","tiff_pipe"},{"webp","webp_pipe"}
+            {"png","png_pipe"},{"jpg","jpeg_pipe"},{"jpeg","jpeg_pipe"},{"bmp","bmp_pipe"},{"webp","webp_pipe"}
         };
         sealed class ImageInfo {public int Width,Height;public string Pixel,Codec;public bool Alpha;}
         static ImageInfo ImageProbe(string path,string demuxer)
@@ -94,13 +94,50 @@ namespace FFmpegForge
                 throw new InvalidOperationException("Quick image size is outside the supported range.");
             return info;
         }
+
+        static void RejectAnimation(string path,string demux)
+        {
+            if(demux!="png_pipe"&&demux!="webp_pipe")return;
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var reader=new BinaryReader(stream)){
+                if(demux=="png_pipe"){
+                    byte[] sig=reader.ReadBytes(8);
+                    if(!sig.SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new InvalidOperationException("Invalid PNG header.");
+                    int chunks=0;bool ended=false;
+                    while(stream.Position<stream.Length){
+                        if(++chunks>100000||stream.Length-stream.Position<12)throw new InvalidOperationException("Invalid PNG chunk structure.");
+                        byte[] b=reader.ReadBytes(4);long n=((long)b[0]<<24)|((long)b[1]<<16)|((long)b[2]<<8)|b[3];
+                        string kind=Encoding.ASCII.GetString(reader.ReadBytes(4));
+                        if(n>stream.Length-stream.Position-4)throw new InvalidOperationException("Truncated PNG chunk.");
+                        if(kind=="acTL"||kind=="fcTL"||kind=="fdAT")throw new InvalidOperationException("Animated PNG needs a video/animation route.");
+                        stream.Seek(n+4,SeekOrigin.Current);
+                        if(kind=="IEND"){ended=true;break;}
+                    }
+                    if(!ended||stream.Position!=stream.Length)throw new InvalidOperationException("Incomplete or trailing PNG data.");
+                }else{
+                    if(stream.Length<12||Encoding.ASCII.GetString(reader.ReadBytes(4))!="RIFF")throw new InvalidOperationException("Invalid WebP header.");
+                    long size=reader.ReadUInt32();
+                    if(size+8!=stream.Length||Encoding.ASCII.GetString(reader.ReadBytes(4))!="WEBP")throw new InvalidOperationException("Invalid WebP RIFF length.");
+                    int chunks=0;
+                    while(stream.Position<stream.Length){
+                        if(++chunks>100000||stream.Length-stream.Position<8)throw new InvalidOperationException("Invalid WebP chunk structure.");
+                        string kind=Encoding.ASCII.GetString(reader.ReadBytes(4));long n=reader.ReadUInt32(),start=stream.Position;
+                        if(n+(n&1)>stream.Length-start)throw new InvalidOperationException("Truncated WebP chunk.");
+                        if(kind=="ANIM"||kind=="ANMF"||kind=="VP8X"&&n>0&&(reader.ReadByte()&2)!=0)
+                            throw new InvalidOperationException("Animated WebP needs a video/animation route.");
+                        stream.Position=start+n+(n&1);
+                    }
+                }
+            }
+        }
         static string ConvertImage(string path,string directory,Profile p,Action<string> log,Func<bool> cancel)
         {
             string demux;
-            if(!ImageDemuxers.TryGetValue(Formats.ExtOf(path),out demux))throw new InvalidOperationException("Quick image input supports PNG, JPEG, BMP, TIFF and static WebP.");
+            if(!ImageDemuxers.TryGetValue(Formats.ExtOf(path),out demux))throw new InvalidOperationException("Quick image input supports PNG, JPEG, BMP and static WebP; multipage formats require a separate route.");
             // The output must not discard transparency, high bit depth or a palette.
             var stamp=new FileInfo(path);long bytes=stamp.Length;DateTime write=stamp.LastWriteTimeUtc;
             if(cancel!=null&&cancel())throw new OperationCanceledException();
+            RejectAnimation(path,demux);
             var src=ImageProbe(path,demux);
             if(!new[]{"rgb24","bgr24","rgba","bgra","argb","abgr","gray","gray8","ya8","yuv420p","yuv422p","yuv444p","yuvj420p","yuvj422p","yuvj444p","yuva420p","yuva422p","yuva444p","gbrp","gbrap"}.Contains(src.Pixel))
                 throw new InvalidOperationException("Quick image requires supported 8-bit pixels; indexed or higher-bit-depth input is refused.");

@@ -10,7 +10,8 @@ class PipelineCacheProcessSmoke
         Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
         string dir=args[1],mode=args[2],source=Path.Combine(dir,"Persistent source.mkv"),error;
         if(mode=="first")
-            Check(Fx.Run("-f lavfi -i testsrc2=size=160x144:rate=25:duration=1 -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 "+Fx.Q(source),1,null,null,()=>false,out error)==0,"Persistent fixture: "+error);
+            Check(Fx.Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=4 -f lavfi -i sine=frequency=1000:sample_rate=48000:duration=4 -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -ac 2 -shortest "+Fx.Q(source),4,null,null,()=>false,out error)==0,"Persistent fixture: "+error);
+        Console.WriteLine(Fx.Probe("-select_streams v:0 -show_entries stream=pix_fmt,field_order,color_space,color_primaries,color_transfer,color_range,avg_frame_rate,time_base -of default=nw=1 "+Fx.Q(source),30000));
         var graph=new Pipeline();var src=graph.Add("source",0,0);var flip=graph.Add("ffmpeg",0,0,"chain","hflip");graph.Link(src,flip);
         var cache=graph.Add("cache",0,0,"reuse","1");graph.Link(flip,cache);
         var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
