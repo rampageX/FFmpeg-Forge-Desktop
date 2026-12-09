@@ -44,7 +44,7 @@ namespace FFmpegForge
             Need(s!=null&&s.Files!=null&&s.Settings!=null&&s.Files.Length<=10000&&s.Settings.Count<=128,"Invalid or oversized recovery snapshot.");
             Need(s.Files.All(LocalFile)&&s.Files.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Files.Length,"Invalid or duplicate queue paths.");
             Need(s.Settings.All(kv=>kv.Key.Length>0&&kv.Key.Length<=80&&kv.Value!=null&&kv.Value.Length<=65536),"Invalid recovery setting.");
-            Need(s.JobPlans!=null&&s.JobPlans.Count<=s.Files.Length,"Invalid source-plan count.");
+            Need(s.JobPlans!=null&&s.JobPlans.Count<=s.Files.Length&&(s.JobPlans.Count==0||s.Settings.Count>0),"Invalid source-plan count.");
             var paths=new HashSet<string>(s.Files,StringComparer.OrdinalIgnoreCase);
             Need(s.JobPlans.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.JobPlans.Count&&s.JobPlans.All(kv=>LocalFile(kv.Key)&&paths.Contains(kv.Key)&&kv.Value!=null&&kv.Value.Length>0&&kv.Value.Length<=65536),"Invalid or unbound source plan.");
         }
