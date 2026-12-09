@@ -17,6 +17,7 @@ namespace FFmpegForge
         {
             public string[] Files;
             public Dictionary<string,string> Settings;
+            public Dictionary<string,string> JobPlans=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         }
         static void Need(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
         static void NoLink(string path)
@@ -43,6 +44,9 @@ namespace FFmpegForge
             Need(s!=null&&s.Files!=null&&s.Settings!=null&&s.Files.Length<=10000&&s.Settings.Count<=128,"Invalid or oversized recovery snapshot.");
             Need(s.Files.All(LocalFile)&&s.Files.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Files.Length,"Invalid or duplicate queue paths.");
             Need(s.Settings.All(kv=>kv.Key.Length>0&&kv.Key.Length<=80&&kv.Value!=null&&kv.Value.Length<=65536),"Invalid recovery setting.");
+            Need(s.JobPlans!=null&&s.JobPlans.Count<=s.Files.Length,"Invalid source-plan count.");
+            var paths=new HashSet<string>(s.Files,StringComparer.OrdinalIgnoreCase);
+            Need(s.JobPlans.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.JobPlans.Count&&s.JobPlans.All(kv=>LocalFile(kv.Key)&&paths.Contains(kv.Key)&&kv.Value!=null&&kv.Value.Length>0&&kv.Value.Length<=65536),"Invalid or unbound source plan.");
         }
         static Snapshot ReadSnapshot(string file)
         {
@@ -53,19 +57,28 @@ namespace FFmpegForge
                 using(var reader=new StreamReader(stream,new UTF8Encoding(false,true),false))json=reader.ReadToEnd();
             }
             var doc=MiniJson.Parse(json) as Dictionary<string,object>;
-            Need(doc!=null&&doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
+            Need(doc!=null,"Invalid recovery snapshot.");
+            bool plans=MiniJson.Str(doc,"schema")=="forge-session-2";
+            Need(plans?doc.Count==4:doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
             object f,v;
             Need(doc.TryGetValue("files",out f),"Recovery files field missing.");
             Need(doc.TryGetValue("settings",out v),"Recovery settings field missing.");
             var files=f as List<object>;var settings=v as Dictionary<string,object>;
             Need(files!=null&&settings!=null&&files.All(x=>x is string)&&settings.Values.All(x=>x is string),"Invalid recovery field types.");
             var result=new Snapshot{Files=files.Cast<string>().ToArray(),Settings=settings.ToDictionary(kv=>kv.Key,kv=>(string)kv.Value)};
+            if(plans){
+                object raw;Need(doc.TryGetValue("job_plans",out raw),"Missing source plans.");
+                var map=raw as Dictionary<string,object>;
+                Need(map!=null&&map.Values.All(x=>x is string),"Invalid source plans.");
+                foreach(var kv in map){Need(!result.JobPlans.ContainsKey(kv.Key),"Duplicate source plan.");result.JobPlans.Add(kv.Key,(string)kv.Value);}
+            }
             Validate(result);return result;
         }
         static void WriteSnapshot(string path,Snapshot s,bool overwrite)
         {
             Validate(s);NoLink(path);
-            var doc=new Dictionary<string,object>{{"schema","forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
+            var doc=new Dictionary<string,object>{{"schema",s.JobPlans.Count>0?"forge-session-2":"forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
+            if(s.JobPlans.Count>0)doc.Add("job_plans",s.JobPlans);
             byte[] bytes=new UTF8Encoding(false).GetBytes(MiniJson.Write(doc,true)+"\n");
             Need(bytes.Length<=Limit,"Recovery snapshot exceeds size limit.");
             string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
