@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace FFmpegForge
 {
@@ -26,38 +27,97 @@ namespace FFmpegForge
         }
         static void Zero(object s){Need(Math.Abs(N(s,"start_time",double.NaN))<=0.001,"Analysis requires zero-based stream timestamps.");}
         public static List<Chapter> ChapterList(double duration,double minLength,IEnumerable<double> candidates){
+            return ChapterList(duration,minLength,candidates.Select(x=>new KeyValuePair<double,double>(x,1)));
+        }
+        public static List<Chapter> ChapterList(double duration,double minLength,IEnumerable<KeyValuePair<double,double>> candidates){
             Need(duration>0&&duration<=86400&&minLength>=1&&minLength<=3600,"Invalid chapter duration or minimum length.");
             long total=(long)Math.Round(duration*1000),gap=(long)Math.Ceiling(minLength*1000);
-            var cuts=new List<long>{0};
-            foreach(double t in candidates.Where(x=>x>0&&x<duration&&!double.IsInfinity(x)).OrderBy(x=>x)){
-                long ms=(long)Math.Round(t*1000);
-                if(ms-cuts.Last()>=gap&&total-ms>=gap){cuts.Add(ms);Need(cuts.Count<=10000,"Too many chapter boundaries.");}
+            var cuts=new SortedSet<long>{0};
+            // Strongest scene change or longest pause wins inside the exclusion interval.
+            foreach(var t in candidates.Where(x=>x.Key>0&&x.Key<duration&&!double.IsInfinity(x.Key)&&!double.IsNaN(x.Value)&&!double.IsInfinity(x.Value)).OrderByDescending(x=>x.Value).ThenBy(x=>x.Key)){
+                long ms=(long)Math.Round(t.Key*1000);
+                if(ms<gap||total-ms<gap||cuts.GetViewBetween(ms-gap+1,ms+gap-1).Count>0)continue;
+                cuts.Add(ms);Need(cuts.Count<=10000,"Too many chapter boundaries.");
             }
-            var result=new List<Chapter>();
-            for(int i=0;i<cuts.Count;i++)result.Add(new Chapter{Start=cuts[i]/1000.0,End=(i+1<cuts.Count?cuts[i+1]:total)/1000.0,Title="Chapter "+(i+1)});
+            if(cuts.Count==1)for(long ms=gap;ms<=total-gap;ms+=gap){cuts.Add(ms);Need(cuts.Count<=10000,"Too many chapter boundaries.");}
+            var ordered=cuts.ToArray();var result=new List<Chapter>();
+            for(int i=0;i<ordered.Length;i++)result.Add(new Chapter{Start=ordered[i]/1000.0,End=(i+1<ordered.Length?ordered[i+1]:total)/1000.0,Title="Chapter "+(i+1)});
             return result;
+        }
+        public static List<Chapter> SubtitleCues(string text){
+            Need(text!=null&&text.Length<=4*1024*1024,"Subtitle text exceeds 4 MiB.");
+            var r=new List<Chapter>();
+            foreach(string block in Regex.Split(text.Replace("\r","").Trim(),@"\n[ \t]*\n")){
+                var m=Regex.Match(block.Trim(),@"^(?:\d+\s*\n)?(\d+:\d{2}:\d{2}[,.]\d{3})[ \t]*-->[ \t]*(\d+:\d{2}:\d{2}[,.]\d{3})[^\n]*\n([\s\S]+)$");
+                if(!m.Success)continue;
+                double a=VerifiedMkv.ParseTime(m.Groups[1].Value.Replace(',','.')),b=VerifiedMkv.ParseTime(m.Groups[2].Value.Replace(',','.'));
+                if(b<=a)continue;
+                string clean=Regex.Replace(m.Groups[3].Value,@"<[^>]+>|\{[^}]+\}"," ");
+                clean=Regex.Replace(clean,@"\s+"," ").Trim();
+                var words=clean.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
+                string title=String.Join(" ",words.Take(7).ToArray())+(words.Length>7?"…":"");
+                if(title.Length>256)title=title.Substring(0,255)+"…";
+                title=new string(title.Where(ch=>!Char.IsControl(ch)).ToArray());
+                if(title.Length>0)r.Add(new Chapter{Start=a,End=b,Title=title});
+                Need(r.Count<=100000,"Too many subtitle cues.");
+            }
+            return r.OrderBy(x=>x.Start).ToList();
+        }
+        static void TitleChapters(TCtx c,string path,object inventory,List<Chapter> chapters){
+            string sidecar=Path.ChangeExtension(path,".srt"),tmp=null,subtitle=null;
+            try{
+                if(File.Exists(sidecar))subtitle=AdvancedRecovery.RequireLocalResource(sidecar);
+                else{
+                    var stream=Items(inventory,"streams").FirstOrDefault(s=>S(s,"codec_type")=="subtitle");
+                    if(stream==null){c.Log("No subtitle track or local SRT; numbered chapter titles used.");return;}
+                    if(!new[]{"subrip","ass","ssa","webvtt","mov_text","text"}.Contains(S(stream,"codec_name"))){c.Log("First subtitle track is not textual; numbered chapter titles used (no OCR).");return;}
+                    Zero(stream);
+                    tmp=Path.Combine(Path.GetDirectoryName(path),".forge-"+Guid.NewGuid().ToString("N")+".srt");
+                    string error;int rc=Fx.Run("-protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:s:0 -c:s srt -f srt "+Fx.Q(tmp),chapters.Last().End,null,c.Log,c.Cancel,out error);
+                    Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Text subtitle extraction failed: "+error);subtitle=tmp;
+                }
+                Need(new FileInfo(subtitle).Length<=4*1024*1024,"Subtitle file exceeds 4 MiB.");
+                var cues=SubtitleCues(File.ReadAllText(subtitle,new UTF8Encoding(false,true)));
+                int count=0;
+                foreach(var chapter in chapters){
+                    var cue=cues.FirstOrDefault(x=>x.Start>=Math.Max(0,chapter.Start-0.5)&&x.Start<chapter.End);
+                    if(cue!=null){chapter.Title=cue.Title;count++;}
+                }
+                c.Log(count+" subtitle-derived chapter titles.");
+            }finally{if(tmp!=null)try{File.Delete(tmp);}catch{}}
         }
         public static string Chapters(TCtx c,string path){
             Toolkit.CheckCancel(c.Cancel);path=Local(path);VerifiedMkv.CheckPath(path);
             double min=c.N("min"),threshold=c.N("thr"),db=c.N("db"),dur=c.N("dur");
             Need(min>=1&&min<=3600&&threshold>=1&&threshold<=60&&db>=-90&&db<=-10&&dur>=0.1&&dur<=30&&(c.B("scenes")||c.B("silence")),"Invalid smart chapter settings.");
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                var j=Fx.Info(path);var inv=Inventory(path);var st=Items(inv,"streams");var candidates=new List<double>();
+                var j=Fx.Info(path);var inv=Inventory(path);var st=Items(inv,"streams");var candidates=new List<KeyValuePair<double,double>>();
                 Need(j.Probed&&j.Duration>0&&j.Duration<=86400,"Readable source duration required.");
                 if(c.B("scenes")){
                     var v=st.Where(x=>S(x,"codec_type")=="video").ToArray();
                     Need(v.Length==1&&!j.IsHdr&&!j.Is10Bit&&j.PixFmt=="yuv420p","Scene chapters require one SDR 8-bit 4:2:0 video.");Zero(v[0]);
-                    candidates.AddRange(Toolkit.Scenes(path,threshold,0.1,c.Cancel,vp=>c.Progress(vp*0.25)).Select(x=>x.Key));
+                    candidates.AddRange(Toolkit.Scenes(path,threshold,0.1,c.Cancel,vp=>c.Progress(vp*0.25)));
                 }
                 if(c.B("silence")){
                     var a=st.FirstOrDefault(x=>S(x,"codec_type")=="audio");Need(a!=null,"Silence chapters require a first audio stream.");Zero(a);
-                    candidates.AddRange(Toolkit.Silences(path,db,dur,c.Cancel,vp=>c.Progress(0.25+vp*0.25)).Where(x=>x.Value>x.Key).Select(x=>(x.Key+x.Value)/2));
+                    candidates.AddRange(Toolkit.Silences(path,db,dur,c.Cancel,vp=>c.Progress(0.25+vp*0.25)).Where(x=>x.Value>x.Key).Select(x=>new KeyValuePair<double,double>((x.Key+x.Value)/2,40+20*Math.Min(3,x.Value-x.Key))));
                 }
                 var chapters=ChapterList(j.Duration,min,candidates);
+                if(c.B("titles"))TitleChapters(c,path,inv,chapters);
                 c.Log(chapters.Count+" chapters from "+candidates.Count+" detected boundaries; existing chapters in the new copy will be replaced.");
                 string output=Fx.OutPath(path,"smart chapters",".mkv");
                 Toolkit.CheckCancel(c.Cancel);
-                string result=VerifiedMkv.WriteChapters(path,chapters,output,c.Log,c.Cancel);c.Progress(1);return result;
+                // Optional OGM export is prepared before the verified media copy.
+                string textPath=c.B("text")?Fx.OutPath(path,"smart chapters",".txt"):null;
+                string temp=textPath==null?null:Path.Combine(Path.GetDirectoryName(textPath),".forge-"+Guid.NewGuid().ToString("N")+".txt");
+                bool published=false;
+                try{
+                    if(temp!=null)File.WriteAllText(temp,VerifiedMkv.ChaptersToText(chapters),new UTF8Encoding(false,true));
+                    string result=VerifiedMkv.WriteChapters(path,chapters,output,c.Log,c.Cancel);published=true;
+                    if(temp!=null){Toolkit.CheckCancel(c.Cancel);File.Move(temp,textPath);c.Outputs.Add(textPath);}
+                    c.Progress(1);return result;
+                }catch{if(published)try{File.Delete(output);}catch{}throw;}
+                finally{if(temp!=null)try{File.Delete(temp);}catch{}}
             }
         }
 

@@ -8,13 +8,20 @@ class SmartEditingSmoke{
  static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid route accepted");}
  static string Hash(string p,string args){return Fx.Capture("-v error -i "+Fx.Q(p)+" "+args+" -f hash -hash sha256 -").Trim();}
  static void Run(string cmd,double d){string err;Check(Fx.Run(cmd,d,null,Console.WriteLine,()=>false,out err)==0,err);}
- static TCtx C(){return new TCtx{Log=Console.WriteLine,V=new Dictionary<string,object>{{"db",-40.0},{"dur",0.8},{"pad",0.2},{"min",1.0},{"thr",5.0},{"scenes",true},{"silence",true}}};}
+ static TCtx C(){return new TCtx{Log=Console.WriteLine,V=new Dictionary<string,object>{{"db",-40.0},{"dur",0.8},{"pad",0.2},{"min",1.0},{"thr",5.0},{"scenes",true},{"silence",true},{"titles",true},{"text",true}}};}
  static void Main(string[] args){
   Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
   string root=args[1],src=Path.Combine(root,"Smart & (source).mkv");Directory.CreateDirectory(root);
   string audio="aevalsrc=if(between(t\\,2\\,4)+gte(t\\,6)\\,0\\,0.25*sin(2*PI*440*t)):s=48000:d=8";
   Run("-f lavfi -i "+Fx.Q("color=white:size=160x120:rate=25:duration=4")+" -f lavfi -i "+Fx.Q("color=black:size=160x120:rate=25:duration=4")+" -f lavfi -i "+Fx.Q(audio)+" -filter_complex "+Fx.Q("[0:v][1:v]concat=n=2:v=1:a=0,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]")+" -map \"[v]\" -map 2:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -c:a pcm_s16le "+Fx.Q(src),8);
-  var chapter=SmartEditing.Chapters(C(),src);var chapters=Toolkit.ReadChapters(chapter);
+  File.WriteAllText(Path.ChangeExtension(src,".srt"),"1\n00:00:00,100 --> 00:00:00,700\n<b>Opening words</b>\n\n2\n00:00:03,100 --> 00:00:03,700\nOne two three four five six seven eight nine\n\n3\n00:00:07,100 --> 00:00:07,800\nEnding words\n",new System.Text.UTF8Encoding(false));
+  var chctx=C();var chapter=SmartEditing.Chapters(chctx,src);var chapters=Toolkit.ReadChapters(chapter);
+  Check(chapters[0].Title=="Opening words"&&chapters.Any(ch=>ch.Title=="One two three four five six seven…")&&chapters.Any(ch=>ch.Title=="Ending words"),"Subtitle-derived chapter titles");
+  Check(chctx.Outputs.Count==1&&File.ReadAllText(chctx.Outputs[0]).Contains("CHAPTER01NAME=Opening words"),"OGM title export");
+  var weighted=SmartEditing.ChapterList(12,3,new[]{new KeyValuePair<double,double>(3,5),new KeyValuePair<double,double>(4,90),new KeyValuePair<double,double>(8,20)});
+  Check(weighted.Count==3&&weighted[1].Start==4&&weighted[2].Start==8,"Strongest candidates first");
+  Check(SmartEditing.ChapterList(10,3,new double[0]).Count==3,"Periodic fallback");
+  Check(SmartEditing.SubtitleCues("1\n00:00:01,000 --> 00:00:02,000\n<i>中文标题</i>\n")[0].Title=="中文标题","Unicode subtitle cue");
   Check(chapters.Count>=3&&chapters[0].Start==0&&Math.Abs(chapters.Last().End-8)<0.002&&chapters.Zip(chapters.Skip(1),(left,right)=>Math.Abs(left.End-right.Start)<0.001).All(ok=>ok),"Smart chapter continuity");
   Check(chapters.Any(ch=>Math.Abs(ch.Start-3)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-4)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-7)<0.01),"Expected silence/scene boundaries");
   Check(Toolkit.ReadChapters(src).Count==0,"Original chapters modified");
