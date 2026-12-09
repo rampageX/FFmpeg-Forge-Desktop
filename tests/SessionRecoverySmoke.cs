@@ -275,6 +275,63 @@ public static class SessionRecoverySmoke
         }
         Console.WriteLine("PASS: dynamic muxer/encoder identities, renamed labels, missing/changed/ambiguous catalog refusal and legacy v3");
     }
+    static void SourcePlanConfiguration(MainForm f,string root)
+    {
+        var baseline=Capture(f);
+        string source=Path.Combine(root,"AutoPilot source & 中文.mkv"),other=Path.Combine(root,"AutoPilot other.mkv");
+        File.WriteAllText(source,"source fixture");File.WriteAllText(other,"other fixture");
+        var info=new FileInfo(source);
+        var j=new Job{Path=source,Probed=true,Kind=MediaKind.Video,HasVideo=true,PixFmt="yuv420p",FieldOrder="progressive",ColorPrimaries="bt709",ColorSpace="bt709",ColorTransfer="bt709",ColorRange="tv",Width=320,Height=240};
+        var report=new AutoPilotReport{File=source,Complete=true,SourceSize=info.Length,SourceWrite=info.LastWriteTimeUtc};
+        var repair=new RestoreSettings{Enabled=true,Source="custom",Strength=2,Denoise=true,Deband=true,AutoDeint=false};
+        var settings=new ConvSettings{Format=Formats.All.First(x=>x.Ext=="mkv"&&x.Kind==MediaKind.Video),VCodec="h264"};
+        string error;
+        var plan=AutoPilotProduction.Create(j,report,repair,settings,out error);
+        Check(plan!=null,"Fixture plan failed: "+error);
+        j.AutoPilotRepair=plan;
+        var view=(ListView)Field(f,"list");
+        view.Items.Clear();
+        view.Items.Add(new ListViewItem("source"){Tag=j});
+        view.Items.Add(new ListViewItem("other"){Tag=new Job{Path=other,Kind=MediaKind.Video}});
+        var snapshot=(SessionRecovery.Snapshot)Invoke(f,"CurrentSessionSnapshot");
+        Check(snapshot.JobPlans.Count==1&&snapshot.JobPlans.ContainsKey(source)&&snapshot.Settings["unsupported"]=="","Source plan snapshot missing.");
+        string file=Path.Combine(root,"AutoPilot project.forgeproj");
+        SessionRecovery.SaveProject(file,snapshot,false);
+        var loaded=SessionRecovery.OpenProject(file);
+        Check(loaded.JobPlans.Count==1&&loaded.JobPlans[source]==plan.SerializeRecovery(),"Project lost plan identity");
+        using(var recovery=new SessionRecovery(root)){
+            recovery.Save(snapshot);
+            Check(recovery.Load().JobPlans[source]==plan.SerializeRecovery(),"Autosave lost plan identity");
+            var invalid=new SessionRecovery.Snapshot{Files=new[]{other},Settings=baseline,JobPlans=snapshot.JobPlans};
+            Reject(()=>recovery.Save(invalid));
+            Check(recovery.Load().JobPlans.Count==1,"Rejected snapshot replaced plan");
+            recovery.Discard();
+        }
+        Invoke(f,"ApplyProjectSnapshot",loaded);
+        var jobs=view.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).ToArray();
+        Check(jobs.Length==2&&jobs[0].AutoPilotRepair!=null&&jobs[1].AutoPilotRepair==null,"Repair not bound to exactly one source.");
+        Check((bool)Field(f,"sessionRawNeedsReview"),"Restored repair execution approval missing.");
+        // Re-probed metadata must pass the existing production admission path.
+        jobs[0].Probed=true;jobs[0].Kind=MediaKind.Video;jobs[0].HasVideo=true;jobs[0].PixFmt="yuv420p";jobs[0].FieldOrder="progressive";jobs[0].ColorPrimaries="bt709";
+        var applied=AutoPilotProduction.ForJob(jobs[0],settings,out error);
+        Check(applied!=null&&applied.Restore.Denoise&&applied.Restore.Deband&&applied.Restore.Strength==2,"Restored plan production validation failed: "+error);
+        var ordinary=AutoPilotProduction.ForJob(jobs[1],settings,out error);
+        Check(ordinary!=null&&ordinary.Restore==null,"Source override leaked to other file.");
+        jobs[0].FieldOrder="tt";
+        Check(AutoPilotProduction.ForJob(jobs[0],settings,out error)==null,"Changed field order admitted.");
+        jobs[0].FieldOrder="progressive";
+        Reject(()=>AutoPilotPlan.ParseRecovery(other,loaded.JobPlans[source]));
+        File.AppendAllText(source,"changed");
+        Reject(()=>AutoPilotPlan.ParseRecovery(source,loaded.JobPlans[source]));
+        Reject(()=>Invoke(f,"ApplyProjectSnapshot",loaded));
+        Check(Queue(f).SequenceEqual(new[]{source,other}),"Rejected changed plan replaced queue.");
+        Check(AutoPilotProduction.ForJob(jobs[0],settings,out error)==null,"Changed source admitted.");
+        var stale=(SessionRecovery.Snapshot)Invoke(f,"CurrentSessionSnapshot");
+        Check(stale.JobPlans[source]==loaded.JobPlans[source],"Stale source plan was silently restamped.");
+        view.Items.Clear();Restore(f,baseline);
+        File.Delete(file);
+        Console.WriteLine("PASS: source-bound AutoPilot project/autosave persistence, original fingerprint, queue isolation, review and fail-closed production revalidation");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -299,7 +356,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
