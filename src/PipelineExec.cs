@@ -16,6 +16,7 @@ namespace FFmpegForge
         public string DeliveryMuxer,DeliveryVideo,DeliveryAudio,DeliveryLayout;
         public int DeliveryChannels,DeliveryRate,CopiedAudioCount;
         public string AllAudioCodec,AllAudioMuxer;
+        public string DeepPixel,DeepMatrix,DeepPrimaries,DeepTransfer,DeepRange,DeepCodec,DeepMuxer;
         public int ProfessionalWidth,ProfessionalHeight,ProfessionalChannels,ProfessionalAudioRate;
         public long InputSize;
         public DateTime InputWriteTime;
@@ -159,7 +160,8 @@ namespace FFmpegForge
             public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range, TimeBase, AudioTimeBase, AudioCodec;
             public int W,H,Channels,Rate,AudioIndex,AudioCount;
             public bool AudioOnly,ExplicitAudio,CopyAllAudio,EncodeAllAudio;
-            public string Sar,AudioLayout;
+            public string Sar,AudioLayout,Pixel;
+            public bool Deep,Hdr;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
         }
@@ -190,8 +192,11 @@ namespace FFmpegForge
             var disp=((Dictionary<string,object>)video).ContainsKey("disposition")?((Dictionary<string,object>)video)["disposition"]:null;
             Require(MiniJson.Num(disp,"attached_pic",0)==0,"Attached artwork is not a video source.");
             string pix=S(video,"pix_fmt"),trc=S(video,"color_transfer"),prim=S(video,"color_primaries"),matrix=S(video,"color_space");
-            Require(pix=="yuv420p" && (trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28") &&
-                !prim.StartsWith("bt2020") && !matrix.StartsWith("bt2020"),"Only SDR 8-bit yuv420p is enabled; HDR, wide gamut and high bit depth remain gated.");
+            bool sdr8=pix=="yuv420p"&&(trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28")&&!prim.StartsWith("bt2020")&&!matrix.StartsWith("bt2020");
+            bool hdr=(trc=="smpte2084"||trc=="arib-std-b67")&&prim=="bt2020"&&matrix=="bt2020nc";
+            bool deep=pix=="yuv420p10le"&&S(video,"color_range")=="tv"&&(hdr||trc=="bt709"&&prim=="bt709"&&matrix=="bt709");
+            Require(sdr8||deep&&allowAudio,"Only SDR 8-bit or explicitly tagged limited-range SDR/PQ/HLG 10-bit yuv420p is enabled.");
+            info.Pixel=pix;info.Deep=deep;info.Hdr=hdr;
             info.W=(int)N(video,"width");info.H=(int)N(video,"height");info.Field=S(video,"field_order");info.Codec=S(video,"codec_name");
             info.Matrix=matrix;info.Primaries=prim;info.Transfer=trc;info.Range=S(video,"color_range");info.Sar=S(video,"sample_aspect_ratio");info.TimeBase=S(video,"time_base");
             Require(info.W>0&&info.H>0,"Invalid source dimensions.");
@@ -229,7 +234,7 @@ namespace FFmpegForge
                 switch(prop) {
                     case 0:x=i.H;break; case 1:x=i.W;break; case 2:x=i.Fps;break; case 3:x=i.Duration;break;
                     case 4:Require(i.Interlaced||i.Field=="progressive","Field order unknown; condition cannot be evaluated.");x=i.Interlaced?1:0;break;
-                    case 5:x=0;break; case 6:x=i.Channels>0?1:0;break; case 7:x=i.Channels;break;
+                    case 5:x=i.Hdr?1:0;break; case 6:x=i.Channels>0?1:0;break; case 7:x=i.Channels;break;
                     case 8:s=i.Codec;break; case 9:x=i.Bitrate/1000000;break; case 10:s=Path.GetFileName(i.Path);break;
                 }
                 if(s!=null) {
@@ -385,6 +390,7 @@ namespace FFmpegForge
                         Require(!(i.AudioOnly||i.ExplicitAudio)||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Audio-only input or explicit audio track cannot use a video/cache processing node.");
                         Require(!i.CopyAllAudio||!new[]{"ffaudio","loudnorm","audiolab","cache","qtgmc","fps","deint"}.Contains(n.Type),"Copy all audio cannot use audio filters, cache, QTGMC or timing changes.");
                         Require(!i.EncodeAllAudio||!new[]{"audiolab","cache","qtgmc","fps","deint","restore"}.Contains(n.Type),"Encode all audio currently excludes Audio Lab, Restoration, cache, QTGMC and timing changes.");
+                        if(i.Deep)Require(n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null"}.Contains(x.Trim()))||n.Type=="scale"&&n.Int("type",0)==0,"10-bit route currently supports native resize, flips, audio filters and logic; other processing is not verified.");
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;
@@ -516,7 +522,7 @@ namespace FFmpegForge
                 var inputInfo=new FileInfo(path);long originalSize=inputInfo.Length;DateTime originalWrite=inputInfo.LastWriteTimeUtc;
                 // Share evaluation for outputs with the same audio selection, including cache nodes.
                 // Different selections have different audio-channel conditions and filter admission.
-                var infos=new Dictionary<int,Info>();var evaluators=new Dictionary<int,Evaluator>();int count=0;
+                var infos=new Dictionary<int,Info>();var evaluators=new Dictionary<int,Evaluator>();int count=0;bool deepChecked=false;
                 foreach(var n in outputs) {
                     Cancel(cancel);
                     int selection=n.Int("atrack",0);if(selection==0)selection=src.Int("atrack",0);
@@ -537,6 +543,10 @@ namespace FFmpegForge
                     bool pro=ProfessionalOutput(fmt,key);int proFrames=0;
                     var delivery=Conventional(fmt,key);bool audioOnly=fmt.Kind==MediaKind.Audio;
                     Require(audioOnly||!i.AudioOnly&&!i.ExplicitAudio,"Audio-only input or explicit track selection requires audio-only output.");
+                    if(i.Deep&&!audioOnly){
+                        Require(!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||key=="nvh265"||key=="nvav1"||!i.Hdr&&key=="h264")&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&r.Cache==null&&!r.TimingChanged&&start==0&&Math.Abs(dur-i.Duration)<0.000001,"10-bit video requires full progressive source and native 10-bit MKV/MP4 encoder, without cache or timing changes.");
+                        if(!deepChecked){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);deepChecked=true;}
+                    }
                     if(copyAll)Require(!audioOnly&&fmt.Ext=="mkv"&&!pro&&delivery==null&&VideoKeys.Contains(key)&&n.Int("akbps",0)==0&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced,"Copy all audio requires ordinary MKV video output, full source, no audio bitrate, audio filters, cache or timing changes.");
                     if(encodeAll)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&(fmt.ACodec=="aac"||fmt.ACodec=="flac")&&(!FixedAudio(fmt.ACodec)||n.Int("akbps",0)==0)&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced&&i.Field=="progressive","Encode all audio requires full progressive MKV source and ordinary MKV/MP4 output without timing changes or cache; FLAC has no bitrate setting.");
                     Require(audioOnly||!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before video output.");
@@ -566,7 +576,13 @@ namespace FFmpegForge
                         (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":allTracks?" -map 0:v:0 -map 0:a -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
                     if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
-                    if(!audioOnly)args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
+                    if(!audioOnly){
+                        string va=CommandBuilder.VideoArgs(key,settings,fmt.Ext);
+                        if(i.Deep){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
+                            va+=" -color_range "+i.Range+" -color_primaries "+i.Primaries+" -color_trc "+i.Transfer+" -colorspace "+i.Matrix+" -field_order progressive -fps_mode passthrough";
+                        }
+                        args+=" "+va;
+                    }
                     if(r.MotionRate>0||pro)args+=" -fps_mode passthrough";
                     if(pro)args+=" -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
                     if(copyAll){
@@ -588,7 +604,8 @@ namespace FFmpegForge
                     inputInfo.Refresh();Require(inputInfo.Exists&&inputInfo.Length==originalSize&&inputInfo.LastWriteTimeUtc==originalWrite,"Source changed during preflight: "+path);
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
-                        DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null});
+                        DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null,
+                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=i.Matrix,DeepPrimaries=i.Primaries,DeepTransfer=i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska"});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -651,6 +668,41 @@ namespace FFmpegForge
             }
             Require(mux!="mp4"||defaults==1,"MP4 all-track encoding requires exactly one default audio track.");
             return args;
+        }
+        // Check both coded stream metadata and decoded frame metadata. Do not silently
+        // discard mastering, CLL, HDR10+ or Dolby Vision data in the tag-only route.
+        static void VerifyDeep(string path,string demux,string pix,string matrix,string prim,string transfer,string range,string codec,Func<bool> cancel)
+        {
+            Cancel(cancel);
+            string probe="-protocol_whitelist file -f "+demux+" -select_streams v:0 ";
+            var streamRoot=MiniJson.Parse(Fx.Probe(probe+"-show_streams -show_entries stream=codec_name,pix_fmt,color_space,color_primaries,color_transfer,color_range:stream_side_data=side_data_type -of json "+Fx.Q(path),30000));
+            var streams=ArrayAt(streamRoot,"streams");
+            Require(streams!=null&&streams.Count==1,"Cannot verify 10-bit video stream.");
+            string[] keys={"pix_fmt","color_space","color_primaries","color_transfer","color_range"};
+            string[] expected={pix,matrix,prim,transfer,range};
+            for(int k=0;k<keys.Length;k++)Require(S(streams[0],keys[k])==expected[k],"10-bit stream "+keys[k]+" mismatch.");
+            if(codec!=null)Require(S(streams[0],"codec_name")==codec,"10-bit encoder codec mismatch.");
+            CheckDeepSideData(streams[0]);
+            // ffprobe's bounded capture refuses oversized results rather than skipping frames.
+            var frameRoot=MiniJson.Parse(Fx.Probe(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data=side_data_type -of json "+Fx.Q(path),120000));
+            var frames=ArrayAt(frameRoot,"frames");
+            Require(frames!=null&&frames.Count>0,"Cannot verify decoded 10-bit frames.");
+            foreach(var frame in frames){
+                Cancel(cancel);
+                for(int k=0;k<keys.Length;k++)Require(S(frame,keys[k])==expected[k],"Decoded 10-bit frame "+keys[k]+" mismatch.");
+                Require(N(frame,"interlaced_frame")==0,"Interlaced 10-bit frames not yet verified.");
+                CheckDeepSideData(frame);
+            }
+            Cancel(cancel);
+        }
+        static void CheckDeepSideData(object stream)
+        {
+            var data=ArrayAt(stream,"side_data_list");
+            if(data==null)return;
+            foreach(var x in data){
+                string type=S(x,"side_data_type");
+                Require(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message","10-bit side data requires a separately verified preservation route: "+type);
+            }
         }
         static void VerifyAllAudio(PipelineOutput p,string output,Func<bool> cancel)
         {
@@ -823,6 +875,7 @@ namespace FFmpegForge
                         VerifiedMkv.VerifyResumeAudioMetadata(p.Source,temp,p.CopiedAudioCount);
                         if(log!=null)log("Verified copied audio packets, timing and metadata: "+p.CopiedAudioCount+" track(s).");
                     }
+                    if(p.DeepPixel!=null){VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);if(log!=null)log("Verified native 10-bit stream and decoded frame color tags.");}
                     VerifyAllAudio(p,temp,cancel);
                     VerifyDelivery(p,temp,cancel);
                     VerifyProfessional(p,temp,cancel);
