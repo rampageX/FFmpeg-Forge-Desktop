@@ -726,6 +726,19 @@ namespace FFmpegForge
             });
             Require(k==10,"Invalid canonical mastering display.");return value;
         }
+        // FFV1 can retain the original rational values. Unlike AV1/HEVC
+        // transcodes, do not accept a rounded equivalent for lossless FFV1.
+        static bool SameMasterRational(string st,string native)
+        {
+            var a=Regex.Matches(st,@"\d+");var b=Regex.Matches(native,@"\d+");
+            if(a.Count!=10||b.Count!=10)return false;
+            for(int k=0;k<10;k++){
+                long x=long.Parse(a[k].Value,Fx.IC),y=long.Parse(b[k].Value,Fx.IC);
+                long stScale=k<8?50000:10000,nativeScale=k<8?65536:k==8?256:16384;
+                if(x*nativeScale!=y*stScale)return false;
+            }
+            return true;
+        }
         static string St2086Master(string master)
         {
             int k=0;long maxL=0,minL=0;
@@ -1035,7 +1048,7 @@ namespace FFmpegForge
                         VerifiedMkv.VerifyResumeAudioMetadata(p.Source,temp,p.CopiedAudioCount);
                         if(log!=null)log("Verified copied audio packets, timing and metadata: "+p.CopiedAudioCount+" track(s).");
                     }
-                    if(p.DeepPixel!=null){var actual=VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);bool masterMatches=p.DeepCodec=="av1"?actual.NativeMaster==p.DeepNativeMaster&&(actual.Master==null||p.DeepMaster==null||actual.Master==p.DeepMaster):p.DeepCodec=="ffv1"&&p.DeepNativeMaster!=null?actual.NativeMaster==p.DeepNativeMaster||actual.NativeMaster==null&&actual.Master!=null&&(p.DeepMaster==null||p.DeepMaster==actual.Master)&&Av1Master(actual.Master)==p.DeepNativeMaster:actual.Master==p.DeepMaster&&actual.NativeMaster==null;
+                    if(p.DeepPixel!=null){var actual=VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);bool masterMatches=p.DeepCodec=="av1"?actual.NativeMaster==p.DeepNativeMaster&&(actual.Master==null||p.DeepMaster==null||actual.Master==p.DeepMaster):p.DeepCodec=="ffv1"&&p.DeepNativeMaster!=null?actual.NativeMaster==p.DeepNativeMaster||actual.NativeMaster==null&&actual.Master!=null&&SameMasterRational(actual.Master,p.DeepNativeMaster):actual.Master==p.DeepMaster&&actual.NativeMaster==null;
                         Require(masterMatches&&actual.Light==p.DeepLight,"Static HDR mastering or content light metadata changed or disappeared.");Require(actual.Frames==p.DeepFrames,"10-bit output decoded frame count changed.");
                         if(log!=null&&p.DeepCodec=="av1"&&p.DeepNativeMaster!=null)log("AV1 mastering display verified at exact native fixed-point precision; container representation may be quantized.");if(log!=null)log("Verified native 10-bit stream, decoded frame color tags and static HDR metadata.");}
                     VerifyAllAudio(p,temp,cancel);
