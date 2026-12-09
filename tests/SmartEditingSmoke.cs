@@ -25,6 +25,11 @@ class SmartEditingSmoke{
   Check(chapters.Count>=3&&chapters[0].Start==0&&Math.Abs(chapters.Last().End-8)<0.002&&chapters.Zip(chapters.Skip(1),(left,right)=>Math.Abs(left.End-right.Start)<0.001).All(ok=>ok),"Smart chapter continuity");
   Check(chapters.Any(ch=>Math.Abs(ch.Start-3)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-4)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-7)<0.01),"Expected silence/scene boundaries");
   Check(Toolkit.ReadChapters(src).Count==0,"Original chapters modified");
+  string embedded=Path.Combine(root,"Embedded.mkv");
+  Run("-i "+Fx.Q(src)+" -f srt -i "+Fx.Q(Path.ChangeExtension(src,".srt"))+" -map 0 -map 1:s:0 -c copy "+Fx.Q(embedded),8);
+  string embout=SmartEditing.Chapters(C(),embedded);
+  Check(Toolkit.ReadChapters(embout).Select(ch=>ch.Title).SequenceEqual(chapters.Select(ch=>ch.Title)),"Embedded subtitle chapter titles");
+  Check(Fx.Probe("-show_entries stream=codec_type -of csv=p=0 "+Fx.Q(embout)).Contains("subtitle"),"Original subtitle stream not preserved");
   var merged=SmartEditing.ChapterList(10,3,new[]{1.0,3.0,4.0,6.0,8.0,9.0});
   Check(merged.Count==3&&merged.Last().Start==6&&merged.Last().End==10,"Minimum length / trailing merge");
   var ctx=C();var silent=Toolkit.Silences(src,-40,0.8,()=>false,null);

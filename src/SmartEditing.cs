@@ -71,9 +71,9 @@ namespace FFmpegForge
                     var stream=Items(inventory,"streams").FirstOrDefault(s=>S(s,"codec_type")=="subtitle");
                     if(stream==null){c.Log("No subtitle track or local SRT; numbered chapter titles used.");return;}
                     if(!new[]{"subrip","ass","ssa","webvtt","mov_text","text"}.Contains(S(stream,"codec_name"))){c.Log("First subtitle track is not textual; numbered chapter titles used (no OCR).");return;}
-                    Zero(stream);
+                    Need(N(stream,"start_time",0)>=0,"Negative subtitle timestamp is not supported.");
                     tmp=Path.Combine(Path.GetDirectoryName(path),".forge-"+Guid.NewGuid().ToString("N")+".srt");
-                    string error;int rc=Fx.Run("-protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:s:0 -c:s srt -f srt "+Fx.Q(tmp),chapters.Last().End,null,c.Log,c.Cancel,out error);
+                    string error;int rc=Fx.Run("-copyts -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:s:0 -c:s srt -f srt "+Fx.Q(tmp),chapters.Last().End,null,c.Log,c.Cancel,out error);
                     Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Text subtitle extraction failed: "+error);subtitle=tmp;
                 }
                 Need(new FileInfo(subtitle).Length<=4*1024*1024,"Subtitle file exceeds 4 MiB.");
