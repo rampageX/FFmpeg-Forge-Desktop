@@ -274,6 +274,24 @@ jobs:
                   string a83after=Fx.Capture("-loglevel error -i "+Fx.Q(a83p[0].Destination)+" "+a83vhash).Trim();
                   Check(a83before.StartsWith("SHA256=")&&a83after.StartsWith("SHA256=")&&a83before!=a83after,"Video filter missing from all-track copy");
                   Console.WriteLine("PASS: per-output audio routing, distinct dual-track MKV copy, decoded PCM and metadata preservation, video filter and refusal gates");
+                  var a84g=new Pipeline();var a84s=a84g.Add("source",0,0);
+                  var a84f=a84g.Add("ffaudio",0,0,"chain","volume=volume=0.5");a84g.Link(a84s,a84f);
+                  var a84flac=Output(a84g,a84f," (all FLAC)");a84flac.P["atrack"]="18";
+                  var a84mp4=Output(a84g,a84f," (all AAC)");a84mp4.P["atrack"]="18";
+                  a84mp4.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Video&&x.Ext=="mp4"&&x.VCodec=="h264").ToString();
+                  var a84mkvaac=Output(a84g,a84s," (all MKV AAC)");a84mkvaac.P["atrack"]="18";
+                  a84mkvaac.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Video&&x.Ext=="mkv"&&x.VCodec=="h264"&&x.ACodec=="aac").ToString();
+                  var a84p=Plan(a84g,a83src,dir);
+                  Check(a84p.Count==3&&a84p.All(x=>x.AllAudioCodec!=null)&&a84p[0].Arguments.Contains("-ar:a:0 48000")&&a84p[0].Arguments.Contains("-ar:a:1 44100")&&a84p[0].Arguments.Contains("-filter:a:1"),"Per-track encoding arguments");
+                  a84s.P["start"]="1";Reject(()=>Plan(a84g,a83src,dir),"trimmed all-track encode");a84s.P["start"]="0";
+                  a84flac.P["akbps"]="128";Reject(()=>Plan(a84g,a83src,dir),"FLAC bitrate on all-track encode");a84flac.P["akbps"]="0";
+                  PipelineExec.Execute(a84p,null,Console.WriteLine,()=>false);
+                  for(int a84k=0;a84k<2;a84k++){
+                      string a84ref=Fx.Capture("-loglevel error -i "+Fx.Q(a83src)+" -map 0:a:"+a84k+" -af volume=0.5 "+a82harg).Trim();
+                      string a84actual=Fx.Capture("-loglevel error -i "+Fx.Q(a84p[0].Destination)+" -map 0:a:"+a84k+" "+a82harg).Trim();
+                      Check(a84ref.StartsWith("SHA256=")&&a84ref==a84actual,"Filtered lossless audio hash mismatch");
+                  }
+                  Console.WriteLine("PASS: all-track MKV FLAC, MKV AAC and MP4 AAC; native rates/channels, timing, language/title/disposition, independent lossless filter hashes");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
