@@ -122,7 +122,7 @@ namespace FFmpegForge
         bool sessionSaveError;
         bool sessionRestoring;
         bool sessionConfigNeedsReview;
-        bool sessionRawNeedsReview;
+        bool sessionRawNeedsReview, sessionPreserveSnapshot;
         Action sessionRefreshTracks, sessionRefreshCover;
         Font fUI, fSmall, fSection, fMono;
         ToolTip tips;
@@ -1106,6 +1106,7 @@ namespace FFmpegForge
                     f.ShowDialog(this);
                 }
             });
+            m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
             m.Items.Add("Pipeline Studio…", null, (s, e) =>
             {
                 if (running) return;
@@ -3774,7 +3775,8 @@ namespace FFmpegForge
             UpdateEmpty();
         }
 
-        void SaveSettings()
+        void SaveSettings(){SaveSettingsCore(false);}
+        void SaveSettingsCore(bool throwOnError)
         {
             try
             {
@@ -3835,7 +3837,7 @@ namespace FFmpegForge
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
                 File.WriteAllLines(settingsPath, settings.Select(kv => kv.Key + "=" + kv.Value.Replace("\r", "").Replace("\n", "")).ToArray(), Encoding.UTF8);
             }
-            catch { }
+            catch { if(throwOnError)throw; }
         }
 
         // A versioned allowlist of UI values, not serialized executable objects.
@@ -4000,6 +4002,151 @@ namespace FFmpegForge
             sessionRawNeedsReview=advanced&&(filters.Count>0||txtGraph.Text.Length>0||txtCustom.Text.Length>0||txtExtraInputs.Text.Length>0);
         }
 
+        bool SessionAutosaveEnabled{get{string v;return !settings.TryGetValue("autosave",out v)||v!="0";}}
+        int SessionAutosaveSeconds{get{string v;int n;return settings.TryGetValue("autosave_s",out v)&&Int32.TryParse(v,NumberStyles.Integer,CultureInfo.InvariantCulture,out n)&&n>=10&&n<=3600?n:60;}}
+        void RestartSessionTimer()
+        {
+            if(sessionTimer!=null){sessionTimer.Stop();sessionTimer.Dispose();sessionTimer=null;}
+            if(sessionRecovery==null||sessionPreserveSnapshot||!SessionAutosaveEnabled)return;
+            sessionTimer=new System.Windows.Forms.Timer{Interval=SessionAutosaveSeconds*1000};
+            sessionTimer.Tick+=(o,a)=>SaveSessionQueue();
+            sessionTimer.Start();SaveSessionQueue();
+        }
+        void SetSessionAutosave(bool enabled,int seconds)
+        {
+            SessionRequire(seconds>=10&&seconds<=3600,"Autosave interval must be 10–3600 seconds.");
+            string oldOn,oldInterval;
+            bool hadOn=settings.TryGetValue("autosave",out oldOn),hadInterval=settings.TryGetValue("autosave_s",out oldInterval);
+            settings["autosave"]=enabled?"1":"0";settings["autosave_s"]=seconds.ToString(CultureInfo.InvariantCulture);
+            try{SaveSettingsCore(true);}
+            catch{
+                if(hadOn)settings["autosave"]=oldOn;else settings.Remove("autosave");
+                if(hadInterval)settings["autosave_s"]=oldInterval;else settings.Remove("autosave_s");
+                throw;
+            }
+            if(enabled)sessionPreserveSnapshot=false;
+            RestartSessionTimer();
+        }
+        SessionRecovery.Snapshot CurrentSessionSnapshot()
+        {
+            return new SessionRecovery.Snapshot{
+                Files=list.Items.Cast<ListViewItem>().Select(x=>Path.GetFullPath(((Job)x.Tag).Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                Settings=CaptureSessionSettings()
+            };
+        }
+        void ValidateProjectResources(SessionRecovery.Snapshot snapshot)
+        {
+            SessionRequire(snapshot!=null&&snapshot.Settings!=null&&snapshot.Settings.Count>0,"Project has no encoding configuration.");
+            foreach(string p in snapshot.Files)AdvancedRecovery.RequireLocalResource(p);
+            string reason;
+            SessionRequire(snapshot.Settings.TryGetValue("unsupported",out reason)&&reason=="","Project requires unsupported settings: "+reason);
+        }
+        void SaveManualProject(string file,bool overwrite)
+        {
+            SessionRequire(!running,"A conversion is running.");
+            var snapshot=CurrentSessionSnapshot();
+            ValidateProjectResources(snapshot);
+            foreach(string k in new[]{"grade_a","grade_b","grade_c","grade_d"})StudioRecovery.LoadGrade(snapshot.Settings[k]);
+            AdvancedRecovery.LoadInputs(snapshot.Settings["extra_input_refs"]);
+            AdvancedRecovery.LoadTracks(snapshot.Settings["extra_tracks"]);
+            AdvancedRecovery.LoadCover(snapshot.Settings["cover_ref"]);
+            SessionRecovery.SaveProject(file,snapshot,overwrite);
+        }
+        // Apply only after validating every queued source; do not replace the
+        // existing queue on a rejected configuration or missing file.
+        void ApplyProjectSnapshot(SessionRecovery.Snapshot snapshot)
+        {
+            SessionRequire(!running,"A conversion is running.");
+            ValidateProjectResources(snapshot);
+            var before=CurrentSessionSnapshot();
+            SessionRequire(before.Settings["unsupported"]=="","Clear unsupported current options before opening a project: "+before.Settings["unsupported"]);
+            bool rawBefore=sessionRawNeedsReview,reviewBefore=sessionConfigNeedsReview;
+            var previous=list.Items.Cast<ListViewItem>().ToArray();
+            int progressBefore=overall.Value;
+            string statusBefore=statusLbl.Text;
+            bool wasRestoring=sessionRestoring;
+            sessionRestoring=true;
+            try{
+                RestoreSessionSettings(snapshot.Settings);
+                ClearAll();AddPaths(snapshot.Files);
+                SessionRequire(list.Items.Cast<ListViewItem>().Select(x=>((Job)x.Tag).Path).SequenceEqual(snapshot.Files,StringComparer.OrdinalIgnoreCase),"Could not restore the complete project queue.");
+                sessionConfigNeedsReview=false;
+                sessionPreserveSnapshot=false;
+            }catch{
+                list.BeginUpdate();
+                try{list.Items.Clear();list.Items.AddRange(previous);}finally{list.EndUpdate();}
+                overall.Value=progressBefore;statusLbl.Text=statusBefore;
+                try{
+                    RestoreSessionSettings(before.Settings);
+                    sessionRawNeedsReview=rawBefore;
+                    sessionConfigNeedsReview=reviewBefore;
+                }catch(Exception ex){
+                    sessionConfigNeedsReview=true;sessionRawNeedsReview=true;
+                    Log("Project rollback needs manual review: "+ex.Message,Theme.Error);
+                }
+                UpdateEmpty();throw;
+            }finally{sessionRestoring=wasRestoring;}
+            RestartSessionTimer();
+        }
+
+        Form CreateProjectsDialog()
+        {
+            var f=new Form{Text="Projects and automatic saving",StartPosition=FormStartPosition.CenterParent,
+                FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,
+                AutoScaleMode=AutoScaleMode.None,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=fUI,
+                ClientSize=new Size(Theme.S(760),Theme.S(330)),Padding=new Padding(Theme.S(14))};
+            f.HandleCreated+=(s,e)=>DarkTitle.Apply(f.Handle);
+            var section=Section("PROJECTS");
+            var buttons=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,RowCount=1,BackColor=Theme.Panel};
+            for(int i=0;i<3;i++)buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+            var save=Btn("Save project…",0);var open=Btn("Open project…",0);var restore=Btn("Restore last autosave",0);
+            save.Primary=true;
+            int col=0;
+            foreach(var b in new[]{save,open,restore}){b.Dock=DockStyle.Fill;b.Margin=new Padding(Theme.S(3));buttons.Controls.Add(b,col++,0);}
+            AddRow(section,null,buttons);
+            var on=Check("Save automatically (queue + settings)");on.Checked=SessionAutosaveEnabled;
+            var seconds=Num(10,3600,SessionAutosaveSeconds,0);
+            AddRow(section,null,on);AddRow(section,"Interval (seconds)",seconds);
+            var apply=Btn("Apply autosave settings",0);apply.Dock=DockStyle.Top;AddRow(section,null,apply);
+            var info=new Label{AutoSize=true,MaximumSize=new Size(Theme.S(690),0),ForeColor=Theme.Muted,
+                Text="Projects keep the queue and supported encoding settings in a local .forgeproj file. Opening a project replaces the current queue after confirmation; it never starts conversion. Autosave is owned by one application instance.",
+                Margin=new Padding(0,Theme.S(8),0,Theme.S(5))};
+            AddRow(section,null,info);
+            var status=new Label{AutoSize=true,MaximumSize=new Size(Theme.S(690),0),ForeColor=Theme.Muted,Text="Ready.",Margin=new Padding(0,Theme.S(5),0,0)};
+            AddRow(section,null,status);
+            Action<Action> run=action=>{
+                try{action();status.ForeColor=Theme.Success;}
+                catch(Exception ex){status.Text=ex.Message;status.ForeColor=Theme.Error;Log("Project: "+ex.Message,Theme.Error);}
+            };
+            save.Click+=(s,e)=>run(()=>{
+                using(var d=new SaveFileDialog{Filter="FFmpeg Forge project (*.forgeproj)|*.forgeproj",FileName="Project.forgeproj",DefaultExt="forgeproj",AddExtension=true,OverwritePrompt=false}){
+                    if(d.ShowDialog(f)!=DialogResult.OK)return;
+                    bool overwrite=File.Exists(d.FileName);
+                    if(overwrite&&MessageBox.Show(f,"Replace the existing Forge project?","Save project",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                    SaveManualProject(d.FileName,overwrite);status.Text="Saved: "+d.FileName;
+                }
+            });
+            Action<SessionRecovery.Snapshot> load=snapshot=>{
+                if(snapshot==null)throw new InvalidOperationException("No autosave is available.");
+                if(MessageBox.Show(f,"Replace the current queue and settings with this project ("+snapshot.Files.Length+" file(s))?\nReview any restored FFmpeg arguments before conversion.","Open project",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                ApplyProjectSnapshot(snapshot);status.Text="Project restored. Conversion has not started.";
+            };
+            open.Click+=(s,e)=>run(()=>{
+                using(var d=new OpenFileDialog{Filter="FFmpeg Forge project (*.forgeproj)|*.forgeproj",CheckFileExists=true,Multiselect=false}){
+                    if(d.ShowDialog(f)==DialogResult.OK)load(SessionRecovery.OpenProject(d.FileName));
+                }
+            });
+            restore.Enabled=sessionRecovery!=null;
+            restore.Click+=(s,e)=>run(()=>{SessionRequire(sessionRecovery!=null,"This instance does not own autosave.");load(sessionRecovery.Load());});
+            apply.Click+=(s,e)=>run(()=>{
+                if(on.Checked&&sessionPreserveSnapshot&&MessageBox.Show(f,"Enabling autosave will replace the preserved previous snapshot. Continue?","Autosave",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                SetSessionAutosave(on.Checked,(int)seconds.Value);
+                status.Text=sessionRecovery==null?"Saved for the next session. This instance does not own autosave.":"Autosave settings saved.";
+            });
+            f.Controls.Add(section);
+            return f;
+        }
+
         // Only the real application entry point enables recovery; isolated designer/test
         // windows never touch the user's persistent recovery file.
         public void EnableSessionRecovery()
@@ -4008,10 +4155,11 @@ namespace FFmpegForge
                 try{
                     sessionRecovery=new SessionRecovery(AppPaths.DataDir);
                     var saved=sessionRecovery.Load();
-                    if(saved!=null){
+                    if(saved!=null&&!SessionAutosaveEnabled)sessionPreserveSnapshot=true;
+                    if(saved!=null&&SessionAutosaveEnabled){
                         var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list and supported encoding configuration? Review all settings, especially overwrite, output paths and custom FFmpeg parameters. No jobs start automatically.\n\nYes: restore. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
                             "Recover previous session",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
-                        if(choice==DialogResult.Cancel){sessionRecovery.Dispose();sessionRecovery=null;return;}
+                        if(choice==DialogResult.Cancel){sessionPreserveSnapshot=true;return;}
                         if(choice==DialogResult.Yes){
                             bool restoredConfig=false;
                             if(saved.Settings.Count>0){
@@ -4030,9 +4178,7 @@ namespace FFmpegForge
                         }
                         else sessionRecovery.Discard();
                     }
-                    sessionTimer=new System.Windows.Forms.Timer{Interval=60000};
-                    sessionTimer.Tick+=(o,a)=>SaveSessionQueue();
-                    sessionTimer.Start();SaveSessionQueue();
+                    RestartSessionTimer();
                 }catch(Exception ex){
                     if(sessionRecovery!=null){sessionRecovery.Dispose();sessionRecovery=null;}
                     Log("Session recovery unavailable; existing snapshot left untouched: "+ex.Message,Theme.Accent1);
@@ -4041,17 +4187,16 @@ namespace FFmpegForge
             FormClosed+=(s,e)=>{
                 if(sessionTimer!=null){sessionTimer.Stop();sessionTimer.Dispose();sessionTimer=null;}
                 if(sessionRecovery!=null){
-                    try{if(!sessionConfigNeedsReview)sessionRecovery.Discard();}catch(Exception ex){System.Diagnostics.Trace.WriteLine("Recovery cleanup: "+ex.Message);}
+                    try{if(!sessionConfigNeedsReview&&!sessionPreserveSnapshot)sessionRecovery.Discard();}catch(Exception ex){System.Diagnostics.Trace.WriteLine("Recovery cleanup: "+ex.Message);}
                     finally{sessionRecovery.Dispose();sessionRecovery=null;}
                 }
             };
         }
         void SaveSessionQueue()
         {
-            if(sessionRecovery==null||sessionRestoring||running||sessionConfigNeedsReview)return;
+            if(sessionRecovery==null||sessionRestoring||running||sessionConfigNeedsReview||sessionPreserveSnapshot||!SessionAutosaveEnabled)return;
             try{
-                var files=list.Items.Cast<ListViewItem>().Select(x=>Path.GetFullPath(((Job)x.Tag).Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                sessionRecovery.Save(new SessionRecovery.Snapshot{Files=files,Settings=CaptureSessionSettings()});
+                sessionRecovery.Save(CurrentSessionSnapshot());
                 sessionSaveError=false;
             }catch(Exception ex){if(!sessionSaveError)Log("Autosave failed: "+ex.Message,Theme.Accent1);sessionSaveError=true;}
         }
