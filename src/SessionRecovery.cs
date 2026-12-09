@@ -44,11 +44,15 @@ namespace FFmpegForge
             Need(s.Files.All(LocalFile)&&s.Files.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Files.Length,"Invalid or duplicate queue paths.");
             Need(s.Settings.All(kv=>kv.Key.Length>0&&kv.Key.Length<=80&&kv.Value!=null&&kv.Value.Length<=65536),"Invalid recovery setting.");
         }
-        public Snapshot Load()
+        static Snapshot ReadSnapshot(string file)
         {
-            Alive();NoLink(path);if(!File.Exists(path))return null;
-            Need(new FileInfo(path).Length<=Limit,"Recovery snapshot exceeds size limit.");
-            var doc=MiniJson.Parse(File.ReadAllText(path,new UTF8Encoding(false,true))) as Dictionary<string,object>;
+            NoLink(file);
+            string json;
+            using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                Need(stream.Length<=Limit,"Recovery snapshot exceeds size limit.");
+                using(var reader=new StreamReader(stream,new UTF8Encoding(false,true),false))json=reader.ReadToEnd();
+            }
+            var doc=MiniJson.Parse(json) as Dictionary<string,object>;
             Need(doc!=null&&doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
             object f,v;
             Need(doc.TryGetValue("files",out f),"Recovery files field missing.");
@@ -58,17 +62,47 @@ namespace FFmpegForge
             var result=new Snapshot{Files=files.Cast<string>().ToArray(),Settings=settings.ToDictionary(kv=>kv.Key,kv=>(string)kv.Value)};
             Validate(result);return result;
         }
-        public void Save(Snapshot s)
+        static void WriteSnapshot(string path,Snapshot s,bool overwrite)
         {
-            Alive();Validate(s);NoLink(path);
+            Validate(s);NoLink(path);
             var doc=new Dictionary<string,object>{{"schema","forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
             byte[] bytes=new UTF8Encoding(false).GetBytes(MiniJson.Write(doc,true)+"\n");
             Need(bytes.Length<=Limit,"Recovery snapshot exceeds size limit.");
             string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}
-                if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+                NoLink(path);
+                if(overwrite&&File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+        public Snapshot Load()
+        {
+            Alive();NoLink(path);return File.Exists(path)?ReadSnapshot(path):null;
+        }
+        public void Save(Snapshot s){Alive();WriteSnapshot(path,s,true);}
+
+        static string ProjectPath(string file)
+        {
+            Need(LocalFile(file)&&String.Equals(Path.GetExtension(file),".forgeproj",StringComparison.OrdinalIgnoreCase),"Project requires a local absolute .forgeproj path.");
+            Need(!String.Equals(Path.GetFileName(file),"autosave.forgeproj",StringComparison.OrdinalIgnoreCase),"The autosave filename is reserved; use Restore last autosave.");
+            var drive=new DriveInfo(Path.GetPathRoot(file));
+            Need(drive.DriveType==DriveType.Fixed||drive.DriveType==DriveType.Removable||drive.DriveType==DriveType.Ram,"Project paths must be on ordinary local storage.");
+            var dirs=new Stack<DirectoryInfo>();
+            for(var dir=new DirectoryInfo(Path.GetDirectoryName(file));dir!=null;dir=dir.Parent)dirs.Push(dir);
+            foreach(var dir in dirs)Need(dir.Exists&&(dir.Attributes&FileAttributes.ReparsePoint)==0,"Project directory missing or a reparse point.");
+            NoLink(file);return file;
+        }
+        public static Snapshot OpenProject(string file){return ReadSnapshot(ProjectPath(file));}
+        public static void SaveProject(string file,Snapshot snapshot,bool overwrite)
+        {
+            file=ProjectPath(file);Validate(snapshot);
+            Need(!snapshot.Files.Any(p=>String.Equals(p,file,StringComparison.OrdinalIgnoreCase)),"Project would replace a queued source.");
+            if(File.Exists(file)){
+                Need(overwrite,"Project already exists.");
+                // Do not replace an unrelated file just because it has a .forgeproj extension.
+                ReadSnapshot(file);
+            }
+            WriteSnapshot(file,snapshot,overwrite);
         }
         public void Discard()
         {
