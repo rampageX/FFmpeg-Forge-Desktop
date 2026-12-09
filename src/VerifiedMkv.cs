@@ -56,7 +56,7 @@ namespace FFmpegForge
         public static void CheckPath(string p)
         {
             Need(!string.IsNullOrEmpty(p)&&Path.IsPathRooted(p)&&File.Exists(p)&&Path.GetExtension(p).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Only existing local MKV files are enabled.");
-            p=Path.GetFullPath(p);Need(p.Length>=3&&p[1]==':'&&p[2]=='\\'&&p.Substring(2).IndexOf(':')<0,"Use a local drive path.");
+            AdvancedRecovery.RequireLocalResource(p);
         }
         static object Probe(string p)
         {
@@ -447,7 +447,10 @@ namespace FFmpegForge
         }
         static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false,bool stripHdr=false)
         {
-            CheckPath(input);input=Path.GetFullPath(input);output=Path.GetFullPath(output);
+            CheckPath(input);input=AdvancedRecovery.RequireLocalResource(input);output=Path.GetFullPath(output);
+            string directory=LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(output),false);
+            output=Path.Combine(directory,Path.GetFileName(output));
+            Need(output.Substring(2).IndexOf(':')<0,"Alternate data streams are not supported.");
             Need(Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase)&&!File.Exists(output)&&!Directory.Exists(output)&&!input.Equals(output,StringComparison.OrdinalIgnoreCase),"Choose a new MKV output.");
             var original=new FileInfo(input);long len=original.Length;DateTime stamp=original.LastWriteTimeUtc;
             Toolkit.CheckCancel(cancel);var before=Probe(input);
@@ -514,7 +517,7 @@ namespace FFmpegForge
                 var check=PacketHashes(temp,cancel,changedVideo);
                 Need(hash.Count==check.Count&&hash.All(x=>check.ContainsKey(x.Key)&&check[x.Key]==x.Value),"Compressed packets or timestamps changed; output rejected.");
                 original.Refresh();Need(original.Length==len&&original.LastWriteTimeUtc==stamp,"Source changed during verification.");
-                Toolkit.CheckCancel(cancel);File.Move(temp,output);return output;
+                Toolkit.CheckCancel(cancel);LocalQuickConvert.LocalDirectory(directory,false);File.Move(temp,output);return output;
             }finally{try{File.Delete(temp);}catch{}if(meta!=null)try{File.Delete(meta);}catch{}}
         }
     }

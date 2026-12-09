@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - Verified HDR metadata removal
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/HdrTools.cs','src/VerifiedMkv.cs','.github/workflows/migrate-41-dv-removal.yml']
+    paths: ['src/HdrTools.cs','src/VerifiedMkv.cs','tests/HdrReorderedSmoke.cs','tests/fixture_hdr_reordered.py','.github/workflows/migrate-41-dv-removal.yml']
   workflow_dispatch:
 
 permissions:
@@ -277,6 +277,33 @@ jobs:
             python $check $a $b
             if ($LASTEXITCODE -ne 0) { throw 'Independent SEI payload verification failed' }
           }
+      - name: Actual HDR10+ removal with VFR and reordered B-frames
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $probe = Join-Path $ff.DirectoryName ffprobe.exe
+          $root = Join-Path $env:RUNNER_TEMP 'DV (stage35) & tests'
+          $base=Join-Path $root 'vfr-bframes.mkv'
+          $src=Join-Path $root 'vfr-bframes-hdr10plus.mkv'
+          $dst=Join-Path $root 'vfr-bframes-clean.mkv'
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=3' -vf 'setpts=PTS+floor(N/5)*2,format=yuv420p10le' -fps_mode vfr -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params 'bframes=3:b-adapt=0:keyint=50:repeat-headers=1:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400' -c:a flac -write_crc32 0 $base
+          if($LASTEXITCODE -ne 0){throw 'VFR B-frame source failed'}
+          python (Join-Path $PWD 'tests/fixture_hdr_reordered.py') $probe $base $src (Join-Path $root 'mixed.hevc')
+          if($LASTEXITCODE -ne 0){throw 'VFR HDR10+ fixture failed'}
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/HdrReorderedSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\HdrReorderedSmoke.cs')
+          if($LASTEXITCODE -ne 0){throw 'VFR HDR10+ smoke compile failed'}
+          & dist/HdrReorderedSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'VFR HDR10+ smoke failed'}
+          $a=Join-Path $root 'vfr-before.hevc'
+          $b=Join-Path $root 'vfr-after.hevc'
+          & $ff.FullName -v error -i $src -map 0:v:0 -c copy -bsf:v hevc_mp4toannexb -f hevc $a
+          if($LASTEXITCODE -ne 0){throw 'VFR source extraction failed'}
+          & $ff.FullName -v error -i $dst -map 0:v:0 -c copy -bsf:v hevc_mp4toannexb -f hevc $b
+          if($LASTEXITCODE -ne 0){throw 'VFR output extraction failed'}
+          python (Join-Path $root 'verify_hdr10plus.py') $a $b
+          if($LASTEXITCODE -ne 0){throw 'VFR SEI payload mismatch'}
       - name: Actual Dolby Vision analysis, extraction and raw removal
         shell: powershell
         run: |
