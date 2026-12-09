@@ -248,6 +248,32 @@ jobs:
                   var a82vtrack=Plan(a82g,proSrc,dir);PipelineExec.Execute(a82vtrack,null,Console.WriteLine,()=>false);
                   Check(pah==Fx.Capture("-loglevel error -i "+Fx.Q(a82vtrack[0].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Selected audio track from video sample mismatch");
                   Console.WriteLine("PASS: standalone WAV/FLAC, explicit multitrack audio export and decoded sample hashes");
+                  string a83src=Path.Combine(dir,"Distinct & (dual audio).mkv"),a83err;
+                  Check(Fx.Run("-i "+Fx.Q(input)+" -f lavfi -i "+Fx.Q("sine=frequency=660:sample_rate=44100:duration=4")+" -map 0:v:0 -map 0:a:0 -map 1:a:0 -c:v copy -c:a pcm_s16le -metadata:s:a:0 language=eng -metadata:s:a:0 title=Stereo -metadata:s:a:1 language=deu -metadata:s:a:1 title=Mono -disposition:a:0 default -disposition:a:1 0 "+Fx.Q(a83src),4,null,null,()=>false,out a83err)==0,"Distinct two-track video fixture: "+a83err);
+                  var a83g=new Pipeline();var a83s=a83g.Add("source",0,0);
+                  var a83flip=a83g.Add("ffmpeg",0,0,"chain","hflip");a83g.Link(a83s,a83flip);
+                  var a83all=Output(a83g,a83flip," (copy both)");a83all.P["atrack"]="17";
+                  var a83out1=Output(a83g,a83s," (out track1)");var a83out2=Output(a83g,a83s," (out track2)");
+                  a83out1.P["format"]=a82o.P["format"];a83out2.P["format"]=a82o.P["format"];
+                  a83out1.P["atrack"]="1";a83out2.P["atrack"]="2";
+                  var a83p=Plan(a83g,a83src,dir);
+                  Check(a83p.Count==3&&a83p[0].CopiedAudioCount==2&&a83p[0].Arguments.Contains("-c:a copy")&&a83p[1].Arguments.Contains("-map 0:a:0")&&a83p[2].Arguments.Contains("-map 0:a:1"),"Independent output track planning");
+                  a83out2.P["atrack"]="0";Reject(()=>Plan(a83g,a83src,dir),"ambiguous output track");a83out2.P["atrack"]="2";
+                  a83s.P["start"]="1";Reject(()=>Plan(a83g,a83src,dir),"trimmed all-track copy");a83s.P["start"]="0";
+                  a83all.P["akbps"]="128";Reject(()=>Plan(a83g,a83src,dir),"audio bitrate on stream copy");a83all.P["akbps"]="0";
+                  a83s.P["atrack"]="1";Reject(()=>Plan(a83g,a83src,dir),"source selection conflicts with all-track copy");a83s.P["atrack"]="0";
+                  var a83bad=new Pipeline();var a83bs=a83bad.Add("source",0,0);var a83af=a83bad.Add("ffaudio",0,0,"chain","volume=volume=0.5");a83bad.Link(a83bs,a83af);var a83bo=Output(a83bad,a83af," (invalid all)");a83bo.P["atrack"]="17";
+                  Reject(()=>Plan(a83bad,a83src,dir),"audio filter with all-track copy");
+                  PipelineExec.Execute(a83p,null,Console.WriteLine,()=>false);
+                  for(int a83k=0;a83k<2;a83k++){
+                      string a83h=Fx.Capture("-loglevel error -i "+Fx.Q(a83src)+" -map 0:a:"+a83k+" "+a82harg).Trim();
+                      Check(a83h.StartsWith("SHA256=")&&a83h==Fx.Capture("-loglevel error -i "+Fx.Q(a83p[0].Destination)+" -map 0:a:"+a83k+" "+a82harg).Trim()&&a83h==Fx.Capture("-loglevel error -i "+Fx.Q(a83p[a83k+1].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Copied or selected audio samples changed");
+                  }
+                  string a83vhash="-map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p -f hash -hash sha256 -";
+                  string a83before=Fx.Capture("-loglevel error -i "+Fx.Q(a83src)+" "+a83vhash).Trim();
+                  string a83after=Fx.Capture("-loglevel error -i "+Fx.Q(a83p[0].Destination)+" "+a83vhash).Trim();
+                  Check(a83before.StartsWith("SHA256=")&&a83after.StartsWith("SHA256=")&&a83before!=a83after,"Video filter missing from all-track copy");
+                  Console.WriteLine("PASS: per-output audio routing, distinct dual-track MKV copy, decoded PCM and metadata preservation, video filter and refusal gates");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
