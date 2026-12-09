@@ -182,7 +182,7 @@ namespace FFmpegForge
         public override string ToString(){return (Enabled?"On":"Off")+" | "+Folder+" → "+Destination+" | "+Preset;}
     }
     // Polling avoids dropped filesystem notifications; existing files are
-    // baselined on start/reconfiguration, not automatically converted.
+    // baselined on start or changed rules; unchanged rules retain their pending files.
     public sealed class LocalWatchScan
     {
         sealed class Stamp {public long Size;public DateTime Write;public int Stable;public bool Done;}
@@ -274,7 +274,16 @@ namespace FFmpegForge
                 if(next.Any(x=>Same(x.Folder,r.Destination)))throw new InvalidOperationException("An output folder cannot itself be watched.");
             }
             if(next.Select(r=>r.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=next.Length)throw new InvalidOperationException("Duplicate watch folder.");
-            var newScans=next.Where(x=>x.Enabled).Select(x=>new KeyValuePair<LocalWatchRule,LocalWatchScan>(x,new LocalWatchScan(x))).ToList();
+            var newScans=new List<KeyValuePair<LocalWatchRule,LocalWatchScan>>();
+            foreach(var r in next.Where(x=>x.Enabled)){
+                var previous=rules.FirstOrDefault(x=>x.Enabled&&Same(x.Folder,r.Folder)&&Same(x.Destination,r.Destination)&&Same(x.Preset,r.Preset));
+                if(previous!=null){
+                    var existing=scans.FirstOrDefault(x=>ReferenceEquals(x.Key,previous));
+                    // A paused/failed rule stays paused until explicitly changed
+                    // or toggled. Adding another rule must not lose pending files.
+                    if(existing.Value!=null)newScans.Add(new KeyValuePair<LocalWatchRule,LocalWatchScan>(r,existing.Value));
+                }else newScans.Add(new KeyValuePair<LocalWatchRule,LocalWatchScan>(r,new LocalWatchScan(r)));
+            }
             if(save){
                 LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(config),true);
                 if(File.Exists(config))AdvancedRecovery.RequireLocalResource(config);
@@ -344,9 +353,10 @@ namespace FFmpegForge
             AddButton(top,"Add watch…",125,()=>Add());
             AddButton(top,"Explorer menu…",135,()=>ShellMenu());
             var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
-            AddButton(bottom,"Enable / disable",150,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Cancel task",115,()=>{service.Cancel();status.Text="Cancellation requested.";});AddButton(bottom,"Close",100,()=>Close());
+            AddButton(bottom,"Edit rule…",115,()=>Edit());AddButton(bottom,"Enable / disable",145,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Cancel task",115,()=>{service.Cancel();status.Text="Cancellation requested.";});AddButton(bottom,"Close",100,()=>Close());
             status=new Label{Dock=DockStyle.Bottom,Height=Theme.S(64),Padding=new Padding(Theme.S(8)),ForeColor=Theme.Muted,Text="New stable files only; no overwrite or encoder fallback. Existing files are skipped when a watch rule starts. The main log reports results."};
             list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,HorizontalScrollbar=true};
+            list.DoubleClick+=(s,e)=>{try{Edit();}catch(Exception ex){status.Text=ex.Message;}};
             Controls.Add(list);Controls.Add(status);Controls.Add(bottom);Controls.Add(top);RefreshRules();
             if(initialSource!=null)status.Text="Selected source: "+initialSource+" — choose Convert file to start.";
             else if(!service.CanEditRules)status.Text="Another Forge instance owns watch rules; manual quick conversion is available.";
@@ -356,7 +366,7 @@ namespace FFmpegForge
             var b=new FlatBtn(label){Width=Theme.S(w),Height=Theme.S(32)};b.Click+=(s,e)=>{try{action();}catch(Exception ex){status.Text=ex.Message;}};row.Controls.Add(b);
         }
         LocalQuickConvert.Profile Selected(){return (LocalQuickConvert.Profile)profiles.SelectedItem;}
-        void RefreshRules(){list.Items.Clear();foreach(var r in service.Rules)list.Items.Add(r);}
+        void RefreshRules(int selected=-1){list.Items.Clear();foreach(var r in service.Rules)list.Items.Add(r);if(selected>=0&&selected<list.Items.Count)list.SelectedIndex=selected;}
         void Quick(){
             using(var d=new OpenFileDialog{Filter=Formats.OpenDialogFilter(),Multiselect=true,FileName=initialSource??""})if(d.ShowDialog(this)==DialogResult.OK)
             using(var outdir=new FolderBrowserDialog{Description="Choose local output folder"})if(outdir.ShowDialog(this)==DialogResult.OK){
@@ -368,7 +378,21 @@ namespace FFmpegForge
             if(choice==DialogResult.Yes){LocalQuickShell.InstallCurrentUser(Application.ExecutablePath);status.Text="Explorer menu installed for this Windows user.";}
             else if(choice==DialogResult.No){LocalQuickShell.RemoveCurrentUser();status.Text="Explorer menu removed.";}
         }
+        void EnsureEditable(){
+            if(!service.CanEditRules)throw new InvalidOperationException("Watch rules are owned by another Forge instance.");
+            if(service.Busy)throw new InvalidOperationException("Wait until the active conversion finishes.");
+        }
+        void Edit(){
+            int i=list.SelectedIndex;if(i<0)return;EnsureEditable();var next=service.Rules.ToList();var rule=next[i];
+            using(var d=new LocalWatchRuleForm(rule)){
+                if(d.ShowDialog(this)!=DialogResult.OK)return;
+                next[i]=d.Rule;
+                service.Configure(next);RefreshRules(i);
+                status.Text="Rule saved. Changed or newly enabled rules baseline existing files; unchanged rules keep pending files.";
+            }
+        }
         void Add(){
+            EnsureEditable();
             using(var d=new FolderBrowserDialog{Description="Choose a local watched folder"})if(d.ShowDialog(this)==DialogResult.OK){
                 string dest=Path.Combine(d.SelectedPath,"Converted");
                 using(var o=new FolderBrowserDialog{Description="Choose output folder (different from every watch folder)",SelectedPath=d.SelectedPath}){
@@ -380,9 +404,53 @@ namespace FFmpegForge
             }
         }
         void Change(bool remove){
-            int i=list.SelectedIndex;if(i<0)return;var next=service.Rules.ToList();
+            int i=list.SelectedIndex;if(i<0)return;EnsureEditable();var next=service.Rules.ToList();
             if(remove)next.RemoveAt(i);else next[i].Enabled=!next[i].Enabled;
-            service.Configure(next);RefreshRules();
+            service.Configure(next);RefreshRules(Math.Min(i,next.Count-1));
         }
+    }
+    // Small local rule editor, using the same Lite controls and validation.
+    public sealed class LocalWatchRuleForm:Form
+    {
+        readonly TextBox folder,destination;
+        readonly DarkCombo profile;
+        readonly CheckBox enabled;
+        public LocalWatchRule Rule{get;private set;}
+        public LocalWatchRuleForm(LocalWatchRule rule){
+            Text="Edit local watch rule";StartPosition=FormStartPosition.CenterParent;BackColor=Theme.Bg;ForeColor=Theme.Text;
+            Font=new Font("Segoe UI",9.5f);ClientSize=new Size(Theme.S(650),Theme.S(256));FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;
+            var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(Theme.S(12)),ColumnCount=3,RowCount=5};
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(100)));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(54)));
+            for(int i=0;i<4;i++)layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(38)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            folder=PathRow(layout,0,"Watch folder",rule.Folder);destination=PathRow(layout,1,"Output folder",rule.Destination);
+            layout.Controls.Add(new Label{Text="Preset",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,2);
+            profile=new DarkCombo{Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDownList};
+            foreach(var p in LocalQuickConvert.Profiles)profile.Items.Add(p);profile.SelectedIndex=Array.FindIndex(LocalQuickConvert.Profiles,p=>p.Key==rule.Preset);
+            layout.Controls.Add(profile,1,2);layout.SetColumnSpan(profile,2);
+            enabled=new CheckBox{Text="Enabled",Checked=rule.Enabled,Dock=DockStyle.Fill,ForeColor=Theme.Text};
+            layout.Controls.Add(enabled,1,3);
+            var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
+            var cancel=new FlatBtn("Cancel"){Width=Theme.S(95),Height=Theme.S(32)};cancel.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
+            var save=new FlatBtn("Save rule"){Width=Theme.S(115),Height=Theme.S(32),Primary=true};
+            save.Click+=(s,e)=>{
+                try{
+                    var p=profile.SelectedItem as LocalQuickConvert.Profile;if(p==null)throw new InvalidOperationException("Choose a preset.");
+                    Rule=new LocalWatchRule{Folder=LocalQuickConvert.LocalDirectory(folder.Text,false),Destination=LocalQuickConvert.LocalDirectory(destination.Text,false),Preset=p.Key,Enabled=enabled.Checked};
+                    DialogResult=DialogResult.OK;Close();
+                }catch(Exception ex){MessageBox.Show(this,ex.Message,"Watch rule",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            };
+            buttons.Controls.Add(cancel);buttons.Controls.Add(save);layout.Controls.Add(buttons,0,4);layout.SetColumnSpan(buttons,3);
+            Controls.Add(layout);KeyPreview=true;KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){DialogResult=DialogResult.Cancel;Close();}};
+        }
+        static TextBox PathRow(TableLayoutPanel p,int row,string caption,string value){
+            p.Controls.Add(new Label{Text=caption,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,row);
+            var text=new TextBox{Text=value,Dock=DockStyle.Fill,ReadOnly=true,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.FixedSingle};
+            var choose=new FlatBtn("…"){Dock=DockStyle.Fill};choose.Click+=(s,e)=>{using(var d=new FolderBrowserDialog{Description=caption,SelectedPath=text.Text})if(d.ShowDialog()==DialogResult.OK)text.Text=d.SelectedPath;};
+            p.Controls.Add(text,1,row);p.Controls.Add(choose,2,row);return text;
+        }
+        protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);DarkTitle.Apply(Handle);}
     }
 }

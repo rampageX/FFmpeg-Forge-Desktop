@@ -90,6 +90,24 @@ class LocalWatchSmoke
             lock(autoLogs)Check(autoLogs.Count(x=>x.StartsWith("Local quick conversion:"))==1,"Automatic task duplicated");
         }
         Check(hash==Fx.Capture("-loglevel error -i "+Fx.Q(expected)+" "+ha).Trim(),"Automatic watch pixels changed");
+        string editIn=Path.Combine(root,"Edit pending input"),editOut=Path.Combine(root,"Edit pending output"),otherIn=Path.Combine(root,"Other watch input"),otherOut=Path.Combine(root,"Other watch output");
+        foreach(string dir in new[]{editIn,editOut,otherIn,otherOut})Directory.CreateDirectory(dir);
+        var firstRule=new LocalWatchRule{Folder=editIn,Destination=editOut,Preset="mkv",Enabled=true};
+        var secondRule=new LocalWatchRule{Folder=otherIn,Destination=otherOut,Preset="mkv",Enabled=false};
+        string editFile=Path.Combine(editIn,"Pending.mkv"),editExpected=Path.Combine(editOut,"Pending (quick mkv).mkv");
+        string cfg=Path.Combine(root,"edit rules.tsv");bool gate=false;
+        using(var service=new LocalWatchFolders(cfg,()=>true,Console.WriteLine,()=>gate)){
+            service.Configure(new[]{firstRule});File.Copy(src,editFile);
+            service.Configure(new[]{firstRule,secondRule}); // must not baseline unchanged pending input
+            using(var dialog=new LocalWatchRuleForm(secondRule)){dialog.Show();System.Windows.Forms.Application.DoEvents();dialog.Close();}
+            gate=true;var timer=System.Diagnostics.Stopwatch.StartNew();
+            while(timer.ElapsedMilliseconds<30000&&(!File.Exists(editExpected)||service.Busy)){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(30);}
+            Check(File.Exists(editExpected)&&!service.Busy,"Unchanged rule lost pending input after edit");
+            gate=false;var changed=service.Rules;changed[1].Preset="hevc";changed[1].Enabled=true;
+            service.Configure(changed);Check(service.Rules[1].Enabled&&service.Rules[1].Preset=="hevc","Edited rule did not update");
+        }
+        using(var service=new LocalWatchFolders(cfg,()=>false,Console.WriteLine))Check(service.Rules.Length==2&&service.Rules[1].Enabled&&service.Rules[1].Preset=="hevc","Edited rule not persisted");
+        Console.WriteLine("PASS: actual watch rule editor form, edited config reload and unchanged pending file survives adding another rule");
         Console.WriteLine("PASS: actual GUI timer watch dispatch, pause gate and no duplicate output");
         Console.WriteLine("PASS: per-user Explorer menu registration, GUI activation, ownership and watch lease");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
