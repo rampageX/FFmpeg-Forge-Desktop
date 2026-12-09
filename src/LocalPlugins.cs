@@ -266,12 +266,14 @@ namespace FFmpegForge
         public static IEnumerable<LocalPreset> PresetEntries(string root,List<string> errors){
             foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="preset"))yield return p.Preset;
         }
-        public static string Export(LocalPlugin p,TCtx c,string source){
-            // Reload before use: disabled or changed manifests are never run
-            // using stale toolbox controls.
+        public static string ReviewedChain(LocalPlugin p,TCtx c){
             var current=Read(p.Directory);
             Need(current.Enabled&&current.Type=="filter"&&current.Chain==p.Chain&&current.Name==p.Name&&SameParameters(current,p),"Plugin changed or disabled; reopen Toolbox.");
-            string chain=Chain(current,c);source=AdvancedRecovery.RequireLocalResource(source);
+            return Chain(current,c);
+        }
+        public static void ValidateFilter(string chain){ValidateChain(chain);}
+        public static string Export(LocalPlugin p,TCtx c,string source){
+            string chain=ReviewedChain(p,c);source=AdvancedRecovery.RequireLocalResource(source);
             Need(Path.GetExtension(source).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Filter plugin input must be local MKV.");
             // Force the input demuxer during the actual encode; refuse playlists.
             string raw=Fx.Probe("-protocol_whitelist file -f matroska -show_format -show_streams -show_chapters -of json "+Fx.Q(source));
@@ -299,10 +301,14 @@ namespace FFmpegForge
         static bool SameParameters(LocalPlugin a,LocalPlugin b){
             return a.Parameters.Count==b.Parameters.Count&&a.Parameters.Zip(b.Parameters,(x,y)=>x.Key==y.Key&&x.Kind==y.Kind&&x.Min==y.Min&&x.Max==y.Max&&x.Def==y.Def&&x.DefI==y.DefI&&x.DefB==y.DefB&&(x.Choices??new string[0]).SequenceEqual(y.Choices??new string[0])).All(x=>x);
         }
-        public static IEnumerable<TTool> Tools(string root,List<string> errors){
+        public static IEnumerable<TTool> Tools(string root,List<string> errors,bool includeApply=false){
             foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="filter")){
                 var captured=p;var tool=new TTool{Cat="Plugins · "+p.Category,Name=p.Name,Desc=p.Description+" (local SDR MKV to FFV1, copied audio).",Run=(c,f)=>Export(captured,c,f)};
                 tool.P.AddRange(p.Parameters);yield return tool;
+                if(includeApply){
+                    var add=new TTool{Cat=tool.Cat,Name=p.Name+" · Add filter",Desc="Append the configured local filter to the main conversion filter list; no encoding starts.",Input="none",RunAll=c=>{Need(c.Host!=null,"Main window is unavailable.");Toolkit.CheckCancel(c.Cancel);c.Host.AddVideoFilter(ReviewedChain(captured,c));return null;}};
+                    add.P.AddRange(p.Parameters);yield return add;
+                }
             }
         }
     }
