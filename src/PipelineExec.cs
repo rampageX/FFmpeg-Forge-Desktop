@@ -89,6 +89,7 @@ namespace FFmpegForge
         {
             public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range, TimeBase, AudioTimeBase, AudioCodec;
             public int W,H,Channels,Rate;
+            public string Sar;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
         }
@@ -97,7 +98,7 @@ namespace FFmpegForge
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
             var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demuxer+
-                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,avg_frame_rate,time_base,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
+                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,sample_aspect_ratio,avg_frame_rate,time_base,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Could not probe source.");
             var chapters=ArrayAt(root,"chapters");
@@ -112,7 +113,7 @@ namespace FFmpegForge
             Require(pix=="yuv420p" && (trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28") &&
                 !prim.StartsWith("bt2020") && !matrix.StartsWith("bt2020"),"Only SDR 8-bit yuv420p is enabled; HDR, wide gamut and high bit depth remain gated.");
             var i=new Info {Path=p,Demuxer=demuxer,W=(int)N(video,"width"),H=(int)N(video,"height"),Field=S(video,"field_order"),Codec=S(video,"codec_name"),
-                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),TimeBase=S(video,"time_base"),AudioTimeBase=a.Count==0?"":S(a[0],"time_base"),AudioCodec=a.Count==0?"":S(a[0],"codec_name"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
+                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),Sar=S(video,"sample_aspect_ratio"),TimeBase=S(video,"time_base"),AudioTimeBase=a.Count==0?"":S(a[0],"time_base"),AudioCodec=a.Count==0?"":S(a[0],"codec_name"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
             Require(i.W>0 && i.H>0 && i.Duration>0 && !double.IsInfinity(i.Duration),"Invalid source dimensions or duration.");
             var fps=S(video,"avg_frame_rate").Split('/');
             i.Fps=fps.Length==2?Fx.D(fps[0])/Fx.D(fps[1]):double.NaN;
@@ -123,9 +124,9 @@ namespace FFmpegForge
         sealed class Route
         {
             public List<string> V=new List<string>(), A=new List<string>();
-            public bool Deinterlaced, TimingChanged;
+            public bool Deinterlaced, TimingChanged, GeometryChanged;
             public PipelineCache Cache;
-            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,Cache=Cache}; }
+            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,Cache=Cache}; }
         }
         sealed class Evaluator
         {
@@ -225,7 +226,7 @@ namespace FFmpegForge
                     cropMeasured=true;
                     if(log!=null)log(crop==null?"Auto crop: no consistent black border found.":"Auto crop: "+crop);
                 }
-                if(crop!=null)r.V.Add(crop);
+                if(crop!=null){r.V.Add(crop);r.GeometryChanged=true;}
             }
             void Cache(Route r,PNode n)
             {
@@ -267,9 +268,30 @@ namespace FFmpegForge
                                 int k=n.Int("str",1);
                                 r.V.Add(n.Int("algo",0)==0? "hqdn3d="+new[]{"2","4","6"}[k] : "nlmeans=s="+new[]{"2","4","7"}[k]);break;
                             case "scale":
-                                Require(n.Int("type",0)==0,"Only Lanczos scale is enabled.");
-                                int h=(int)n.Num("height",1080);h+=h%2;
-                                r.V.Add("scale=-2:"+h+":flags=lanczos");break;
+                                int type=n.Int("type",0);
+                                if(type==0){
+                                    int h=(int)n.Num("height",1080);h+=h%2;
+                                    r.V.Add("scale=-2:"+h+":flags=lanczos");
+                                }else{
+                                    var scaler=Scaling.Types[type-1];
+                                    Require(!scaler.GpuOnly,"GPU scaler requires a separately verified Vulkan route.");
+                                    Require(!r.GeometryChanged&&i.Sar=="1:1"&&i.W%2==0&&i.H%2==0&&(i.Field=="progressive"||r.Deinterlaced),
+                                        "Factor scaling requires square pixels, even dimensions and no preceding resize/crop.");
+                                    Require(i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709"&&i.Range=="tv","Factor scaling requires explicitly tagged limited-range Rec.709.");
+                                    double factor=n.Num("factor",2);
+                                    double w=Math.Round(i.W*factor),h=Math.Round(i.H*factor);w+=w%2;h+=h%2;
+                                    Require(w<=7680&&h<=7680&&w*h<=33554432,"Scaled dimensions exceed the bounded CPU route.");
+                                    if(scaler.Key=="xbr"||scaler.Key=="hqx"){
+                                        double f=Math.Max(2,Math.Min(4,Math.Ceiling(factor-1e-6)));
+                                        Require(i.W*f*i.H*f<=33554432,"Pixel-art intermediate exceeds the bounded CPU route.");
+                                    }
+                                    var ss=new ConvSettings{ScaleEnabled=true,ScaleType=scaler.Key,ScaleFactor=factor,ScaleSharpness=50,ScaleOptimized=false,ScaleFidelity=false,ScaleFullChroma=false};
+                                    bool gpu;string scaleError;
+                                    var vf=Scaling.Filter(ss,new Job{Width=i.W,Height=i.H},false,out gpu,out scaleError);
+                                    Require(!gpu&&!String.IsNullOrEmpty(vf)&&scaleError==null,scaleError??"CPU scale chain unavailable.");
+                                    r.V.Add(vf+",format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
+                                }
+                                r.GeometryChanged=true;break;
                             case "fps":
                                 Require(n.Int("mode",0)==0,"Motion interpolation is not yet enabled.");
                                 r.V.Add("fps="+J(n.Num("fps",60)));r.TimingChanged=true;break;
@@ -331,7 +353,7 @@ namespace FFmpegForge
             Require(!p.Nodes.Any(n=>n.Bypass&&(n.Type=="source"||n.Type=="condition"||n.Type=="join"||n.Type=="output")),"Source, logic and output nodes cannot be bypassed.");
             foreach(var n in p.Nodes) {
                 if(n.Type=="ffmpeg"||n.Type=="ffaudio")CheckedFilter(n.Get("chain"),n.Type=="ffaudio");
-                if(n.Type=="scale")Require(n.Int("type",0)==0,"Only Lanczos scale is enabled.");
+                if(n.Type=="scale"&&n.Int("type",0)>0&&!n.Bypass)Require(!Scaling.Types[n.Int("type",0)-1].GpuOnly,"GPU scaler requires a separately verified Vulkan route.");
                 if(n.Type=="fps")Require(n.Int("mode",0)==0,"Motion interpolation is not yet enabled.");
             }
             var outputs=p.Nodes.Where(n=>n.Type=="output").ToList();
