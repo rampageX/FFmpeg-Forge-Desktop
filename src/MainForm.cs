@@ -4162,29 +4162,16 @@ namespace FFmpegForge
         }
         void OpenSourceTimeline()
         {
-            if(running)return;
+            if(running||!ReadyForLiteTool())return;
             var j=SelectedJob()??list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).FirstOrDefault(x=>x.Kind==MediaKind.Video);
             if(j==null||!j.Probed||j.Kind!=MediaKind.Video||!j.HasVideo||j.Duration<=0){MessageBox.Show(this,"Select a probed video with known duration.","Timeline",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
-            using(var f=new Form{Text="Timeline · "+Path.GetFileName(j.Path),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.None,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=fUI,ClientSize=new Size(Theme.S(640),Theme.S(260)),Padding=new Padding(Theme.S(14))}){
-                f.HandleCreated+=(s,e)=>DarkTitle.Apply(f.Handle);
-                var section=Section("IN / OUT · "+SourceTrim.Hms(j.Duration));
-                var start=Txt(j.TimelineTrim!=null&&j.TimelineTrim.In>=0?SourceTrim.Hms(j.TimelineTrim.In):"");
-                var end=Txt(j.TimelineTrim!=null&&j.TimelineTrim.Out>0?SourceTrim.Hms(j.TimelineTrim.Out):"");
-                AddRow(section,"In (blank = inherit global)",start);AddRow(section,"Out (blank = inherit global)",end);
-                var apply=Btn("Apply to this file",0);apply.Primary=true;apply.Dock=DockStyle.Top;AddRow(section,null,apply);
-                var clear=Btn("Clear In/Out",0);clear.Dock=DockStyle.Top;AddRow(section,null,clear);
-                var status=new Label{AutoSize=true,ForeColor=Theme.Muted,Text="Time: HH:MM:SS.fff or seconds. Only this file is affected."};AddRow(section,null,status);
-                apply.Click+=(s,e)=>{
-                    try{
-                        double a=ParseTime(start.Text),b=ParseTime(end.Text);
-                        SessionRequire(String.IsNullOrWhiteSpace(start.Text)||a>=0,"Invalid In point.");
-                        SessionRequire(String.IsNullOrWhiteSpace(end.Text)||b>0,"Invalid Out point.");
-                        j.TimelineTrim=SourceTrim.Create(j,a,b);RefreshRow(j);SaveSessionQueue();f.DialogResult=DialogResult.OK;f.Close();
-                    }catch(Exception ex){status.Text=ex.Message;status.ForeColor=Theme.Error;}
-                };
-                clear.Click+=(s,e)=>{start.Text=end.Text="";};
-                f.Controls.Add(section);f.ShowDialog(this);
-            }
+            try{
+                using(var f=new TimelineForm(j,Snapshot())){
+                    if(f.ShowDialog(this)!=DialogResult.OK)return;
+                    j.TimelineTrim=f.Result;RefreshRow(j);SaveSessionQueue();
+                    Log(j.TimelineTrim==null?"Cleared In/Out: "+Path.GetFileName(j.Path):"In/Out for "+Path.GetFileName(j.Path)+": "+SourceTrim.Hms(j.TimelineTrim.In)+" → "+SourceTrim.Hms(j.TimelineTrim.Out),Theme.Accent1);
+                }
+            }catch(Exception ex){MessageBox.Show(this,ex.Message,"Timeline",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         }
         void ValidateProjectResources(SessionRecovery.Snapshot snapshot)
         {
