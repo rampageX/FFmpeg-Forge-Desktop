@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - Pipeline LUT strength and auto crop
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/PipelineExec.cs', 'src/PipelineModel.cs', 'src/PipelineStudio.cs', '.github/workflows/migrate-41-pipeline-studios.yml']
+    paths: ['src/PipelineExec.cs', 'src/CacheStore.cs', 'src/PipelineModel.cs', 'src/PipelineStudio.cs', '.github/workflows/migrate-41-pipeline-studios.yml']
   workflow_dispatch:
 
 permissions:
@@ -179,6 +179,7 @@ jobs:
                   Output(cp,eqc," (direct B)");
                   var cplans=Plan(cp,input,dir);
                   Check(cplans.Count==4&&cplans[0].Cache!=null&&Object.ReferenceEquals(cplans[0].Cache,cplans[1].Cache)&&cplans[2].Cache==null&&cplans[3].Cache==null,"Cache plan not shared or isolated");
+                  Check(cplans[0].Cache.Path.StartsWith(CacheStore.Root+"\\",StringComparison.OrdinalIgnoreCase),"Pipeline cache not in leased root");
                   Check(cplans[0].Cache.Arguments.Contains("eq=contrast=1.08")&&!cplans[0].Arguments.Contains("eq=contrast")&&cplans[2].Arguments.Contains("eq=contrast"),"Cache prefix not separated");
                   cn.Cache=false;Check(Plan(cp,input,dir).All(x=>x.Cache==null),"Disabled cache not inline");cn.Cache=true;
                   cs.P["start"]="1";Reject(()=>Plan(cp,input,dir),"trim before cache");cs.P["start"]="0";
@@ -186,7 +187,7 @@ jobs:
                   Reject(()=>Plan(cp,input,dir),"audio filter before cache");cp.Links.RemoveAll(l=>l.To==cn.Id||l.To==af.Id);cp.Nodes.Remove(af);cp.Link(eqc,cn);
                   var cf=Plan(cp,input,dir);cf[0].Arguments+=" -c:v nonexistent_test_encoder";
                   Reject(()=>PipelineExec.Execute(cf,null,Console.WriteLine,()=>false),"failure after caching");
-                  Check(!Directory.GetFiles(dir,".forge-*").Any()&&!File.Exists(cf[0].Destination),"Cache failure leaked files");
+                  Check(!Directory.GetFiles(dir,".forge-*").Any()&&!File.Exists(cf[0].Destination)&&!File.Exists(cf[0].Cache.Path),"Cache failure leaked files");
                   var logs=new List<string>();PipelineExec.Execute(cplans,null,l=>{logs.Add(l);Console.WriteLine(l);},()=>false);
                   Check(logs.Count(l=>l.StartsWith("Caching node "))==1&&logs.Count(l=>l.StartsWith("Reusing cache node "))==1,"Cache was not reused exactly once");
                   for(int k=0;k<2;k++){
@@ -197,7 +198,7 @@ jobs:
                       string ab="-v error -i "+Fx.Q(cplans[k+2].Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -";
                       Check(Fx.Capture(aa)==Fx.Capture(ab),"Cached decoded audio mismatch");
                   }
-                  Check(!Directory.GetFiles(dir,".forge-*").Any(),"Cache cleanup failed");
+                  Check(!Directory.GetFiles(dir,".forge-*").Any()&&cplans.Where(x=>x.Cache!=null).All(x=>!File.Exists(x.Cache.Path)),"Cache cleanup failed");
                   var lp=new Pipeline();var ls=lp.Add("source",0,0,"dur","1");
                   var l0=lp.Add("lut",0,0,"file",lut,"mix","0");lp.Link(ls,l0);Output(lp,l0," (mix0)");
                   var l50=lp.Add("lut",0,0,"file",lut,"mix","50");lp.Link(ls,l50);Output(lp,l50," (mix50)");
