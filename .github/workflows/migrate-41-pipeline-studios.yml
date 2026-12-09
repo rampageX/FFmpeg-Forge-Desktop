@@ -157,6 +157,31 @@ jobs:
                   var mp100=Plan(motion,input,dir);PipelineExec.Execute(mp100.Take(1).ToList(),null,Console.WriteLine,()=>false);
                   Check(Fx.Info(mp100[0].Destination).FpsNum==100&&mp100[0].MotionFrames==400,"100 fps interpolation");
                   Console.WriteLine("PASS: traditional motion interpolation 25 to 50/100 fps, exact decoded timestamps and frame count, audio hash and isolation");
+                  string proSrc=Path.Combine(dir,"Professional source & test.mkv"),pe;
+                  int pc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=640x360:rate=25:duration=1")+" -f lavfi -i sine=frequency=1000:sample_rate=48000:duration=1 -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a pcm_s16le "+Fx.Q(proSrc),1,null,Console.WriteLine,()=>false,out pe);
+                  Check(pc==0,"Professional fixture: "+pe);
+                  var pro=new Pipeline();var ps=pro.Add("source",0,0);
+                  var formats=Formats.All.Where(x=>x.Kind==MediaKind.Video||x.Kind==MediaKind.Audio).ToList();
+                  var keys=new[]{"prores_proxy","prores_lt","prores_std","prores","dnxhr_lb","dnxhr_sq","dnxhr","dnxhr_hqx","dnxhr_444"};
+                  var choices=formats.Where(x=>keys.Contains(x.VCodec)&&(x.Ext=="mov"||x.Ext=="mkv"||x.Ext=="mxf")).ToList();
+                  Check(choices.Count==11,"Professional fixture formats");
+                  foreach(var fmt in choices){var node=Output(pro,ps," (pro "+fmt.Ext+" "+fmt.VCodec+")");node.P["format"]=formats.IndexOf(fmt).ToString();}
+                  var pp=Plan(pro,proSrc,dir);
+                  Check(pp.Count==11&&pp.All(x=>x.ProfessionalCodec!=null&&x.MotionFrames==25&&x.Arguments.Contains("-c:a pcm_s24le")),"Professional plans");
+                  var first=pro.Nodes.First(x=>x.Type=="output");
+                  first.P["vcodec"]=Formats.VideoCodecs.FindIndex(x=>x.Key=="h264").ToString();
+                  Reject(()=>Plan(pro,proSrc,dir),"inconsistent professional profile");first.P["vcodec"]="0";
+                  ps.P["dur"]="0.5";Reject(()=>Plan(pro,proSrc,dir),"professional trim");ps.P["dur"]="0";
+                  first.P["akbps"]="128";Reject(()=>Plan(pro,proSrc,dir),"PCM bitrate");first.P["akbps"]="0";
+                  PipelineExec.Execute(pp,null,Console.WriteLine,()=>false);
+                  string pah=Fx.Capture("-loglevel error -i "+Fx.Q(proSrc)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -").Trim();
+                  Check(pah.StartsWith("SHA256="),"Professional source audio hash");
+                  foreach(var x in pp){
+                      Check(File.Exists(x.Destination),"Professional output missing");
+                      string ah=Fx.Capture("-loglevel error -i "+Fx.Q(x.Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -").Trim();
+                      Check(ah==pah,"Professional PCM sample mismatch: "+x.Destination);
+                  }
+                  Console.WriteLine("PASS: actual eleven professional ProRes/DNxHR delivery profiles, exact decoded timestamps, metadata and PCM sample hash");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
