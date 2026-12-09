@@ -20,7 +20,7 @@ namespace FFmpegForge
         public static SourceTrim Create(Job j,double a,double b){
             if(a==-1&&b==-1)return null;
             Validate(a,b);
-            Need(j!=null&&j.Probed&&j.Kind==MediaKind.Video&&j.HasVideo&&j.Duration>0,"Timeline requires a probed video with known duration.");
+            Need(j!=null&&j.Probed&&j.Kind==MediaKind.Video&&j.HasVideo&&j.Duration>0&&Point(j.Duration),"Timeline requires a probed video with known duration.");
             Need(a<j.Duration&&b<=j.Duration,"In/Out exceeds source duration.");
             string p=AdvancedRecovery.RequireLocalResource(Path.GetFullPath(j.Path));
             var f=new FileInfo(p);return new SourceTrim(p,f.Length,f.LastWriteTimeUtc.Ticks,a,b);
@@ -54,7 +54,7 @@ namespace FFmpegForge
             if(trim==null)return s;
             try{
                 Need(trim.Matches(j),"Timeline source changed; clear or reset In/Out.");
-                Need(j.Probed&&j.Kind==MediaKind.Video&&j.HasVideo&&j.Duration>0,"Timeline requires a probed video with known duration.");
+                Need(j.Probed&&j.Kind==MediaKind.Video&&j.HasVideo&&j.Duration>0&&Point(j.Duration),"Timeline requires a probed video with known duration.");
                 if(trim.In>=0)s.TrimStart=trim.In;
                 if(trim.Out>0)s.TrimEnd=trim.Out;
                 double a=Math.Max(0,s.TrimStart),b=s.TrimEnd>0?s.TrimEnd:j.Duration;
@@ -62,9 +62,10 @@ namespace FFmpegForge
                 Need(!s.SmartResume,"Timeline trimming is not supported by resumable encoding.");
                 Need(s.Format!=null&&s.Format.Kind==MediaKind.Video&&s.SeqExport==0&&!s.KeepVideo&&s.VCodec!="copy"&&s.Format.VCodec!="copy","Timeline production currently requires video re-encoding, not stream copy or sequence export.");
                 Need(!AudioTracks.Active(s)&&!s.RtxActive&&!s.DnEnabled&&!s.CaiEnabled&&(s.Seed==null||!s.Seed.Enabled)&&(s.Vision==null||!s.Vision.Enabled),"Timeline trimming is not yet validated with external tracks or separate AI stages.");
+                Need(s.Deint==0&&s.ExtraInputs.Count==0&&String.IsNullOrWhiteSpace(s.FilterComplex)&&String.IsNullOrWhiteSpace(s.CustomArgs),"Timeline trimming is not yet validated with separate deinterlace, extra inputs or custom command graphs.");
                 return s;
             }catch(Exception ex){error=ex.Message;return null;}
         }
-        public static string Hms(double t){return t<0?"—":TimeSpan.FromSeconds(t).ToString(@"hh\:mm\:ss\.fff");}
+        public static string Hms(double t){if(t<0||!Point(t))return "—";var v=TimeSpan.FromSeconds(t);return ((long)v.TotalHours).ToString("00",CultureInfo.InvariantCulture)+v.ToString(@"\:mm\:ss\.fff");}
     }
 }
