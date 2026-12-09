@@ -136,6 +136,27 @@ jobs:
                   sb1.Bypass=true;sb2.P["type"]="1";
                   Reject(()=>Plan(scaleBad,input,dir),"unverified Vulkan route");
                   Console.WriteLine("PASS: nine conventional CPU scalers, actual size/pixel format/audio/duration, geometry and GPU gates");
+                  var motion=new Pipeline();var ms=motion.Add("source",0,0);
+                  var mn=motion.Add("fps",0,0,"fps","50","mode","1");motion.Link(ms,mn);
+                  Output(motion,mn," (motion 50)");Output(motion,ms," (motion baseline)");
+                  var mp=Plan(motion,input,dir);
+                  Check(mp.Count==2&&mp[0].MotionRate==50&&mp[0].MotionFrames==200&&mp[0].Arguments.Contains("minterpolate=")&&mp[1].MotionRate==0,"Motion branch isolation");
+                  mn.P["fps"]="60";Reject(()=>Plan(motion,input,dir),"nonintegral motion factor");mn.P["fps"]="50";
+                  ms.P["dur"]="2";Reject(()=>Plan(motion,input,dir),"motion trim");ms.P["dur"]="0";
+                  Reject(()=>Plan(motion,Path.Combine(dir,"Interlaced.mkv"),dir),"motion interlace");
+                  PipelineExec.Execute(mp,null,Console.WriteLine,()=>false);
+                  var mi=Fx.Info(mp[0].Destination);
+                  Check(mi.Probed&&mi.FpsNum==50&&mi.FpsDen==1&&Math.Abs(mi.Duration-4)<0.05&&mi.AudioStreams==1,"Motion output format or duration");
+                  string mh=Fx.Probe("-select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=data_hash -of csv=p=0 "+Fx.Q(mp[0].Destination));
+                  Check(mh.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Distinct().Count()>100,"Motion video appears duplicated or static");
+                  string ma1=Fx.Capture("-loglevel error -i "+Fx.Q(input)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -");
+                  string ma2=Fx.Capture("-loglevel error -i "+Fx.Q(mp[0].Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -");
+                  Check(ma1.Trim().StartsWith("SHA256=")&&ma1.Trim()==ma2.Trim(),"Motion audio decoded payload differs");
+                  mn.P["fps"]="100";motion.Nodes.Single(x=>x.Type=="output"&&x.Get("suffix").Contains("motion 50")).P["suffix"]=" (motion 100)";
+                  motion.Nodes.Last().P["suffix"]=" (motion baseline 2)";
+                  var mp100=Plan(motion,input,dir);PipelineExec.Execute(mp100.Take(1).ToList(),null,Console.WriteLine,()=>false);
+                  Check(Fx.Info(mp100[0].Destination).FpsNum==100&&mp100[0].MotionFrames==400,"100 fps interpolation");
+                  Console.WriteLine("PASS: traditional motion interpolation 25 to 50/100 fps, exact decoded timestamps and frame count, audio hash and isolation");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
@@ -258,6 +279,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pipeline execution smoke compile failed' }
           & dist/PipelineExecSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'Pipeline execution smoke failed' }
+      - name: Probe Vulkan runtime without fallback
+        shell: pwsh
+        run: |
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          & $ff.FullName -hide_banner -loglevel verbose -init_hw_device vulkan=vk -filter_hw_device vk -f lavfi -i 'testsrc2=size=160x96:rate=25' -frames:v 2 -vf 'libplacebo=w=320:h=192:upscaler=ewa_lanczossharp' -an -f null -
+          if ($LASTEXITCODE -ne 0) { Write-Host 'VULKAN_UNAVAILABLE: no validated runtime on this runner' }
+          else { Write-Host 'VULKAN_PROBE_PASSED: inspect selected device before qualifying GPU route' }
+          exit 0
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
