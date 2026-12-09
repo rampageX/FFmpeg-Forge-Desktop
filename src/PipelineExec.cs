@@ -237,7 +237,7 @@ namespace FFmpegForge
                 Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&!r.TimingChanged&&r.A.Count==0,
                     "Cache requires full source duration, no preceding frame-rate changes, deinterlacing or audio filters.");
                 Require(i.Channels==0||i.AudioTimeBase=="1/1000","Cache requires a millisecond audio time base.");
-                var path=Path.Combine(destination,".forge-cache-"+Guid.NewGuid().ToString("N")+".mkv");
+                var path=Path.Combine(CacheStore.TempDir("pipeline-cache"),".forge-cache-"+Guid.NewGuid().ToString("N")+".mkv");
                 string args="-protocol_whitelist file -f matroska -i "+Fx.Q(i.Path)+" -map 0:v:0 -map 0:a:0? -sn -dn";
                 if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                 args+=" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a copy -map_metadata 0 -map_chapters -1";
