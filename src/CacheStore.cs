@@ -72,6 +72,7 @@ namespace FFmpegForge
             public long Bytes;
             public int Files;
             public DateTime Newest;
+            public Dictionary<string,long> Categories=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
         }
         public sealed class Result{
             public long Freed;
@@ -128,6 +129,13 @@ namespace FFmpegForge
                         VerifyMarker(e.Path,e.Key);
                         var tree=ReadTree(e.Path);
                         e.Bytes=tree.Bytes;e.Files=tree.Files.Count-1;e.Newest=tree.Newest;
+                        foreach(var file in tree.Files){
+                            string relative=file.FullName.Substring(e.Path.Length+1);
+                            int slash=relative.IndexOf(Path.DirectorySeparatorChar);
+                            if(slash<0&&relative==".owner")continue;
+                            string category=slash<0?"(root)":relative.Substring(0,slash);
+                            long old;e.Categories.TryGetValue(category,out old);e.Categories[category]=checked(old+file.Length);
+                        }
                         e.Safe=true;e.Status=e.Active?"Active / protected":"Inactive";
                     }
                 }catch(Exception ex){e.Safe=false;e.Status=ex.Message;}
@@ -138,6 +146,38 @@ namespace FFmpegForge
             string root=LocalRoot(directory);
             if(!Directory.Exists(root))return new List<Entry>();
             using(Gate(root))return InventoryLocked(root);
+        }
+        public sealed class Resource
+        {
+            public string Name,Path,Status;
+            public long Bytes;
+            public int Files;
+            public bool Complete;
+        }
+        public static List<Resource> ProtectedInventory(IEnumerable<KeyValuePair<string,string>> roots)
+        {
+            var result=new List<Resource>();var seen=new List<string>();
+            foreach(var entry in roots){
+                var item=new Resource{Name=entry.Key,Path=entry.Value,Status="Protected / not scanned"};
+                result.Add(item);
+                try{
+                    string p=LocalRoot(entry.Value);item.Path=p;
+                    Need(!seen.Any(x=>String.Equals(x,p,StringComparison.OrdinalIgnoreCase)||p.StartsWith(x+"\\",StringComparison.OrdinalIgnoreCase)||x.StartsWith(p+"\\",StringComparison.OrdinalIgnoreCase)),"Overlapping inventory root; not counted twice.");
+                    seen.Add(p);
+                    if(!Directory.Exists(p)){item.Status="Not present";item.Complete=true;continue;}
+                    var tree=ReadTree(p);item.Bytes=tree.Bytes;item.Files=tree.Files.Count;item.Complete=true;item.Status="Protected / read only";
+                }catch(Exception ex){item.Status="Not counted: "+ex.Message;}
+            }
+            return result;
+        }
+        public static IEnumerable<KeyValuePair<string,string>> ProtectedRoots()
+        {
+            // Disjoint roots; old shared temporary files may contain persistent
+            // references, so never hand them to the destructive cache API.
+            yield return new KeyValuePair<string,string>("Legacy shared cache / LUTs",Path.Combine(Path.GetTempPath(),"FFmpegForge"));
+            yield return new KeyValuePair<string,string>("Resume checkpoints",ResumeEncoding.Root);
+            yield return new KeyValuePair<string,string>("Saved masks",Path.Combine(AppPaths.DataDir,"masks"));
+            yield return new KeyValuePair<string,string>("Tools package cache",Path.Combine(ColorTools.Root,"cache"));
         }
         public static Result Clean(string directory,IEnumerable<string> selected,int days,long maxMiB,bool all,bool automatic){
             Need(days>=1&&days<=365&&maxMiB>=500&&maxMiB<=2000000,"Invalid cache cleanup policy.");
