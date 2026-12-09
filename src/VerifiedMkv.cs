@@ -381,7 +381,7 @@ namespace FFmpegForge
             Need(m.Success,"Missing video packet "+key+".");return m.Groups[1].Value;
         }
         static string HdrPacketHash(string path,bool patch,Func<bool> cancel){
-            var patches=new List<HdrPatch>();
+            var patches=new List<HdrPatch>();long patchBytes=0;
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=pos,size,data_hash -of compact=p=0:nk=0 "+Fx.Q(path)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             string result;
             using(var hash=SHA256.Create())using(var packetHash=SHA256.Create())
@@ -413,7 +413,8 @@ namespace FFmpegForge
                             byte[] replacement=(type==39||type==40)?HdrSeiReplacement(data,i,count):null;
                             if(replacement!=null){
                                 Need(patch,"HDR10+ SEI remains in output.");
-                                Need(patches.Count<2000000&&replacement.Length<=1024*1024,"HDR10+ patch limit reached.");
+                                patchBytes+=replacement.Length;
+                                Need(patches.Count<2000000&&replacement.Length<=1024*1024&&patchBytes<=256L*1024*1024,"HDR10+ patch memory limit reached.");
                                 patches.Add(new HdrPatch{Offset=offset+i-4,Data=replacement});
                                 Buffer.BlockCopy(replacement,0,data,i-4,replacement.Length);
                             }

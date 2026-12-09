@@ -495,7 +495,7 @@ jobs:
                   Check(Fx.Run("-i "+Fx.Q(a86meta)+" -vf "+Fx.Q(ColorProduction.HdrManagedChain(Fx.Info(a86meta)))+" -an -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(staticTmRef),1,null,null,()=>false,out colerr)==0,"Static HDR tone map reference: "+colerr);
                   var tmout=colg.Nodes.Single(n=>n.Type=="output");
                   foreach(string ck in new[]{"ffv1","h265","av1"}){
-                      tmout.P["vcodec"]=Formats.VideoCodecs.FindIndex(c=>c.Key==ck).ToString();
+                      tmout.P["vcodec"]=Formats.VideoCodecs.FindIndex(codecChoice=>codecChoice.Key==ck).ToString();
                       tmout.P["suffix"]=" (static tone "+ck+")";
                       var t=Plan(colg,a86meta,dir);
                       Check(t.Count==1&&t[0].DeepMaster==null&&t[0].DeepLight==null&&t[0].DeepNativeMaster==null&&t[0].DeepFrames==25&&t[0].DeepTransfer=="bt709","Static tone mapping output plan");
