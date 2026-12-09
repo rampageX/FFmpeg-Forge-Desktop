@@ -35,7 +35,14 @@ namespace FFmpegForge
             Directory.CreateDirectory(d);
             return d;
         }
-        public static string Temp(string sub, string ext) { return Path.Combine(TempDir(sub), Guid.NewGuid().ToString("N") + ext); }
+        public static string Temp(string sub, string ext)
+        {
+            // Only audited transient producers move into the leased cache. Do not
+            // move shared/persistent resources or user-selected output directories.
+            string dir = new[]{"toolbox","sync","benchmark","mask-preview","mask-alpha","audiolab"}.Contains(sub)
+                ? CacheStore.TempDir(sub) : TempDir(sub);
+            return Path.Combine(dir, Guid.NewGuid().ToString("N") + ext);
+        }
 
         /// A new file next to the source: "name (tag).ext", "name (tag) 2.ext"…
         public static string OutPath(string src, string tag, string ext, string dir = null)
