@@ -1108,6 +1108,8 @@ namespace FFmpegForge
                     f.ShowDialog(this);
                 }
             });
+            m.Items.Add("Timeline / In-Out points…", null, (s,e)=>OpenSourceTimeline());
+            m.Items.Add("Clear selected file In/Out", null, (s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.TimelineTrim=null;RefreshRow(j);SaveSessionQueue();}});
             m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
             m.Items.Add("Pipeline Studio…", null, (s, e) =>
             {
@@ -2062,7 +2064,7 @@ namespace FFmpegForge
                 if (it.Tag != j) continue;
                 it.SubItems[1].Text = Formats.KindName(j.Kind);
                 it.SubItems[2].Text = j.Info;
-                it.SubItems[3].Text = j.Kind == MediaKind.Image && !CommandBuilder.IsAnimatedImageSource(j) ? "—" : FmtDur(j.Duration);
+                it.SubItems[3].Text = j.TimelineTrim!=null ? SourceTrim.Hms(Math.Max(0,j.TimelineTrim.In))+" → "+SourceTrim.Hms(j.TimelineTrim.Out>0?j.TimelineTrim.Out:j.Duration) : j.Kind == MediaKind.Image && !CommandBuilder.IsAnimatedImageSource(j) ? "—" : FmtDur(j.Duration);
                 it.SubItems[4].Text = FmtSize(j.Size);
                 string st = j.Status;
                 if (j.Status == StConverting && j.Progress > 0.02 && j.Progress < 1 && j.Started != default(DateTime))
@@ -2275,7 +2277,8 @@ namespace FFmpegForge
         {
             var j = SelectedJob();
             if (j == null) { Log("Add a file first.", Theme.Accent1); return; }
-            string err;var s=AutoPilotProduction.ForJob(j,Snapshot(),out err);
+            string err;var s=SourceTrim.ForJob(j,Snapshot(),out err);
+            if(s!=null)s=AutoPilotProduction.ForJob(j,s,out err);
             if(s==null){Log("Impossible: "+err,Theme.Error);return;}
             if(s.SmartResume){try{Log("Resume: "+ResumeEncoding.QueueVideoArgs(j,s)+"; independent 60 s segments, verified join; no single FFmpeg command.",Theme.Text);}catch(Exception ex){Log("Impossible: "+ex.Message,Theme.Error);}return;}
             double exp;
@@ -2330,6 +2333,7 @@ namespace FFmpegForge
             list.Invalidate();
             SaveSessionQueue();
             foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null))Log("AutoPilot per-file override: "+Path.GetFileName(j.Path)+" — "+j.AutoPilotRepair.Summary,Theme.Accent1);
+            foreach(var j in jobs.Where(j=>j.TimelineTrim!=null))Log("Timeline per-file override: "+Path.GetFileName(j.Path)+" — "+SourceTrim.Hms(j.TimelineTrim.In)+" → "+SourceTrim.Hms(j.TimelineTrim.Out),Theme.Accent1);
 
             running = true; cancelRequested = false;
             btnConvert.Enabled = false; btnCancel.Enabled = true;
@@ -2375,8 +2379,9 @@ namespace FFmpegForge
                 var job = jobs[i];
                 int index = i;
                 if (!job.Probed && !string.IsNullOrEmpty(Runner.FFprobe)) Runner.Probe(job);
-                string autoError;s=AutoPilotProduction.ForJob(job,queueSettings,out autoError);
-                if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ AutoPilot: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
+                string autoError;s=SourceTrim.ForJob(job,queueSettings,out autoError);
+                if(s!=null)s=AutoPilotProduction.ForJob(job,s,out autoError);
+                if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ Per-file settings: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
 
                 if(s.SmartResume){
                     job.Status=StConverting;job.Started=DateTime.Now;job.Progress=0;
@@ -4100,6 +4105,7 @@ namespace FFmpegForge
                 SessionRequire(!snapshot.JobPlans.ContainsKey(source),"Duplicate source repair plan.");
                 snapshot.JobPlans.Add(source,j.AutoPilotRepair.SerializeRecovery());
             }
+            foreach(var j in jobs.Where(j=>j.TimelineTrim!=null))snapshot.JobTrims.Add(Path.GetFullPath(j.Path),j.TimelineTrim.Serialize());
             return snapshot;
         }
         Dictionary<string,AutoPilotPlan> ParseSessionPlans(SessionRecovery.Snapshot snapshot)
@@ -4129,11 +4135,62 @@ namespace FFmpegForge
             }
             sessionRawNeedsReview=true;
         }
+        Dictionary<string,SourceTrim> ParseSessionTrims(SessionRecovery.Snapshot snapshot)
+        {
+            var result=new Dictionary<string,SourceTrim>(StringComparer.OrdinalIgnoreCase);
+            SessionRequire(snapshot.JobTrims!=null,"Invalid timeline map.");
+            var sources=new HashSet<string>(snapshot.Files,StringComparer.OrdinalIgnoreCase);
+            foreach(var entry in snapshot.JobTrims){
+                SessionRequire(sources.Contains(entry.Key)&&!result.ContainsKey(entry.Key),"Unbound or duplicate timeline interval.");
+                result.Add(entry.Key,SourceTrim.Parse(entry.Key,entry.Value));
+            }
+            return result;
+        }
+        void ApplySessionTrims(Dictionary<string,SourceTrim> trims)
+        {
+            var jobs=list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).ToArray();
+            foreach(var entry in trims){
+                var matches=jobs.Where(j=>String.Equals(j.Path,entry.Key,StringComparison.OrdinalIgnoreCase)).ToArray();
+                SessionRequire(matches.Length==1&&entry.Value.Matches(matches[0]),"Recovered In/Out no longer matches its source: "+entry.Key);
+            }
+            foreach(var j in jobs){
+                SourceTrim trim;
+                if(!trims.TryGetValue(j.Path,out trim))continue;
+                j.TimelineTrim=trim;RefreshRow(j);
+                Log("Restored In/Out: "+Path.GetFileName(j.Path)+" — "+SourceTrim.Hms(trim.In)+" → "+SourceTrim.Hms(trim.Out),Theme.Accent1);
+            }
+        }
+        void OpenSourceTimeline()
+        {
+            if(running)return;
+            var j=SelectedJob()??list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).FirstOrDefault(x=>x.Kind==MediaKind.Video);
+            if(j==null||!j.Probed||j.Kind!=MediaKind.Video||!j.HasVideo||j.Duration<=0){MessageBox.Show(this,"Select a probed video with known duration.","Timeline",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
+            using(var f=new Form{Text="Timeline · "+Path.GetFileName(j.Path),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.None,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=fUI,ClientSize=new Size(Theme.S(640),Theme.S(260)),Padding=new Padding(Theme.S(14))}){
+                f.HandleCreated+=(s,e)=>DarkTitle.Apply(f.Handle);
+                var section=Section("IN / OUT · "+SourceTrim.Hms(j.Duration));
+                var start=Txt(j.TimelineTrim!=null&&j.TimelineTrim.In>=0?SourceTrim.Hms(j.TimelineTrim.In):"");
+                var end=Txt(j.TimelineTrim!=null&&j.TimelineTrim.Out>0?SourceTrim.Hms(j.TimelineTrim.Out):"");
+                AddRow(section,"In (blank = inherit global)",start);AddRow(section,"Out (blank = inherit global)",end);
+                var apply=Btn("Apply to this file",0);apply.Primary=true;apply.Dock=DockStyle.Top;AddRow(section,null,apply);
+                var clear=Btn("Clear In/Out",0);clear.Dock=DockStyle.Top;AddRow(section,null,clear);
+                var status=new Label{AutoSize=true,ForeColor=Theme.Muted,Text="Time: HH:MM:SS.fff or seconds. Only this file is affected."};AddRow(section,null,status);
+                apply.Click+=(s,e)=>{
+                    try{
+                        double a=ParseTime(start.Text),b=ParseTime(end.Text);
+                        SessionRequire(String.IsNullOrWhiteSpace(start.Text)||a>=0,"Invalid In point.");
+                        SessionRequire(String.IsNullOrWhiteSpace(end.Text)||b>0,"Invalid Out point.");
+                        j.TimelineTrim=SourceTrim.Create(j,a,b);RefreshRow(j);SaveSessionQueue();f.DialogResult=DialogResult.OK;f.Close();
+                    }catch(Exception ex){status.Text=ex.Message;status.ForeColor=Theme.Error;}
+                };
+                clear.Click+=(s,e)=>{start.Text=end.Text="";};
+                f.Controls.Add(section);f.ShowDialog(this);
+            }
+        }
         void ValidateProjectResources(SessionRecovery.Snapshot snapshot)
         {
             SessionRequire(snapshot!=null&&snapshot.Settings!=null&&snapshot.Settings.Count>0,"Project has no encoding configuration.");
             foreach(string p in snapshot.Files)AdvancedRecovery.RequireLocalResource(p);
-            ParseSessionPlans(snapshot);
+            ParseSessionPlans(snapshot);ParseSessionTrims(snapshot);
             string reason;
             SessionRequire(snapshot.Settings.TryGetValue("unsupported",out reason)&&reason=="","Project requires unsupported settings: "+reason);
         }
@@ -4154,7 +4211,7 @@ namespace FFmpegForge
         {
             SessionRequire(!running,"A conversion is running.");
             ValidateProjectResources(snapshot);
-            var plans=ParseSessionPlans(snapshot);
+            var plans=ParseSessionPlans(snapshot);var trims=ParseSessionTrims(snapshot);
             var before=CurrentSessionSnapshot();
             SessionRequire(before.Settings["unsupported"]=="","Clear unsupported current options before opening a project: "+before.Settings["unsupported"]);
             bool rawBefore=sessionRawNeedsReview,reviewBefore=sessionConfigNeedsReview;
@@ -4167,7 +4224,7 @@ namespace FFmpegForge
                 RestoreSessionSettings(snapshot.Settings);
                 ClearAll();AddPaths(snapshot.Files);
                 SessionRequire(list.Items.Cast<ListViewItem>().Select(x=>((Job)x.Tag).Path).SequenceEqual(snapshot.Files,StringComparer.OrdinalIgnoreCase),"Could not restore the complete project queue.");
-                ApplySessionPlans(plans);
+                ApplySessionTrims(trims);ApplySessionPlans(plans);
                 sessionConfigNeedsReview=false;
                 sessionPreserveSnapshot=false;
             }catch{
@@ -4264,12 +4321,13 @@ namespace FFmpegForge
             if(choice==DialogResult.Yes){
                 bool restoredConfig=false;
                 var plans=new Dictionary<string,AutoPilotPlan>(StringComparer.OrdinalIgnoreCase);
+                var trims=new Dictionary<string,SourceTrim>(StringComparer.OrdinalIgnoreCase);
                 if(saved.Settings.Count>0){
-                    try{plans=ParseSessionPlans(saved);RestoreSessionSettings(saved.Settings);restoredConfig=true;}
+                    try{plans=ParseSessionPlans(saved);trims=ParseSessionTrims(saved);RestoreSessionSettings(saved.Settings);restoredConfig=true;}
                     catch(Exception ex){
                         Log("Conversion configuration not restored: "+ex.Message,Theme.Error);
                         if(MessageBox.Show(this,"The full encoding configuration cannot be restored: "+ex.Message+"\n\nRestore only the file list and review all settings manually? No leaves the original snapshot untouched.","Incomplete session recovery",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){sessionRecovery.Dispose();sessionRecovery=null;return;}
-                        plans.Clear();sessionConfigNeedsReview=true;
+                        plans.Clear();trims.Clear();sessionConfigNeedsReview=true;
                     }
                 }
                 var admitted=new List<string>();
@@ -4282,7 +4340,7 @@ namespace FFmpegForge
                 try{
                     AddPaths(files);
                     if(restoredConfig){
-                        try{ApplySessionPlans(plans);}
+                        try{ApplySessionTrims(trims);ApplySessionPlans(plans);}
                         catch(Exception ex){sessionConfigNeedsReview=true;Log("Source repair recovery refused; review the queue: "+ex.Message,Theme.Error);}
                     }
                 }finally{sessionRestoring=false;}
