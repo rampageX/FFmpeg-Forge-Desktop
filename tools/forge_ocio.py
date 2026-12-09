@@ -53,24 +53,47 @@ def main():
         processor = cfg.getProcessor(a.src, a.display, a.view, ocio.TRANSFORM_DIR_FORWARD).getDefaultCPUProcessor()
     b.setCubeSize(SIZE)
     raw = b.bake()
-    rows = []
-    declared = None
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or line.startswith("TITLE"):
-            continue
-        v = line.split()
-        if v[0] == "LUT_3D_SIZE" and len(v) == 2:
-            declared = int(v[1])
-        elif v[0] == "LUT_3D_INPUT_RANGE" and len(v) == 3 and list(map(float,v[1:])) == [0.0,1.0]:
-            continue
-        elif len(v) == 3:
-            rgb = tuple(map(float, v))
-            if not all(math.isfinite(x) and abs(x) <= 10000 for x in rgb):
-                raise ValueError("Non-finite or extreme OCIO LUT value")
-            rows.append(rgb)
-        else:
-            raise ValueError("Only unit-domain 3D LUT baking is supported: " + line)
+    # The Resolve baker emits a 1D cube for separable transforms (including
+    # identity). The video engine consumes a unit-domain 3D LUT. Sample the
+    # same official CPU processor directly, with the same red-fast grid,
+    # rather than dropping or misinterpreting the 1D table.
+    is_1d = any(line.strip().startswith("LUT_1D_SIZE ") for line in raw.splitlines())
+    if is_1d:
+        if any(line.strip().startswith("LUT_3D_SIZE ") for line in raw.splitlines()):
+            raise ValueError("Combined 1D shaper and 3D LUT not supported")
+        declared = SIZE
+        rows = []
+        for bi in range(SIZE):
+            for gi in range(SIZE):
+                for ri in range(SIZE):
+                    rgb = [ri/(SIZE-1), gi/(SIZE-1), bi/(SIZE-1)]
+                    value = processor.applyRGB(rgb)
+                    if value is None:
+                        value = rgb
+                    row = tuple(value)
+                    if len(row) != 3 or not all(math.isfinite(x) and abs(x) <= 10000 for x in row):
+                        raise ValueError("Invalid sampled OCIO RGB value")
+                    rows.append(row)
+        print("ok: separable OCIO transform sampled as a unit-domain 65^3 LUT")
+    else:
+        rows = []
+        declared = None
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith("TITLE"):
+                continue
+            v = line.split()
+            if v[0] == "LUT_3D_SIZE" and len(v) == 2:
+                declared = int(v[1])
+            elif v[0] == "LUT_3D_INPUT_RANGE" and len(v) == 3 and list(map(float,v[1:])) == [0.0,1.0]:
+                continue
+            elif len(v) == 3:
+                rgb = tuple(map(float, v))
+                if not all(math.isfinite(x) and abs(x) <= 10000 for x in rgb):
+                    raise ValueError("Non-finite or extreme OCIO LUT value")
+                rows.append(rgb)
+            else:
+                raise ValueError("Only unit-domain 3D LUT baking is supported: " + line)
     if declared != SIZE or len(rows) != SIZE**3:
         raise ValueError("Unexpected OCIO LUT dimensions")
     for ri,gi,bi in [(0,0,0),(32,32,32),(64,64,64),(64,0,0),(0,64,0),(0,0,64),(21,38,49)]:
