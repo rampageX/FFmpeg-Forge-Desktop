@@ -119,7 +119,7 @@ namespace FFmpegForge
             double value=0;
             foreach(string part in text.Split(':')){
                 double n;
-                if(!Double.TryParse(part,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n)||n<0||Double.IsNaN(n)||Double.IsInfinity(n))throw new InvalidOperationException("Invalid time.");
+                if(!Double.TryParse(part,NumberStyles.Float,CultureInfo.InvariantCulture,out n)||n<0||Double.IsNaN(n)||Double.IsInfinity(n))throw new InvalidOperationException("Invalid time.");
                 value=value*60+n;
             }
             if(text.Length==0||Double.IsInfinity(value))throw new InvalidOperationException("Invalid time.");
