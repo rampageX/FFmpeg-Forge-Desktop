@@ -258,7 +258,7 @@ namespace FFmpegForge
             var s = TargetSettings(a);
             string va = CommandBuilder.VideoArgs(a.VKey, s, a.Ext);
             var rates = new List<double>(); double wall = 0, media = 0;
-            string tmp = Path.Combine(Path.GetTempPath(), "FFmpegForge-measure-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".mkv");
+            string tmp = Path.Combine(CacheStore.TempDir("measure"), Guid.NewGuid().ToString("N") + ".mkv");
             try
             {
                 foreach (var st in starts)
@@ -382,7 +382,7 @@ namespace FFmpegForge
             error = null;
             string ext = Path.GetExtension(output).TrimStart('.').ToLowerInvariant();
             if (!Supported(ext)) { error = "unsupported container"; return false; }
-            string dir = Path.Combine(Path.GetTempPath(), "FFmpegForge-cover-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string dir = Path.Combine(CacheStore.TempDir("cover"), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             string jpg = Path.Combine(dir, "cover.jpg"), tmp = Path.Combine(dir, "with_cover." + ext);
             try
