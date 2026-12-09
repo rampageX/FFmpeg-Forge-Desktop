@@ -442,6 +442,28 @@ jobs:
                       Check(a88h!=Fx.Capture("-loglevel error -i "+Fx.Q(a88src)+" "+a87hasharg).Trim(),"Native filters did not change pixels");
                   }
                   a88dn.P["algo"]="1";a88o.P["suffix"]=" (unsupported nlmeans)";Reject(()=>Plan(a88g,a86meta,dir),"8-bit intermediate in nlmeans");
+                  // Custom allowlisted 10-bit filters must not negotiate an 8-bit intermediate.
+                  var a91g=new Pipeline();var a91s=a91g.Add("source",0,0);
+                  string[] a91filters={"hflip,vflip","hqdn3d=luma_spatial=3","unsharp=lx=5:ly=5:la=0.5","median=radius=2:percentile=0.5","hqdn3d=luma_spatial=3,median=radius=2,unsharp=lx=5:ly=5:la=0.5"};
+                  var a91nodes=new List<PNode>();
+                  for(int a91k=0;a91k<a91filters.Length;a91k++){
+                      var a91n=a91g.Add("ffmpeg",0,0,"chain",a91filters[a91k]);a91g.Link(a91s,a91n);a91nodes.Add(a91n);Output(a91g,a91n," (native custom "+a91k+")");
+                  }
+                  foreach(string a91src in new[]{a86meta,Path.Combine(dir,"Native 10-bit arib-std-b67.mkv"),Path.Combine(dir,"Native 10-bit bt709.mkv")}){
+                      var a91p=Plan(a91g,a91src,dir);Check(a91p.Count==a91filters.Length,"Native custom plan count");PipelineExec.Execute(a91p,null,Console.WriteLine,()=>false);
+                      string a91sourceHash=Fx.Capture("-loglevel error -i "+Fx.Q(a91src)+" "+a87hasharg).Trim();
+                      for(int a91k=0;a91k<a91filters.Length;a91k++){
+                          string a91ref=Path.Combine(dir,Path.GetFileNameWithoutExtension(a91src)+" (custom reference "+a91k+").mkv"),a91err;
+                          Check(Fx.Run("-noauto_conversion_filters -i "+Fx.Q(a91src)+" -vf "+Fx.Q(a91filters[a91k])+" -an -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(a91ref),1,null,null,()=>false,out a91err)==0,"Native custom filter reference: "+a91err);
+                          string a91hash=Fx.Capture("-loglevel error -i "+Fx.Q(a91ref)+" "+a87hasharg).Trim();
+                          Check(a91hash.StartsWith("SHA256=")&&a91hash!=a91sourceHash&&a91hash==Fx.Capture("-loglevel error -i "+Fx.Q(a91p[a91k].Destination)+" "+a87hasharg).Trim(),"Native custom filter sample mismatch: "+a91filters[a91k]);
+                      }
+                  }
+                  var a91bad=new Pipeline();var a91bs=a91bad.Add("source",0,0);var a91bn=a91bad.Add("ffmpeg",0,0,"chain","null");a91bad.Link(a91bs,a91bn);Output(a91bad,a91bn," (native custom reject)");
+                  foreach(string a91chain in new[]{"eq=contrast=1.1","negate","deband=1thr=0.03","unsharp=lx=4","median=radius=6","hqdn3d=luma_spatial=21","movie=C:/secret.mp4","median=radius=2:percentile=1.1"}){
+                      a91bn.P["chain"]=a91chain;Reject(()=>Plan(a91bad,a86meta,dir),"Unsafe or unverified native custom filter: "+a91chain);
+                  }
+                  Console.WriteLine("PASS: native 10-bit custom flips, hqdn3d, unsharp, median and composition; SDR/PQ/HLG reference hashes, option and file access refusal");
                   // A long low-resolution source exercises streaming rather than a giant JSON capture.
                   string a88long=Path.Combine(dir,"Long HDR frame scan.mkv"),a88le;
                   Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=32x32:rate=60:duration=180")+" -vf "+Fx.Q("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")+" -c:v ffv1 -field_order progressive "+Fx.Q(a88long),180,null,null,()=>false,out a88le)==0,"Long HDR fixture: "+a88le);

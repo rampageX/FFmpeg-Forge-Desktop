@@ -112,7 +112,10 @@ namespace FFmpegForge
         // A general FFmpeg expression can read files, start streams or use command filters.
         static readonly Dictionary<string,string[]> VOptions = new Dictionary<string,string[]> {
             {"eq",new[]{"contrast","brightness","saturation","gamma"}},
-            {"hflip",new string[0]},{"vflip",new string[0]},{"negate",new string[0]},{"null",new string[0]}
+            {"hflip",new string[0]},{"vflip",new string[0]},{"negate",new string[0]},{"null",new string[0]},
+            {"hqdn3d",new[]{"luma_spatial","chroma_spatial","luma_tmp","chroma_tmp"}},
+            {"unsharp",new[]{"lx","ly","la","cx","cy","ca"}},
+            {"median",new[]{"radius","radiusV","percentile","planes"}}
         };
         static readonly Dictionary<string,string[]> AOptions = new Dictionary<string,string[]> {
             {"highpass",new[]{"f"}},{"lowpass",new[]{"f"}},{"volume",new[]{"volume"}},{"anull",new string[0]}
@@ -135,6 +138,10 @@ namespace FFmpegForge
                     if(kv.Length!=2 || !opts.Contains(kv[0]) || !Regex.IsMatch(kv[1],@"^[+-]?\d{1,5}(\.\d{1,6})?$") ||
                         !double.TryParse(kv[1],System.Globalization.NumberStyles.Float,Fx.IC,out value) || Math.Abs(value)>20000)
                         throw new InvalidOperationException("Unsupported filter option: "+o);
+                    if(a[0]=="hqdn3d"&&(value<0||value>20)||
+                       a[0]=="unsharp"&&((kv[0]=="la"||kv[0]=="ca")?(value< -1.5||value>1.5):(value<3||value>13||value!=Math.Truncate(value)||((int)value)%2==0))||
+                       a[0]=="median"&&(kv[0]=="percentile"?(value<0||value>1):kv[0]=="planes"?(value<1||value>7||value!=Math.Truncate(value)):(value<1||value>5||value!=Math.Truncate(value))))
+                        throw new InvalidOperationException("Filter option outside execution limits: "+o);
                     if(a[0]=="eq" && Math.Abs(value)>10 || a[0]=="volume" && (value<0 || value>10) ||
                        (a[0]=="highpass" || a[0]=="lowpass") && (value<1 || value>20000))
                         throw new InvalidOperationException("Filter option outside execution limits.");
@@ -395,7 +402,7 @@ namespace FFmpegForge
                         Require(!(i.AudioOnly||i.ExplicitAudio)||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Audio-only input or explicit audio track cannot use a video/cache processing node.");
                         Require(!i.CopyAllAudio||!new[]{"ffaudio","loudnorm","audiolab","cache","qtgmc","fps","deint"}.Contains(n.Type),"Copy all audio cannot use audio filters, cache, QTGMC or timing changes.");
                         Require(!i.EncodeAllAudio||!new[]{"audiolab","cache","qtgmc","fps","deint","restore"}.Contains(n.Type),"Encode all audio currently excludes Audio Lab, Restoration, cache, QTGMC and timing changes.");
-                        if(i.Deep)Require(n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null"}.Contains(x.Trim()))||n.Type=="scale"&&n.Int("type",0)==0||n.Type=="denoise"&&n.Int("algo",0)==0||n.Type=="sharpen","10-bit route supports native resize, flips, hqdn3d, CAS, audio filters and logic; nlmeans and other unverified processing are refused.");
+                        if(i.Deep)Require(n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null","hqdn3d","unsharp","median"}.Contains(x.Trim().Split('=')[0]))||n.Type=="scale"&&n.Int("type",0)==0||n.Type=="denoise"&&n.Int("algo",0)==0||n.Type=="sharpen","10-bit route supports native resize, flips, hqdn3d, CAS, unsharp, median, audio filters and logic; nlmeans and other unverified processing are refused.");
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;

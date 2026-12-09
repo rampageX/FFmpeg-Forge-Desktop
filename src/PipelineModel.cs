@@ -205,8 +205,8 @@ namespace FFmpegForge
                 join.Inputs = 2;
                 T("cache", "Cache point", "Input & logic", CIn, "Writes a verified lossless intermediate once for this run; downstream outputs share it. Limited SDR CFR MKV route; no cross-run cache yet.").Engine = true;
                 // FFmpeg (merged into one pass)
-                T("ffmpeg", "FFmpeg filters (video)", "FFmpeg", CFf, "Any FFmpeg video filter chain, e.g. hqdn3d=3,eq=contrast=1.05").Add(TParam.Text("chain", "Filter chain", "eq=contrast=1.05:saturation=1.1"));
-                T("ffaudio", "FFmpeg filters (audio)", "FFmpeg", CFf, "Any FFmpeg audio filter chain, e.g. highpass=f=80,acompressor").Add(TParam.Text("chain", "Filter chain", "highpass=f=80"));
+                T("ffmpeg", "FFmpeg filters (video)", "FFmpeg", CFf, "Allowlisted local numeric filters only. SDR: eq, hflip, vflip, negate, null, hqdn3d, unsharp, median; native 10-bit excludes eq/negate. Example: hqdn3d=luma_spatial=3,unsharp=lx=5:ly=5:la=0.5.").Add(TParam.Text("chain", "Filter chain", "eq=contrast=1.05:saturation=1.1"));
+                T("ffaudio", "FFmpeg filters (audio)", "FFmpeg", CFf, "Allowlisted local numeric filters only: highpass, lowpass, volume, anull. Example: highpass=f=80,volume=volume=0.8.").Add(TParam.Text("chain", "Filter chain", "highpass=f=80"));
                 T("deint", "Deinterlace (bwdif)", "FFmpeg", CFf, "Fast FFmpeg deinterlacing (use QTGMC for the best quality).").Add(TParam.Pick("mode", "Rate", 0, "Double rate (50 / 60p)", "Same rate (25 / 30p)"));
                 T("denoise", "Denoise (FFmpeg)", "FFmpeg", CFf, "hqdn3d (fast) or nlmeans (strong, slow).").Add(TParam.Pick("algo", "Filter", 0, "hqdn3d", "nlmeans")).Add(TParam.Pick("str", "Strength", 1, "Light", "Medium", "Strong"));
                 T("scale", "Scale", "FFmpeg", CFf, "Resize with Lanczos to a height or existing conventional CPU scalers by factor. Factor mode requires tagged square-pixel Rec.709 and no earlier resize/crop. Vulkan scalers remain gated.")

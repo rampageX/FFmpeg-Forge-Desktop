@@ -312,7 +312,7 @@ namespace FFmpegForge
             if (host != null) foreach (var f in host.QueueFiles().Take(20)) files.Items.Add(f);
             SetPipeline(PipelineTemplates.Templates()[0], null);
             Log("Pipeline Studio — bounded local SDR execution. Unsupported routes are rejected.");
-            Log("One video + optional mono/stereo audio, MP4/MKV outputs. No overwrite. Each output has its own FFmpeg pass.");
+            Log("Local video/audio processing with explicit supported format, track and filter combinations. No overwrite or silent fallback. Each output has its own FFmpeg pass.");
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }
