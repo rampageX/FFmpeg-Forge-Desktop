@@ -512,27 +512,27 @@ jobs:
                       string cmsHashArgs="-map 0:v:0 -an -c:v rawvideo -threads 1 -pix_fmt "+cmsPix+" -f hash -hash sha256 -";
                       Func<string,string> cmsHash=path=>Fx.Capture("-loglevel error -i "+Fx.Q(path)+" "+cmsHashArgs).Trim();
                       Check(Fx.Run("-i "+Fx.Q(colsrc)+" -map 0:v:0 -an -vf "+Fx.Q("format="+cmsPix+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -c:v ffv1 -pix_fmt "+cmsPix+" -field_order progressive -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+Fx.Q(cmsSrc),1,null,null,()=>false,out cmsErr)==0,"CMS fixture: "+cmsErr);
-                      var cg=new Pipeline();var cs=cg.Add("source",0,0);var cn=cg.Add("color",0,0,"src","4","grade",new GradeSettings{Enabled=true,CmOut="2020sdr"}.Serialize());cg.Link(cs,cn);Output(cg,cn," (2020)");
-                      var co=cg.Nodes.Single(n=>n.Type=="output");
+                      var cmsGraph=new Pipeline();var cmsSourceNode=cmsGraph.Add("source",0,0);var cmsColorNode=cmsGraph.Add("color",0,0,"src","4","grade",new GradeSettings{Enabled=true,CmOut="2020sdr"}.Serialize());cmsGraph.Link(cmsSourceNode,cmsColorNode);Output(cmsGraph,cmsColorNode," (2020)");
+                      var cmsOutputNode=cmsGraph.Nodes.Single(n=>n.Type=="output");
                       foreach(string space in new[]{"2020sdr","709"}){
                           string reference=Path.Combine(dir,"CMS reference "+space+" "+cmsPix+".mkv");
-                          cn.P["grade"]=new GradeSettings{Enabled=true,CmOut=space}.Serialize();co.P["suffix"]=" ("+space+")";
-                          var cp=Plan(cg,cmsSrc,dir);
+                          cmsColorNode.P["grade"]=new GradeSettings{Enabled=true,CmOut=space}.Serialize();cmsOutputNode.P["suffix"]=" ("+space+")";
+                          var cmsPlans=Plan(cmsGraph,cmsSrc,dir);
                           string ptag=space=="2020sdr"?"bt2020":"bt709",mtag=space=="2020sdr"?"bt2020nc":"bt709";
-                          Check(cp[0].DeepPixel==cmsPix&&cp[0].DeepPrimaries==ptag&&cp[0].DeepMatrix==mtag&&cp[0].DeepFrames==25,"CMS output plan");
-                          PipelineExec.Execute(cp,null,Console.WriteLine,()=>false);
+                          Check(cmsPlans[0].DeepPixel==cmsPix&&cmsPlans[0].DeepPrimaries==ptag&&cmsPlans[0].DeepMatrix==mtag&&cmsPlans[0].DeepFrames==25,"CMS output plan");
+                          PipelineExec.Execute(cmsPlans,null,Console.WriteLine,()=>false);
                           string chain=(space=="2020sdr"?"zscale=pin=709:tin=709:min=709:p=2020:t=709:m=2020_ncl":"zscale=pin=2020:tin=709:min=2020_ncl:p=709:t=709:m=709")+":rin=limited:r=limited,format="+cmsPix;
                           Check(Fx.Run("-i "+Fx.Q(cmsSrc)+" -map 0:v:0 -an -vf "+Fx.Q(chain)+" -c:v ffv1 -pix_fmt "+cmsPix+" "+Fx.Q(reference),1,null,null,()=>false,out cmsErr)==0,"CMS independent reference: "+cmsErr);
-                          Check(cmsHash(reference).StartsWith("SHA256=")&&cmsHash(reference)==cmsHash(cp[0].Destination)&&cmsHash(cmsSrc)!=cmsHash(cp[0].Destination),"CMS reference samples");
+                          Check(cmsHash(reference).StartsWith("SHA256=")&&cmsHash(reference)==cmsHash(cmsPlans[0].Destination)&&cmsHash(cmsSrc)!=cmsHash(cmsPlans[0].Destination),"CMS reference samples");
                           if(space=="2020sdr"){
-                              var bad=new Pipeline();var bs=bad.Add("source",0,0);Output(bad,bs," (unmanaged)");
-                              Reject(()=>Plan(bad,cp[0].Destination,dir),"Rec.2020 SDR without explicit conversion");
+                              var cmsBad=new Pipeline();var cmsBadSource=cmsBad.Add("source",0,0);Output(cmsBad,cmsBadSource," (unmanaged)");
+                              Reject(()=>Plan(cmsBad,cmsPlans[0].Destination,dir),"Rec.2020 SDR without explicit conversion");
                               foreach(string codec in cmsPix=="yuv420p"?new[]{"h264","h265","av1"}:new[]{"h265","av1"}){
-                                  co.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key==codec).ToString();co.P["suffix"]=" (cms "+codec+")";
-                                  var other=Plan(cg,cmsSrc,dir);PipelineExec.Execute(other,null,Console.WriteLine,()=>false);
-                                  Check(ColorProduction.SdrSpace(Fx.Info(other[0].Destination))=="2020sdr"&&Fx.Info(other[0].Destination).PixFmt==cmsPix,"Managed encoded signal");
+                                  cmsOutputNode.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key==codec).ToString();cmsOutputNode.P["suffix"]=" (cms "+codec+")";
+                                  var cmsEncoded=Plan(cmsGraph,cmsSrc,dir);PipelineExec.Execute(cmsEncoded,null,Console.WriteLine,()=>false);
+                                  Check(ColorProduction.SdrSpace(Fx.Info(cmsEncoded[0].Destination))=="2020sdr"&&Fx.Info(cmsEncoded[0].Destination).PixFmt==cmsPix,"Managed encoded signal");
                               }
-                              co.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key=="ffv1").ToString();cmsSrc=cp[0].Destination;
+                              cmsOutputNode.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key=="ffv1").ToString();cmsSrc=cmsPlans[0].Destination;
                           }
                       }
                   }
