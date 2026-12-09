@@ -55,10 +55,44 @@ namespace FFmpegForge
                 File.Move(tmp,path);
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
-        static int Frames(string path,int fps,Func<bool> cancel)
+        sealed class Signal
+        {
+            public string Pix, Matrix, Primaries, Transfer;
+            public bool Hdr { get { return Pix=="yuv420p10le"; } }
+            public string Tags { get { return " -color_range tv -colorspace "+Matrix+" -color_primaries "+Primaries+" -color_trc "+Transfer+" "; } }
+        }
+        static Signal ReadSignal(string pix,string matrix,string primaries,string transfer,string range)
+        {
+            bool sdr=pix=="yuv420p"&&matrix=="bt709"&&primaries=="bt709"&&transfer=="bt709";
+            bool hdr=pix=="yuv420p10le"&&matrix=="bt2020nc"&&primaries=="bt2020"&&(transfer=="smpte2084"||transfer=="arib-std-b67");
+            Need(range=="tv"&&(sdr||hdr),"Only tagged limited-range Rec.709 8-bit or BT.2020 PQ/HLG 10-bit is supported.");
+            return new Signal{Pix=pix,Matrix=matrix,Primaries=primaries,Transfer=transfer};
+        }
+        static void CheckHdrEncoder(string encoder,Signal signal)
+        {
+            if(signal.Hdr)Need(new[]{"ffv1","libx265","libsvtav1","hevc_nvenc","av1_nvenc"}.Contains(encoder),
+                "PQ/HLG 10-bit requires FFV1, x265, SVT-AV1 or HEVC/AV1 NVENC; no conversion or fallback.");
+        }
+        static string SignalVideoArgs(string args,Signal signal)
+        {
+            if(!signal.Hdr)return args;
+            string encoder=args.Split(' ')[1];CheckHdrEncoder(encoder,signal);
+            args=Regex.Replace(args,@"(?:^|\s)-pix_fmt\s+\S+","");
+            return args+" -pix_fmt "+(encoder.EndsWith("_nvenc",StringComparison.Ordinal)?"p010le":signal.Pix);
+        }
+        static void CheckFrameSideData(string line)
+        {
+            foreach(Match m in Regex.Matches(line,@"(?:^|\|)side_data_type=([^|]+)"))
+            {
+                string type=m.Groups[1].Value.Trim();
+                Need(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message",
+                    "Unsupported frame side data; cannot promise preservation: "+type);
+            }
+        }
+        static int Frames(string path,int fps,Signal signal,Func<bool> cancel)
         {
             // Read actual decoded presentation timestamps, not container duration.
-            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer -of compact=p=0:nk=0 "+Fx.Q(path)){
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=0:nk=0 "+Fx.Q(path)){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             int count=0;
             using(var p=Process.Start(psi)){
@@ -67,10 +101,11 @@ namespace FFmpegForge
                     for(;;){
                         var t=p.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);
                         Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;
+                        CheckFrameSideData(line);
                         var m=Regex.Match(line,@"(?:^|\|)best_effort_timestamp_time=([^|]+)");
                         if(!m.Success){if(String.IsNullOrWhiteSpace(line)||line.StartsWith("side_data"))continue;throw new InvalidOperationException("Missing decoded PTS.");}
                         Need(Math.Abs(Fx.D(m.Groups[1].Value)-count/(double)fps)<=0.0015,"Nonzero start, VFR or discontinuous timestamps.");
-                        Need(line.Contains("pix_fmt=yuv420p")&&line.Contains("interlaced_frame=0")&&line.Contains("color_range=tv")&&line.Contains("color_space=bt709")&&line.Contains("color_primaries=bt709")&&line.Contains("color_transfer=bt709"),"Decoded signal differs from tagged progressive Rec.709 8-bit.");
+                        Need(Regex.IsMatch(line,@"(?:^|\|)pix_fmt="+signal.Pix+@"(?:\||$)")&&line.Contains("interlaced_frame=0")&&line.Contains("color_range=tv")&&line.Contains("color_space="+signal.Matrix)&&line.Contains("color_primaries="+signal.Primaries)&&line.Contains("color_transfer="+signal.Transfer),"Decoded bit depth or color signal changed.");
                         count++;Need(count<=2000000,"Frame limit exceeded.");
                     }
                     while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
@@ -79,7 +114,7 @@ namespace FFmpegForge
                 }finally{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}
             }
         }
-        static int Admit(string path,bool copyAudio,out int fps,out int audioCount,Func<bool> cancel)
+        static int Admit(string path,bool copyAudio,out int fps,out int audioCount,out Signal signal,Func<bool> cancel)
         {
             Need(Path.GetExtension(path).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Only MKV sources supported in this stage.");
             var inventory=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f matroska -show_format -show_streams -show_chapters -of json "+Fx.Q(path),60000));
@@ -94,7 +129,8 @@ namespace FFmpegForge
             fps=rate=="25/1"?25:rate=="50/1"?50:0;
             Need(fps>0&&S(v,"sample_aspect_ratio")=="1:1","Only square-pixel 25/50 fps sources supported.");
             Need(Items(v,"side_data_list").Count==0,"Stream side data not supported.");
-            return Frames(path,fps,cancel);
+            signal=ReadSignal(S(v,"pix_fmt"),S(v,"color_space"),S(v,"color_primaries"),S(v,"color_transfer"),S(v,"color_range"));
+            return Frames(path,fps,signal,cancel);
         }
         static void Run(string args,double expected,TCtx c,Action<double> progress)
         {
@@ -122,7 +158,8 @@ namespace FFmpegForge
         public static string QueueVideoArgs(Job job,ConvSettings s)
         {
             Need(s!=null&&s.Format!=null&&s.Format.Kind==MediaKind.Video&&s.Format.Ext=="mkv"&&!s.Format.Dynamic&&String.IsNullOrEmpty(s.Format.Extra),"Resume requires a standard MKV video output.");
-            Need(job!=null&&job.Probed&&job.HasVideo&&job.SubtitleStreams==0&&!job.IsHdr&&!job.Is10Bit&&!job.IsInterlaced&&job.PixFmt=="yuv420p"&&job.AutoPilotRepair==null,"Resume currently requires a probed progressive SDR 8-bit source; no AutoPilot override.");
+            Need(job!=null&&job.Probed&&job.HasVideo&&job.SubtitleStreams==0&&!job.IsInterlaced&&job.AutoPilotRepair==null,"Resume requires a probed progressive source; no AutoPilot override.");
+            var signal=ReadSignal(job.PixFmt,job.ColorSpace,job.ColorPrimaries,job.ColorTransfer,job.ColorRange);
             Need(!s.Overwrite&&!s.KeepVideo&&(s.ExistingAudio==0||s.ExistingAudio==1)&&s.ExtraAudio.Count==0&&s.SeqExport==0&&s.CoverMode==0,"Resume does not support overwrite, stream copy, audio-track edits, image sequences or covers.");
             Need(s.TrimStart<=0&&s.TrimEnd<=0&&s.Fps==0&&s.Rotate==0&&s.ResW==0&&s.ResH==0&&s.Deint==0&&s.SdrHdr==0,"Resume does not support trimming, rate/resolution changes, rotation, deinterlacing or HDR conversion yet.");
             Need(!s.ScaleActive&&!s.RtxActive&&!s.DnEnabled&&!s.CaiEnabled&&(s.Seed==null||!s.Seed.Enabled)&&(s.Vision==null||!s.Vision.Enabled),"Resume does not support additional processing engines yet.");
@@ -134,7 +171,7 @@ namespace FFmpegForge
             Need(new[]{"h264","ffv1","h265","av1","nvh264","nvh265","nvav1","qsvh264","amfh264","enc:h264_qsv","enc:hevc_qsv","enc:av1_qsv","enc:h264_amf","enc:hevc_amf","enc:av1_amf","enc:h264_nvenc","enc:hevc_nvenc","enc:av1_nvenc"}.Contains(key),"Resume supports FFV1, x264/x265/SVT-AV1 and explicit NVENC/QSV/AMF H.264, HEVC or AV1. No encoder fallback.");
             Need(job.Width>0&&job.Height>0&&job.Width%2==0&&job.Height%2==0,"Resume requires even source dimensions.");
             Need(s.VBitrate>=0&&s.VBitrate<=1000000,"Invalid video bitrate.");
-            return CommandBuilder.VideoArgs(key,s,"mkv");
+            return SignalVideoArgs(CommandBuilder.VideoArgs(key,s,"mkv"),signal);
         }
         static bool QueueCopiesAudio(ConvSettings s)
         {
@@ -163,7 +200,10 @@ namespace FFmpegForge
             using(var sourceLock=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 string sourceHash=Hash(sourceLock,c.Cancel);
-                int fps,audioCount;int total=Admit(input,copyAudio,out fps,out audioCount,c.Cancel);
+                int fps,audioCount;Signal signal;int total=Admit(input,copyAudio,out fps,out audioCount,out signal,c.Cancel);
+                CheckHdrEncoder(encoder,signal);
+                videoArgs=SignalVideoArgs(videoArgs,signal);
+                if(signal.Hdr)profile+="|hdr-signal-v1:"+signal.Transfer;
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
                 string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile+(audioCount>0?"|copyaudio":""),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
@@ -182,7 +222,7 @@ namespace FFmpegForge
                         int first=i*step,n=Math.Min(step,total-first);
                         string seg=Segment(dir,i),mark=seg+".sha256";Local(seg);Local(mark);
                         if(File.Exists(mark)){
-                            Need(File.Exists(seg)&&File.ReadAllText(mark)==HashFile(seg,c.Cancel)+"\n"&&Frames(seg,fps,c.Cancel)==n,"Checkpoint damaged: "+Path.GetFileName(seg)+". Delete this state explicitly before restarting.");
+                            Need(File.Exists(seg)&&File.ReadAllText(mark)==HashFile(seg,c.Cancel)+"\n"&&Frames(seg,fps,signal,c.Cancel)==n,"Checkpoint damaged: "+Path.GetFileName(seg)+". Delete this state explicitly before restarting.");
                             VerifyCodec(seg,codec);
                             c.Log("Reused verified segment "+(i+1)+"/"+count);
                         }else{
@@ -199,12 +239,12 @@ namespace FFmpegForge
                                     vf+=",format=nv12,hwupload=extra_hw_frames=64";
                                     va=Regex.Replace(va,@"(?:^|\s)-pix_fmt\s+\S+","");
                                     va+=" -pix_fmt qsv";
-                                }else if(!va.Contains(" -pix_fmt "))va+=" -pix_fmt yuv420p";
-                                string args=device+"-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+
+                                }else if(!va.Contains(" -pix_fmt "))va+=" -pix_fmt "+signal.Pix;
+                                string args=device+"-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough"+signal.Tags+
                                     va+IndependentGop(encoder,step)+" "+Fx.Q(partial);
                                 Run(args,n/(double)fps,c,p=>{});
                                 VerifyCodec(partial,codec);
-                                Need(Frames(partial,fps,c.Cancel)==n,"Segment frame count mismatch.");
+                                Need(Frames(partial,fps,signal,c.Cancel)==n,"Segment frame count mismatch.");
                                 string hash=HashFile(partial,c.Cancel);
                                 Toolkit.CheckCancel(c.Cancel);File.Move(partial,seg);AtomicText(mark,hash+"\n");
                                 c.Log("Committed segment "+(i+1)+"/"+count);
@@ -231,11 +271,11 @@ namespace FFmpegForge
                             c.Log("Verified "+audioCount+" copied audio track(s): compressed packets, timestamps, metadata and dispositions.");
                         }
                         VerifyCodec(final,codec);
-                        Need(Frames(final,fps,c.Cancel)==total,"Joined frame count or timestamps mismatch.");
+                        Need(Frames(final,fps,signal,c.Cancel)==total,"Joined frame count or timestamps mismatch.");
                         // Compare decoded content, in order, without holding entire raw videos.
                         var expected=new List<string>();
-                        for(int i=0;i<count;i++)expected.AddRange(FrameHashes(Segment(dir,i),c.Cancel));
-                        Need(expected.SequenceEqual(FrameHashes(final,c.Cancel)),"Joined decoded content differs from checkpoints.");
+                        for(int i=0;i<count;i++)expected.AddRange(FrameHashes(Segment(dir,i),signal,c.Cancel));
+                        Need(expected.SequenceEqual(FrameHashes(final,signal,c.Cancel)),"Joined decoded content differs from checkpoints.");
                         Toolkit.CheckCancel(c.Cancel);File.Move(final,output);
                     }finally{if(File.Exists(concat))File.Delete(concat);if(File.Exists(final))File.Delete(final);}
                     // Delete only known checkpoint files, not arbitrary content under the state path.
@@ -354,9 +394,9 @@ namespace FFmpegForge
             }
         }
 
-        static List<string> FrameHashes(string path,Func<bool> cancel)
+        static List<string> FrameHashes(string path,Signal signal,Func<bool> cancel)
         {
-            var psi=new ProcessStartInfo(Runner.FFmpeg,"-hide_banner -nostdin -v error -xerror -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:v:0 -an -c:v rawvideo -pix_fmt yuv420p -fps_mode passthrough -f framehash -hash sha256 -"){
+            var psi=new ProcessStartInfo(Runner.FFmpeg,"-hide_banner -nostdin -v error -xerror -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:v:0 -an -c:v rawvideo -pix_fmt "+signal.Pix+" -fps_mode passthrough -f framehash -hash sha256 -"){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             var hashes=new List<string>();
             using(var p=Process.Start(psi)){

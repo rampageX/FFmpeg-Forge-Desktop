@@ -102,6 +102,30 @@ public static class ResumeSmoke
         refusal=cfg.Clone();refusal.Overwrite=true;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
         refusal=cfg.Clone();refusal.SeqExport=1;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
         refusal=cfg.Clone();refusal.ResW=192;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        foreach(string transfer in new[]{"smpte2084","arib-std-b67"}){
+            string hdr=Path.Combine(dir,transfer+".mkv");
+            Fx.Capture("-f lavfi -i testsrc2=s=160x96:r=25:d=3.4 -vf format=yuv420p10le,setsar=1,setparams=range=limited:color_primaries=bt2020:color_trc="+transfer+":colorspace=bt2020nc -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(hdr));
+            var hj=Fx.Info(hdr);Check(hj.IsHdr&&hj.Is10Bit,"HDR fixture not created");
+            var hs=cfg.Clone();hs.VCodec="h264";Reject(()=>ResumeEncoding.QueueVideoArgs(hj,hs));
+            foreach(string key in new[]{"ffv1","h265","av1"}){
+                hs.VCodec=key;hs.PresetIdx=0;string dest=Path.Combine(dir,transfer+"-"+key+".mkv");
+                bool interrupted=false;var cx=C();cx.Cancel=()=>interrupted;cx.Progress=p=>{if(p>0)interrupted=true;};
+                try{ResumeEncoding.EncodeQueue(cx,hj,hs,dest,root,1);throw new Exception("HDR cancellation ignored");}catch(OperationCanceledException){}
+                bool reusedHdr=false;var cr=C();cr.Log=l=>{if(l.Contains("Reused verified segment"))reusedHdr=true;Console.WriteLine(l);};
+                ResumeEncoding.EncodeQueue(cr,hj,hs,dest,root,1);
+                var outJob=Fx.Info(dest);
+                Check(reusedHdr&&outJob.PixFmt=="yuv420p10le"&&outJob.ColorTransfer==transfer&&outJob.ColorPrimaries=="bt2020"&&outJob.ColorSpace=="bt2020nc"&&outJob.ColorRange=="tv","HDR output signal mismatch: "+key+" "+transfer);
+                if(key=="ffv1")Check(Hash(hdr)==Hash(dest),"HDR FFV1 pixel loss");
+                Console.WriteLine("PASS: HDR "+transfer+" "+key+" 10-bit resume");
+            }
+            hs.VCodec="nvh265";Check(ResumeEncoding.QueueVideoArgs(hj,hs).Contains("-pix_fmt p010le"),"NVENC HDR bit depth");
+            hs.VCodec="nvav1";Check(ResumeEncoding.QueueVideoArgs(hj,hs).Contains("-pix_fmt p010le"),"NVENC AV1 HDR bit depth");
+        }
+        string staticHdr=Path.Combine(dir,"mastering.mkv");
+        Fx.Capture("-f lavfi -i testsrc2=s=160x96:r=25:d=3.4 -vf format=yuv420p10le,setsar=1,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc -c:v libx265 -preset ultrafast -x265-params log-level=error:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400 -pix_fmt yuv420p10le "+Fx.Q(staticHdr));
+        Check(File.Exists(staticHdr)&&new FileInfo(staticHdr).Length>0,"Mastering fixture missing");
+        Reject(()=>ResumeEncoding.Encode(C(),staticHdr,Path.Combine(dir,"mastering-out.mkv"),root,0,1));
+        Check(!File.Exists(Path.Combine(dir,"mastering-out.mkv")),"HDR mastering metadata silently discarded");
         var big=Path.Combine(dir,"120s.mkv");
         Fx.Capture("-f lavfi -i testsrc2=s=64x64:r=25:d=121 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 "+Fx.Q(big));
         cfg.VCodec="ffv1";var longJob=Fx.Info(big);string full=Path.Combine(dir,"120s-out.mkv");

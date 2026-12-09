@@ -398,7 +398,7 @@ namespace FFmpegForge
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
             AddRow(secVideo,null,chkResumable);
-            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1 or NVIDIA NVENC / Intel QSV / AMD AMF, optional explicit audio stream copy, no additional processing. No live preview; unsupported options fail explicitly. Segmented encoding uses independent GOPs; H.264/HEVC disable B-frames. Global metadata is not retained.");
+            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit or metadata-free BT.2020 PQ/HLG 10-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1 or NVIDIA NVENC / Intel QSV / AMD AMF, optional explicit audio stream copy, no additional processing. HDR: FFV1/x265/SVT-AV1 or HEVC/AV1 NVENC only; HDR static/dynamic side data refused. No live preview; unsupported options fail explicitly. Segmented encoding uses independent GOPs; H.264/HEVC disable B-frames. Global metadata is not retained.");
             stack.Controls.Add(secVideo);
 
             // Scale (Échelle)
