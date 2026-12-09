@@ -146,8 +146,13 @@ namespace FFmpegForge
             }
             return path;
         }
-        public static LocalPreset Read(string path){
-            path=LocalPath(path,false,false);
+        public static LocalPreset Import(string path){
+            if(Path.GetExtension(path).Equals(".forgepreset",StringComparison.OrdinalIgnoreCase))return Read(path);
+            Need(Path.GetExtension(path).Equals(".txt",StringComparison.OrdinalIgnoreCase),"Expected .forgepreset or .txt.");
+            return ReadData(AdvancedRecovery.RequireLocalResource(path));
+        }
+        public static LocalPreset Read(string path){return ReadData(LocalPath(path,false,false));}
+        static LocalPreset ReadData(string path){
             string text;
             using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
                 Need(f.Length<=Limit,"Preset exceeds size limit.");
