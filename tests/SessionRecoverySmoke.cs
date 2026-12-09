@@ -62,6 +62,7 @@ public static class SessionRecoverySmoke
     static void StudioConfiguration(MainForm f,string root){
         var baseline=Capture(f);
         var legacy=new Dictionary<string,string>(baseline);
+        foreach(string k in new[]{"format_identity","video_encoder_identity","audio_encoder_identity"})legacy.Remove(k);
         foreach(string k in new[]{"restoration","audio_lab","grade_a","grade_b","grade_c","grade_d","grade_index","grade_enabled"})legacy.Remove(k);
         foreach(string k in new[]{"filter_rows","filter_graph","custom_args","extra_input_text","extra_input_refs","extra_tracks","cover_ref"})legacy.Remove(k);
         legacy["schema"]="forge-conversion-1";
@@ -78,7 +79,7 @@ public static class SessionRecoverySmoke
         grades[1].Hsl[2][0]=17.123456789;
         grades[2].MatchLut=lut;
         SetField(f,"liteGrades",grades);SetField(f,"liteGradeCurrent",1);SetField(f,"liteGradeEnabled",true);
-        var selected=Capture(f);Check(selected["schema"]=="forge-conversion-3"&&selected["unsupported"]=="","Studio configuration not captured.");
+        var selected=Capture(f);Check(selected["schema"]=="forge-conversion-4"&&selected["unsupported"]=="","Studio configuration not captured.");
         using(var recovery=new SessionRecovery(root)){
             recovery.Save(new SessionRecovery.Snapshot{Files=new string[0],Settings=selected});
             Restore(f,baseline);Equal(baseline,Capture(f));
@@ -104,6 +105,7 @@ public static class SessionRecoverySmoke
     static void AdvancedConfiguration(MainForm f,string root){
         var baseline=Capture(f);
         var legacy=new Dictionary<string,string>(baseline);
+        foreach(string k in new[]{"format_identity","video_encoder_identity","audio_encoder_identity"})legacy.Remove(k);
         foreach(string k in new[]{"filter_rows","filter_graph","custom_args","extra_input_text","extra_input_refs","extra_tracks","cover_ref"})legacy.Remove(k);
         legacy["schema"]="forge-conversion-2";
         Restore(f,legacy);Equal(baseline,Capture(f));
@@ -216,6 +218,63 @@ public static class SessionRecoverySmoke
         File.Delete(file);File.Delete(other);
         Console.WriteLine("PASS: manual project atomic save/open, explicit overwrite, unrelated file protection, queue replacement and rollback, autosave timer and preserved snapshot, project UI");
     }
+    static void CatalogConfiguration(MainForm f,string root)
+    {
+        var baseline=Capture(f);
+        var legacy=new Dictionary<string,string>(baseline);
+        foreach(string k in new[]{"format_identity","video_encoder_identity","audio_encoder_identity"})legacy.Remove(k);
+        legacy["schema"]="forge-conversion-3";
+        Restore(f,legacy);Equal(baseline,Capture(f));
+        var priorFormats=FormatCatalog.Dynamic;
+        var priorEncoders=FormatCatalog.Encoders;
+        bool priorLoaded=FormatCatalog.Loaded;string priorError=FormatCatalog.LoadError;
+        try{
+            // Controlled catalog fixture: independently test identity changes,
+            // reordered/renamed presentation labels and ambiguous metadata.
+            var format=new OutFormat(MediaKind.Video,"nut","NUT — test catalog [nut]","codec:ffv1","codec:flac","",false){Dynamic=true,Muxer="nut"};
+            var encoder=new EncoderInfo{Name="ffv1",Type='V',Codec="ffv1",Desc="FFV1"};
+            var audio=new EncoderInfo{Name="flac",Type='A',Codec="flac",Desc="FLAC"};
+            FormatCatalog.Dynamic=new List<OutFormat>{format};
+            FormatCatalog.Encoders=new List<EncoderInfo>{encoder,audio};FormatCatalog.Loaded=true;FormatCatalog.LoadError=null;
+            Invoke(f,"OnFormatsLoaded");
+            var formats=(ComboBox)Field(f,"cbFormat");
+            formats.SelectedItem=format;
+            Choose(f,"cbVCodec","enc:ffv1");Choose(f,"cbACodec","enc:flac");
+            var selected=Capture(f);
+            Check(selected["unsupported"]==""&&selected["format_identity"].Contains("nut")&&selected["video_encoder_identity"].Contains("ffv1"),"Dynamic identity not captured");
+            using(var recovery=new SessionRecovery(root)){
+                recovery.Save(new SessionRecovery.Snapshot{Files=new string[0],Settings=selected});
+                Restore(f,baseline);Equal(baseline,Capture(f));
+                Restore(f,recovery.Load().Settings);Equal(selected,Capture(f));recovery.Discard();
+            }
+            Check((bool)Field(f,"sessionRawNeedsReview"),"Dynamic review not armed.");
+            format.Label="NUT — renamed presentation";
+            Invoke(f,"OnFormatsLoaded");
+            Restore(f,selected);
+            var renamed=Capture(f);
+            Check(renamed["format"]==format.Label&&renamed["format_identity"]==selected["format_identity"],"Label change altered identity");
+            var bad=new Dictionary<string,string>(selected);bad["video_encoder_identity"]="forged";
+            Reject(()=>Restore(f,bad));Equal(renamed,Capture(f));
+            bad=new Dictionary<string,string>(selected);bad["format_identity"]="forged";
+            Reject(()=>Restore(f,bad));Equal(renamed,Capture(f));
+            Restore(f,baseline);Equal(baseline,Capture(f));
+            FormatCatalog.Encoders.Remove(encoder);
+            Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+            FormatCatalog.Encoders.Add(encoder);
+            encoder.Codec="changed";
+            Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));encoder.Codec="ffv1";
+            FormatCatalog.Dynamic.Add(new OutFormat(MediaKind.Video,"nut","Duplicate","codec:ffv1","codec:flac","",false){Dynamic=true,Muxer="nut"});
+            Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));FormatCatalog.Dynamic.RemoveAt(1);
+            format.VCodec="codec:h264";Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));format.VCodec="codec:ffv1";
+            FormatCatalog.Loaded=false;Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+            FormatCatalog.Loaded=true;FormatCatalog.LoadError="fixture failure";Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+            FormatCatalog.LoadError=null;
+        }finally{
+            FormatCatalog.Dynamic=priorFormats;FormatCatalog.Encoders=priorEncoders;FormatCatalog.Loaded=priorLoaded;FormatCatalog.LoadError=priorError;
+            Invoke(f,"FillCodecCombos");Restore(f,baseline);SetField(f,"sessionConfigNeedsReview",false);
+        }
+        Console.WriteLine("PASS: dynamic muxer/encoder identities, renamed labels, missing/changed/ambiguous catalog refusal and legacy v3");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -240,7 +299,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
