@@ -49,7 +49,7 @@ namespace FFmpegForge
         }
         void Fill(){
             var errors=new List<string>();table.BeginUpdate();
-            try{table.Items.Clear();foreach(var p in LocalPresets.BuiltIns())Add(p,"Built-in");foreach(var p in LocalPresets.Load(root,errors))Add(p,"My presets");foreach(var p in imported)Add(p,"Imported");}
+            try{table.Items.Clear();foreach(var p in LocalPresets.BuiltIns())Add(p,"Built-in");foreach(var p in LocalPresets.Load(root,errors))Add(p,"My presets");foreach(var p in imported)Add(p,"Imported");try{foreach(var p in LocalPlugins.PresetEntries(LocalPlugins.Root,errors))Add(p,"Plugin");}catch(Exception ex){errors.Add(ex.Message);}}
             finally{table.EndUpdate();}
             Note("Presets change supported conversion settings only. Queue, output paths, custom commands, filters and source-specific resources are not included. No conversion starts automatically."
                 +(errors.Count==0?"":"\nSkipped invalid files: "+String.Join("; ",errors.ToArray())));
