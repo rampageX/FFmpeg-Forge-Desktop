@@ -25,8 +25,13 @@ class LocalWatchSmoke
         Check(hash.StartsWith("SHA256=")&&hash==Fx.Capture("-loglevel error -i "+Fx.Q(dst)+" "+ha).Trim(),"Lossless quick pixels");
         try{LocalQuickConvert.ConvertFile(fresh,output,"mkv",null,()=>false);throw new Exception("Overwrite accepted");}catch(InvalidOperationException){}
         foreach(string key in new[]{"mov","prores"}){
-            string movie=LocalQuickConvert.ConvertFile(fresh,output,key,Console.WriteLine,()=>false);
-            var mi=Fx.Info(movie);Check(mi.Probed&&mi.VideoCodec==(key=="mov"?"h264":"prores")&&mi.Width==160&&mi.Height==144&&Math.Abs(mi.Duration-1)<0.08,"Quick MOV route "+key);
+            string movieInput=fresh;int expectedWidth=160;
+            if(key=="prores"){
+                movieInput=Path.Combine(root,"ProRes input.mkv");expectedWidth=320;
+                Check(Fx.Run("-i "+Fx.Q(fresh)+" -map 0:v:0 -map 0:a:0 -vf scale=320:144,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a copy "+Fx.Q(movieInput),1,null,null,()=>false,out err)==0,"ProRes input fixture: "+err);
+            }
+            string movie=LocalQuickConvert.ConvertFile(movieInput,output,key,Console.WriteLine,()=>false);
+            var mi=Fx.Info(movie);Check(mi.Probed&&mi.VideoCodec==(key=="mov"?"h264":"prores")&&mi.Width==expectedWidth&&mi.Height==144&&Math.Abs(mi.Duration-1)<0.08,"Quick MOV route "+key);
         }
         string gif=LocalQuickConvert.ConvertFile(fresh,output,"gif",Console.WriteLine,()=>false);
         var gi=Fx.Info(gif);Check(gi.Probed&&gi.VideoCodec=="gif"&&!gi.HasAudio&&gi.Width==160&&gi.Height==144&&Math.Abs(gi.Duration-1)<0.11,"Quick GIF route");

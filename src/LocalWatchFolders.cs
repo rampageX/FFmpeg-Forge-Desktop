@@ -93,7 +93,7 @@ namespace FFmpegForge
                 var inv=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f matroska -show_streams -show_chapters -of json "+Fx.Q(path))) as Dictionary<string,object>;
                 object raw;var streams=inv!=null&&inv.TryGetValue("streams",out raw)?raw as List<object>:null;
                 if(streams==null||streams.Count(x=>MiniJson.Str(x,"codec_type")=="video")!=1||streams.Any(x=>!new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))||
-                    streams.Any(x=>Math.Abs(MiniJson.Num(x,"start_time",double.NaN))>0.001)||!inv.TryGetValue("chapters",out raw)||((List<object>)raw).Count>0)
+                    streams.Any(x=>!(Math.Abs(MiniJson.Num(x,"start_time",double.NaN))<=0.001))||!inv.TryGetValue("chapters",out raw)||((List<object>)raw).Count>0)
                     throw new InvalidOperationException("GIF quick preset requires zero-based video/audio only, no chapters or extra streams.");
                 if(j.FpsDen<=0||j.FpsNum%j.FpsDen!=0)throw new InvalidOperationException("GIF quick preset requires integer CFR.");
                 int fps=j.FpsNum/j.FpsDen;
