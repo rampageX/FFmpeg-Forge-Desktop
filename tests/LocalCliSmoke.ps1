@@ -44,3 +44,6 @@ $fake=Join-Path $Root 'disguised.mkv'
 Set-Content -LiteralPath $fake -Encoding ascii -Value @('#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:4','#EXTINF:4,','http://127.0.0.1:9/segment.ts','#EXT-X-ENDLIST')
 $null=Call-Cli @('info',$fake,'--ffmpeg',$FFmpeg) @(3)
 Write-Host 'PASS: real console help/info/scenes/silence/crop/report/check, UTF-8 JSON, measured output, failure exit codes and local-only media gate'
+
+# Every assertion passed; do not propagate the deliberately nonzero last child exit code.
+exit 0
