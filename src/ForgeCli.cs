@@ -43,6 +43,9 @@ namespace FFmpegForge
             try{return AdvancedRecovery.RequireLocalResource(Path.GetFullPath(text));}
             catch(Exception ex){throw new ArgumentError("Local file refused: "+ex.Message);}
         }
+        internal static bool IsLocalBinary(string path){
+            try{LocalFile(path);return true;}catch{return false;}
+        }
         sealed class Options{
             public string File,Command;
             public Dictionary<string,string> Values=new Dictionary<string,string>(StringComparer.Ordinal);
