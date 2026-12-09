@@ -388,6 +388,7 @@ jobs:
                   var a89g=new Pipeline();var a89s=a89g.Add("source",0,0);var a89mkv=Output(a89g,a89s," (static AV1 MKV)");var a89mp4=Output(a89g,a89s," (static AV1 MP4)");
                   a89mkv.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="av1").ToString();a89mp4.P["vcodec"]=a89mkv.P["vcodec"];a89mp4.P["format"]=a87mp4.P["format"];
                   string a89native="G(17367,45220)B(9830,3932)R(44564,20972)WP(20493,21561)L(256000,82)";
+                  string a90repeat=null;
                   var a89p=Plan(a89g,a86meta,dir);Check(a89p.Count==2&&a89p.All(x=>x.DeepMaster==a87master&&x.DeepNativeMaster==a89native&&x.DeepLight=="1000,400"&&x.DeepFrames==25),"Static AV1 metadata and frame count plan");
                   PipelineExec.Execute(a89p,null,Console.WriteLine,()=>false);
                   foreach(var a89item in a89p){
@@ -397,6 +398,7 @@ jobs:
                       var a89rp=Plan(a89reopen,a89item.Destination,dir);Check(a89rp[0].DeepNativeMaster==a89native&&a89rp[0].DeepLight=="1000,400"&&a89rp[0].DeepFrames==25,"Reopened AV1 static HDR metadata");
                       if(a89item==a89p[0]){
                           PipelineExec.Execute(a89rp,null,Console.WriteLine,()=>false);
+                          a90repeat=a89rp[0].Destination;
                           var a89third=Plan(a89reopen,a89rp[0].Destination,dir);Check(a89third[0].DeepNativeMaster==a89native&&a89third[0].DeepLight=="1000,400"&&a89third[0].DeepFrames==25,"Native AV1 metadata after repeated encode");
                       }
                   }
@@ -407,6 +409,27 @@ jobs:
                   var a89wrong=Plan(a89g,a86meta,dir);a89wrong[0].DeepNativeMaster=a89native.Replace("44564","44563");
                   Reject(()=>PipelineExec.Execute(a89wrong,null,Console.WriteLine,()=>false),"One-unit AV1 mastering mismatch");Check(!File.Exists(a89wrong[0].Destination),"Incorrect AV1 mastering output published");
                   Console.WriteLine("PASS: AV1 HDR10 MKV/MP4 native fixed-point metadata, reopen and reencode, verified frame counts and refusal");
+                  Check(a90repeat!=null&&File.Exists(a90repeat),"Repeated AV1 fixture unavailable");
+                  var a90g=new Pipeline();var a90s=a90g.Add("source",0,0);var a90ffv1=Output(a90g,a90s," (native AV1 FFV1)");
+                  var a90hevc=Output(a90g,a90s," (reverse HEVC MKV)");a90hevc.P["vcodec"]=a87hevc.P["vcodec"];
+                  var a90mp4=Output(a90g,a90s," (reverse HEVC MP4)");a90mp4.P["format"]=a87mp4.P["format"];a90mp4.P["vcodec"]=a87hevc.P["vcodec"];
+                  foreach(string a90src in new[]{a89p[0].Destination,a89p[1].Destination,a90repeat}){
+                      var a90p=Plan(a90g,a90src,dir);
+                      Check(a90p.Count==3&&a90p[0].DeepNativeMaster==a89native&&a90p.Skip(1).All(x=>x.DeepMaster==a87master&&x.DeepLight=="1000,400"&&x.DeepFrames==25),"Reverse HDR mastering plan");
+                      PipelineExec.Execute(a90p,null,Console.WriteLine,()=>false);
+                      string a90hash=Fx.Capture("-loglevel error -i "+Fx.Q(a90src)+" "+a87hasharg).Trim();
+                      Check(a90hash.StartsWith("SHA256=")&&a90hash==Fx.Capture("-loglevel error -i "+Fx.Q(a90p[0].Destination)+" "+a87hasharg).Trim(),"AV1 to FFV1 decoded pixels changed");
+                      var a90rg=new Pipeline();var a90rs=a90rg.Add("source",0,0);var a90ro=Output(a90rg,a90rs," (native FFV1 reopen)");
+                      var a90rp=Plan(a90rg,a90p[0].Destination,dir);Check(a90rp[0].DeepNativeMaster==a89native&&a90rp[0].DeepLight=="1000,400","FFV1 must retain AV1 native precision");
+                      if(a90src==a90repeat){
+                          PipelineExec.Execute(a90rp,null,Console.WriteLine,()=>false);
+                          a90ro.P["suffix"]=" (FFV1 to AV1)";a90ro.P["vcodec"]=a89mkv.P["vcodec"];
+                          var a90ap=Plan(a90rg,a90rp[0].Destination,dir);PipelineExec.Execute(a90ap,null,Console.WriteLine,()=>false);
+                          Check(a90ap[0].DeepNativeMaster==a89native&&a90ap[0].DeepFrames==25,"FFV1 to AV1 native metadata plan");
+                      }
+                  }
+                  Console.WriteLine("PASS: reverse AV1 HDR10 HEVC MKV/MP4 and native FFV1 rational mastering, lossless decoded pixels and repeated FFV1/AV1 encoding");
+
                   Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG and exact HDR10 mastering/CLL preservation, FFV1 decoded sample hashes, resize and mismatch refusal");
                   var a88g=new Pipeline();var a88s=a88g.Add("source",0,0);var a88dn=a88g.Add("denoise",0,0,"str","1");a88g.Link(a88s,a88dn);
                   var a88cas=a88g.Add("sharpen",0,0,"str","0.4");a88g.Link(a88dn,a88cas);var a88o=Output(a88g,a88cas," (native denoise CAS)");
