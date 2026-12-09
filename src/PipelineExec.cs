@@ -12,6 +12,8 @@ namespace FFmpegForge
         public double Start, Duration;
         public int NodeId;
         public int MotionRate,MotionFrames;
+        public string ProfessionalProfile,ProfessionalPixel,ProfessionalCodec,ProfessionalMuxer;
+        public int ProfessionalWidth,ProfessionalHeight,ProfessionalChannels,ProfessionalAudioRate;
         public long InputSize;
         public DateTime InputWriteTime;
         public PipelineCache Cache;
@@ -32,6 +34,26 @@ namespace FFmpegForge
             "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
+        sealed class ProProfile
+        {
+            public string Codec,Profile,Pixel;
+            public ProProfile(string codec,string profile,string pixel){Codec=codec;Profile=profile;Pixel=pixel;}
+        }
+        static readonly Dictionary<string,ProProfile> Professional=new Dictionary<string,ProProfile>{
+            {"prores_proxy",new ProProfile("prores","Proxy","yuv422p10le")},
+            {"prores_lt",new ProProfile("prores","LT","yuv422p10le")},
+            {"prores_std",new ProProfile("prores","Standard","yuv422p10le")},
+            {"prores",new ProProfile("prores","HQ","yuv422p10le")},
+            {"dnxhr_lb",new ProProfile("dnxhd","DNXHR LB","yuv422p")},
+            {"dnxhr_sq",new ProProfile("dnxhd","DNXHR SQ","yuv422p")},
+            {"dnxhr",new ProProfile("dnxhd","DNXHR HQ","yuv422p")},
+            {"dnxhr_hqx",new ProProfile("dnxhd","DNXHR HQX","yuv422p10le")},
+            {"dnxhr_444",new ProProfile("dnxhd","DNXHR 444","yuv444p10le")}
+        };
+        static bool ProfessionalOutput(OutFormat fmt,string key){
+            return !fmt.Dynamic&&fmt.Kind==MediaKind.Video&&fmt.ACodec=="pcm24"&&key==fmt.VCodec&&Professional.ContainsKey(key)&&
+                (fmt.Ext=="mov"||fmt.Ext=="mkv"&&key=="prores"||fmt.Ext=="mxf"&&key=="dnxhr");
+        }
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
             {"mkv","matroska"},{"mp4","mov"},{"m4v","mov"},{"mov","mov"},{"avi","avi"},{"webm","matroska"},{"mpg","mpeg"},{"ts","mpegts"},{"m2ts","mpegts"}
         };
@@ -413,8 +435,10 @@ namespace FFmpegForge
                 var fmt=outputFormats[n.Int("format",0)];
                 string key=Formats.VideoCodecs[n.Int("vcodec",0)].Key;
                 if(key=="auto")key=fmt.VCodec;
-                Require(!fmt.Dynamic&&fmt.Kind==MediaKind.Video&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&!(fmt.Ext=="mp4"&&key=="ffv1"),"Output codec/container not enabled: "+fmt.Label+" / "+key);
-                Require(fmt.ACodec=="aac"||fmt.ACodec=="flac","Only AAC or FLAC audio output is enabled.");
+                bool pro=ProfessionalOutput(fmt,key);
+                Require(pro||!fmt.Dynamic&&fmt.Kind==MediaKind.Video&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&!(fmt.Ext=="mp4"&&key=="ffv1"),"Output codec/container not enabled: "+fmt.Label+" / "+key);
+                Require(pro||fmt.ACodec=="aac"||fmt.ACodec=="flac","Output audio codec is not enabled.");
+                if(pro)Require(n.Int("akbps",0)==0,"Professional PCM audio has a fixed sample format, not a bitrate setting.");
                 var suffix=n.Get("suffix");
                 Require(!string.IsNullOrWhiteSpace(suffix)&&suffix.Length<=80&&suffix.IndexOfAny(Path.GetInvalidFileNameChars())<0&&!suffix.EndsWith(".")&&!suffix.EndsWith(" "),"Invalid output filename suffix.");
             }
@@ -438,14 +462,28 @@ namespace FFmpegForge
                     Require(r.A.Count==0||i.Channels>0,"Active audio filters require an audio track.");
                     var fmt=outputFormats[n.Int("format",0)];
                     string key=Formats.VideoCodecs[n.Int("vcodec",0)].Key;if(key=="auto")key=fmt.VCodec;
+                    bool pro=ProfessionalOutput(fmt,key);int proFrames=0;
+                    if(pro){
+                        Require(i.Field=="progressive"&&i.Sar=="1:1"&&i.W>=256&&i.H>=120&&i.W<=3840&&i.H<=2160&&i.W%2==0&&i.H%2==0&&!r.GeometryChanged&&!r.TimingChanged,
+                            "Professional output currently requires progressive even square-pixel video, 256x120 through 3840x2160, with unchanged geometry and timing.");
+                        Require(i.Demuxer=="matroska"&&i.TimeBase=="1/1000"&&(i.Fps==25||i.Fps==50)&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709"&&i.Range=="tv",
+                            "Professional output requires tagged limited-range Rec.709 25/50 fps MKV.");
+                        Require(start==0&&Math.Abs(dur-i.Duration)<0.000001&&dur<=720,"Professional output requires full source up to 720 seconds.");
+                        Require(fmt.Ext!="mxf"||(i.Channels>0&&i.Rate==48000),"MXF professional output requires 48 kHz mono/stereo audio.");
+                        Cancel(cancel);
+                        proFrames=VideoTimes(path,i.Fps).Split(',').Length;
+                        Require(proFrames>=4&&proFrames<=36000&&Math.Abs(proFrames/i.Fps-dur)<=0.0011,"Professional output requires exact complete CFR input.");
+                    }
                     string target=Path.GetFullPath(Path.Combine(destination,Path.GetFileNameWithoutExtension(path)+n.Get("suffix")+"."+fmt.Ext));
                     Require(occupied.Add(target)&&!File.Exists(target)&&!Directory.Exists(target),"Output exists or conflicts with another source/output: "+target);
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
                     string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+" -ss "+J(start)+" -t "+J(dur)+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         " -map 0:v:0 -map 0:a:0? -sn -dn";
+                    if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
-                    if(r.MotionRate>0)args+=" -fps_mode passthrough";
+                    if(r.MotionRate>0||pro)args+=" -fps_mode passthrough";
+                    if(pro)args+=" -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
                     if(i.Channels>0) {
                         // Recent FFmpeg may deliver a whole short loudnorm clip as one huge audio frame.
                         // FLAC cannot encode a frame larger than its maximum block size. Resample first,
@@ -455,8 +493,10 @@ namespace FFmpegForge
                         args+=" "+CommandBuilder.AudioArgs(fmt.ACodec,n.Int("akbps",0))+" -ar "+i.Rate;
                     } else args+=" -an";
                     args+=" -map_metadata 0 -map_chapters -1"+(fmt.Ext=="mp4"?" -movflags +faststart":"");
+                    if(pro)args+=" -f "+(fmt.Ext=="mov"?"mov":fmt.Ext=="mxf"?"mxf":"matroska");
                     inputInfo.Refresh();Require(inputInfo.Exists&&inputInfo.Length==originalSize&&inputInfo.LastWriteTimeUtc==originalWrite,"Source changed during preflight: "+path);
-                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=r.MotionRate,MotionFrames=r.MotionFrames,Cache=r.Cache});
+                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
+                        ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -510,7 +550,8 @@ namespace FFmpegForge
         {
             if(p.MotionRate==0)return;
             Cancel(cancel);
-            string demuxer=Path.GetExtension(output).Equals(".mp4",StringComparison.OrdinalIgnoreCase)?"mov":"matroska";
+            string ext=Path.GetExtension(output).ToLowerInvariant();
+            string demuxer=ext==".mp4"||ext==".mov"?"mov":ext==".mxf"?"mxf":"matroska";
             string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time -of json "+Fx.Q(output),120000);
             var frames=ArrayAt(MiniJson.Parse(raw),"frames");
             Require(frames!=null&&frames.Count==p.MotionFrames,"Motion output frame count mismatch.");
@@ -518,6 +559,24 @@ namespace FFmpegForge
                 double t=N(frames[k],"best_effort_timestamp_time");
                 Require(!double.IsNaN(t)&&Math.Abs(t-(double)k/p.MotionRate)<=0.0011,"Motion output presentation timestamp mismatch at frame "+k+".");
             }
+            Cancel(cancel);
+        }
+        static void VerifyProfessional(PipelineOutput p,string output,Func<bool> cancel)
+        {
+            if(p.ProfessionalCodec==null)return;
+            Cancel(cancel);
+            var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+p.ProfessionalMuxer+" -show_entries stream=codec_type,codec_name,profile,pix_fmt,width,height,sample_aspect_ratio,field_order,color_space,color_primaries,color_transfer,color_range,channels,sample_rate:format=duration -of json "+Fx.Q(output),30000));
+            var streams=ArrayAt(root,"streams");
+            Require(streams!=null,"Cannot probe professional output.");
+            var v=streams.Where(x=>S(x,"codec_type")=="video").ToArray();var a=streams.Where(x=>S(x,"codec_type")=="audio").ToArray();
+            Require(v.Length==1&&a.Length==(p.ProfessionalChannels>0?1:0)&&streams.Count==v.Length+a.Length,"Professional stream inventory mismatch.");
+            string[] keys={"codec_name","profile","pix_fmt","sample_aspect_ratio","field_order","color_space","color_primaries","color_transfer","color_range"};
+            string[] expected={p.ProfessionalCodec,p.ProfessionalProfile,p.ProfessionalPixel,"1:1","progressive","bt709","bt709","bt709","tv"};
+            for(int k=0;k<keys.Length;k++)Require(String.Equals(S(v[0],keys[k]),expected[k],StringComparison.OrdinalIgnoreCase),"Professional "+keys[k]+" mismatch: expected "+expected[k]+", found "+S(v[0],keys[k])+".");
+            Require(N(v[0],"width")==p.ProfessionalWidth&&N(v[0],"height")==p.ProfessionalHeight,"Professional dimensions changed.");
+            if(a.Length>0)Require(S(a[0],"codec_name")=="pcm_s24le"&&N(a[0],"channels")==p.ProfessionalChannels&&N(a[0],"sample_rate")==p.ProfessionalAudioRate,"Professional PCM audio format mismatch.");
+            object format=((Dictionary<string,object>)root)["format"];
+            Require(Math.Abs(N(format,"duration")-p.Duration)<=0.05,"Professional output duration mismatch.");
             Cancel(cancel);
         }
         public static void Execute(List<PipelineOutput> plans,Action<double> progress,Action<string> log,Func<bool> cancel)
@@ -564,6 +623,7 @@ namespace FFmpegForge
                     string error;if(log!=null)log("Encoding "+p.Encoder+" → "+p.Destination);
                     int code=Fx.Run(p.Arguments+" "+Fx.Q(temp),p.Duration,x=>{if(progress!=null)progress((done+x)/plans.Count);},log,cancel,out error);
                     Cancel(cancel);Require(code==0&&File.Exists(temp)&&new FileInfo(temp).Length>0,"FFmpeg failed ("+code+"): "+error);
+                    VerifyProfessional(p,temp,cancel);
                     VerifyMotion(p,temp,cancel);
                     source.Refresh();Require(source.Exists&&source.Length==p.InputSize&&source.LastWriteTimeUtc==p.InputWriteTime,"Source changed during encoding.");
                     File.Move(temp,p.Destination); // atomically refuses overwrites, even after a race
