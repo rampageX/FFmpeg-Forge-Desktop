@@ -28,8 +28,8 @@ namespace FFmpegForge
         public int NodeId,QtgmcRate,QtgmcFrames;
     }
 
-    // The first executable slice is deliberately bounded: local SDR 8-bit, one video
-    // and at most one audio track, no extra streams. Other routes fail closed.
+    // Local video routes remain bounded to one SDR video and at most one audio track.
+    // Explicit audio-only extraction can select an original audio track. Other routes fail closed.
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
@@ -95,7 +95,8 @@ namespace FFmpegForge
         }
         static bool FixedAudio(string key){return new[]{"flac","pcm16","pcm24","pcm16be","alac","wavpack","tta"}.Contains(key);}
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
-            {"mkv","matroska"},{"mp4","mov"},{"m4v","mov"},{"mov","mov"},{"avi","avi"},{"webm","matroska"},{"mpg","mpeg"},{"ts","mpegts"},{"m2ts","mpegts"}
+            {"mkv","matroska"},{"mp4","mov"},{"m4v","mov"},{"mov","mov"},{"avi","avi"},{"webm","matroska"},{"mpg","mpeg"},{"ts","mpegts"},{"m2ts","mpegts"},
+            {"wav","wav"},{"flac","flac"},{"mka","matroska"}
         };
         // Only filter-specific numeric options from this small allowlist are executable.
         // A general FFmpeg expression can read files, start streams or use command filters.
@@ -152,12 +153,13 @@ namespace FFmpegForge
         sealed class Info
         {
             public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range, TimeBase, AudioTimeBase, AudioCodec;
-            public int W,H,Channels,Rate;
+            public int W,H,Channels,Rate,AudioIndex;
+            public bool AudioOnly,ExplicitAudio;
             public string Sar;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
         }
-        static Info Inspect(string p)
+        static Info Inspect(string p,int track=0,bool allowAudio=false)
         {
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
@@ -169,20 +171,28 @@ namespace FFmpegForge
             Require(chapters==null||chapters.Count==0,"Chapter preservation is not enabled in this slice.");
             var v=streams.Where(x=>S(x,"codec_type")=="video").ToList();
             var a=streams.Where(x=>S(x,"codec_type")=="audio").ToList();
-            Require(v.Count==1 && a.Count<=1 && streams.Count==v.Count+a.Count,"Pipeline execution currently requires one video and at most one audio track; subtitles, attachments and extra tracks are not yet supported.");
-            var video=v[0]; object format=((Dictionary<string,object>)root)["format"];
+            Require(v.Count<=1 && a.Count<=16 && streams.Count==v.Count+a.Count && track>=0 && (track==0?a.Count<=1:allowAudio&&track<=a.Count),"Select an explicit audio track for multiple audio streams; subtitles, attachments and extra video streams are not supported.");
+            Require(v.Count==1||allowAudio&&a.Count>0,"No admitted video or audio source.");
+            object format=((Dictionary<string,object>)root)["format"];
+            int ai=track>0?track-1:0;
+            var selected=a.Count==0?null:a[ai];
+            var info=new Info {Path=p,Demuxer=demuxer,Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),AudioIndex=ai,ExplicitAudio=track>0,
+                Channels=selected==null?0:(int)N(selected,"channels"),Rate=selected==null?0:(int)N(selected,"sample_rate"),AudioTimeBase=selected==null?"":S(selected,"time_base"),AudioCodec=selected==null?"":S(selected,"codec_name")};
+            Require(info.Duration>0&&!double.IsInfinity(info.Duration),"Invalid source duration.");
+            Require(selected==null||info.Channels>=1&&info.Channels<=2&&info.Rate>=8000&&info.Rate<=192000,"Only mono/stereo audio is enabled.");
+            if(v.Count==0){info.AudioOnly=true;info.Fps=double.NaN;return info;}
+            var video=v[0];
             var disp=((Dictionary<string,object>)video).ContainsKey("disposition")?((Dictionary<string,object>)video)["disposition"]:null;
             Require(MiniJson.Num(disp,"attached_pic",0)==0,"Attached artwork is not a video source.");
             string pix=S(video,"pix_fmt"),trc=S(video,"color_transfer"),prim=S(video,"color_primaries"),matrix=S(video,"color_space");
             Require(pix=="yuv420p" && (trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28") &&
                 !prim.StartsWith("bt2020") && !matrix.StartsWith("bt2020"),"Only SDR 8-bit yuv420p is enabled; HDR, wide gamut and high bit depth remain gated.");
-            var i=new Info {Path=p,Demuxer=demuxer,W=(int)N(video,"width"),H=(int)N(video,"height"),Field=S(video,"field_order"),Codec=S(video,"codec_name"),
-                Matrix=matrix,Primaries=prim,Transfer=trc,Range=S(video,"color_range"),Sar=S(video,"sample_aspect_ratio"),TimeBase=S(video,"time_base"),AudioTimeBase=a.Count==0?"":S(a[0],"time_base"),AudioCodec=a.Count==0?"":S(a[0],"codec_name"),Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),Channels=a.Count==0?0:(int)N(a[0],"channels"),Rate=a.Count==0?0:(int)N(a[0],"sample_rate")};
-            Require(i.W>0 && i.H>0 && i.Duration>0 && !double.IsInfinity(i.Duration),"Invalid source dimensions or duration.");
+            info.W=(int)N(video,"width");info.H=(int)N(video,"height");info.Field=S(video,"field_order");info.Codec=S(video,"codec_name");
+            info.Matrix=matrix;info.Primaries=prim;info.Transfer=trc;info.Range=S(video,"color_range");info.Sar=S(video,"sample_aspect_ratio");info.TimeBase=S(video,"time_base");
+            Require(info.W>0&&info.H>0,"Invalid source dimensions.");
             var fps=S(video,"avg_frame_rate").Split('/');
-            i.Fps=fps.Length==2?Fx.D(fps[0])/Fx.D(fps[1]):double.NaN;
-            Require(a.Count==0 || i.Channels>=1 && i.Channels<=2 && i.Rate>=8000 && i.Rate<=192000,"Only mono/stereo audio is enabled.");
-            return i;
+            info.Fps=fps.Length==2?Fx.D(fps[0])/Fx.D(fps[1]):double.NaN;
+            return info;
         }
 
         sealed class Route
@@ -209,6 +219,7 @@ namespace FFmpegForge
             bool Condition(PNode n)
             {
                 int prop=n.Int("prop",4),op=n.Int("op",4); string value=n.Get("value").Trim(),s=null; double x=double.NaN;
+                Require(!i.AudioOnly||prop==3||prop==6||prop==7||prop==9||prop==10,"Video condition cannot be evaluated on an audio-only source.");
                 switch(prop) {
                     case 0:x=i.H;break; case 1:x=i.W;break; case 2:x=i.Fps;break; case 3:x=i.Duration;break;
                     case 4:Require(i.Interlaced||i.Field=="progressive","Field order unknown; condition cannot be evaluated.");x=i.Interlaced?1:0;break;
@@ -365,6 +376,7 @@ namespace FFmpegForge
                     else if(a==null || n.Bypass)result=new[]{a};
                     else {
                         var r=a.Copy();
+                        Require(!(i.AudioOnly||i.ExplicitAudio)||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Audio-only input or explicit audio track cannot use a video/cache processing node.");
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;
@@ -493,7 +505,7 @@ namespace FFmpegForge
             foreach(var path in inputList) {
                 Cancel(cancel); if(log!=null)log("Checking "+path);
                 var inputInfo=new FileInfo(path);long originalSize=inputInfo.Length;DateTime originalWrite=inputInfo.LastWriteTimeUtc;
-                var i=Inspect(path); double start=src.Num("start",0),dur=src.Num("dur",0);
+                var i=Inspect(path,src.Int("atrack",0),true); double start=src.Num("start",0),dur=src.Num("dur",0);
                 Require(start<i.Duration,"Trim starts beyond EOF: "+path);
                 dur=dur>0?Math.Min(dur,i.Duration-start):i.Duration-start;
                 var e=new Evaluator(p,i,grades,destination,start,dur,log,cancel);int count=0;
@@ -505,6 +517,7 @@ namespace FFmpegForge
                     string key=Formats.VideoCodecs[n.Int("vcodec",0)].Key;if(key=="auto")key=fmt.VCodec;
                     bool pro=ProfessionalOutput(fmt,key);int proFrames=0;
                     var delivery=Conventional(fmt,key);bool audioOnly=fmt.Kind==MediaKind.Audio;
+                    Require(audioOnly||!i.AudioOnly&&!i.ExplicitAudio,"Audio-only input or explicit track selection requires audio-only output.");
                     Require(audioOnly||!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before video output.");
                     if(audioOnly)Require(i.Channels>0&&r.V.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.GeometryChanged,"Audio-only output requires an audio track and no upstream video processing.");
                     if(delivery!=null){
@@ -528,7 +541,7 @@ namespace FFmpegForge
                     Require(occupied.Add(target)&&!File.Exists(target)&&!Directory.Exists(target),"Output exists or conflicts with another source/output: "+target);
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
                     string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+" -ss "+J(start)+" -t "+J(dur)+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
-                        (audioOnly?" -map 0:a:0 -vn -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
+                        (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
                     if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     if(!audioOnly)args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
