@@ -235,7 +235,7 @@ public static class SessionRecoverySmoke
             var encoder=new EncoderInfo{Name="ffv1",Type='V',Codec="ffv1",Desc="FFV1"};
             var audio=new EncoderInfo{Name="flac",Type='A',Codec="flac",Desc="FLAC"};
             FormatCatalog.Dynamic=new List<OutFormat>{format};
-            FormatCatalog.Encoders=new List<EncoderInfo>{encoder,audio};FormatCatalog.Loaded=true;FormatCatalog.LoadError=null;
+            FormatCatalog.Encoders=new List<EncoderInfo>{encoder,audio,new EncoderInfo{Name="libx264",Type='V',Codec="h264",Desc="H.264"},new EncoderInfo{Name="libx265",Type='V',Codec="hevc",Desc="HEVC"},new EncoderInfo{Name="libsvtav1",Type='V',Codec="av1",Desc="AV1"},new EncoderInfo{Name="libvpx-vp9",Type='V',Codec="vp9",Desc="VP9"},new EncoderInfo{Name="prores_ks",Type='V',Codec="prores",Desc="ProRes"},new EncoderInfo{Name="libtheora",Type='V',Codec="theora",Desc="Theora"}};FormatCatalog.Loaded=true;FormatCatalog.LoadError=null;
             Invoke(f,"OnFormatsLoaded");
             var formats=(ComboBox)Field(f,"cbFormat");
             formats.SelectedItem=format;
