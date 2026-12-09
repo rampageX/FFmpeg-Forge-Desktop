@@ -54,7 +54,7 @@ namespace FFmpegForge
                 try{
                     Need(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace>checked((long)j.Width*j.Height*2*selected.Count+(mode==0?locked.Length:0)+1048576),"Insufficient free space.");
                     string args="-xerror -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:v:0 -vf "+Fx.Q(filter)+" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -enc_time_base 1:"+fps+" -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
-                    args+=mode==0?" -map 0:a? -c:a copy"+VerifiedMkv.AudioDispositionArgs(path,st.Count-1):" -an";
+                    args+=mode==0?" -map 0:a? -c:a copy"+VerifiedMkv.AudioDispositionArgs(path,st.Count-1,0):" -an";
                     args+=" -sn -dn -map_chapters -1 "+Fx.Q(temp);
                     string err;int rc=Fx.Run(args,duration,p=>c.Progress(0.25+p*0.6),c.Log,c.Cancel,out err);
                     Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(temp),"Deduplication failed: "+err);

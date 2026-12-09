@@ -198,7 +198,7 @@ namespace FFmpegForge
             Need(before.Count==audioCount+1&&after.Count==before.Count,"Stream packet inventory changed.");
             for(int i=1;i<=audioCount;i++)Need(before.ContainsKey(i)&&after.ContainsKey(i)&&before[i]==after[i],"Audio packet data or timing changed for track "+i);
         }
-        internal static string AudioDispositionArgs(string input,int count)
+        internal static string AudioDispositionArgs(string input,int count,int inputIndex=1)
         {
             var streams=Arr(Probe(input),"streams");
             Need(streams.Count==count+1,"Unexpected audio stream inventory.");
@@ -209,7 +209,7 @@ namespace FFmpegForge
                 Need(flags.All(x=>Regex.IsMatch(x,@"\A[a-z_]+\z")),"Invalid disposition flag.");
                 args.Append(" -disposition:a:").Append(i-1).Append(' ').Append(flags.Length==0?"0":String.Join("+",flags));
                 // Explicit per-stream mapping keeps user track tags even though global metadata is dropped.
-                args.Append(" -map_metadata:s:a:").Append(i-1).Append(" 1:s:a:").Append(i-1);
+                args.Append(" -map_metadata:s:a:").Append(i-1).Append(" ").Append(inputIndex).Append(":s:a:").Append(i-1);
             }
             return args.ToString();
         }
