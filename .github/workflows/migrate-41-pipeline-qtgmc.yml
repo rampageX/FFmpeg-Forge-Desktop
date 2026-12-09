@@ -78,7 +78,7 @@ jobs:
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           $exe = Join-Path $sandbox 'PipelineQtgmcSmoke.exe'
           $assembly = Join-Path $sandbox 'FFmpegForge.exe'
-          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll tests/PipelineQtgmcSmoke.cs
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\PipelineQtgmcSmoke.cs')
           if ($LASTEXITCODE -ne 0) { throw 'QTGMC smoke compilation failed' }
           & $exe $ff.FullName $sandbox
           if ($LASTEXITCODE -ne 0) { throw 'QTGMC smoke failed' }
