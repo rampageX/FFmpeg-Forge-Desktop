@@ -47,6 +47,7 @@ namespace FFmpegForge
             Button(top,"Empty selected",128,()=>Clean(true));
             Button(top,"Open folder",110,()=>OpenFolder());
             Button(top,"Resume states…",150,()=>{using(var f=new ResumeStateForm())f.ShowDialog(this);});
+            Button(top,"Usage details…",145,()=>{using(var f=new CacheUsageForm(root,CacheStore.ProtectedRoots()))f.ShowDialog(this);});
             var options=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false,BackColor=Theme.Bg};
             automatic=new CheckBox{Text="Automatic startup cleanup",AutoSize=true,Checked=policy.Automatic,ForeColor=Theme.Text,Margin=new Padding(0,Theme.S(8),Theme.S(8),0)};
             options.Controls.Add(automatic);options.Controls.Add(Caption("Age (days)"));
@@ -79,7 +80,7 @@ namespace FFmpegForge
                         table.BeginUpdate();try{
                             table.Items.Clear();
                             foreach(var x in entries){
-                                var item=new ListViewItem(new[]{x.Key,(x.Bytes/1048576.0).ToString("0.0"),x.Files.ToString(),x.Newest==DateTime.MinValue?"—":x.Newest.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),x.Status}){Tag=x,ToolTipText=x.Path+"\n"+x.Status};
+                                var item=new ListViewItem(new[]{x.Key,(x.Bytes/1048576.0).ToString("0.0"),x.Files.ToString(),x.Newest==DateTime.MinValue?"—":x.Newest.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),x.Status}){Tag=x,ToolTipText=x.Path+"\n"+x.Status+"\n"+String.Join("\n",x.Categories.OrderByDescending(kv=>kv.Value).Select(kv=>kv.Key+": "+(kv.Value/1048576.0).ToString("0.00")+" MiB").ToArray())};
                                 if(x.Active||!x.Safe)item.ForeColor=Theme.Muted;table.Items.Add(item);
                             }
                         }finally{table.EndUpdate();}
@@ -101,4 +102,57 @@ namespace FFmpegForge
             Work(()=>{var x=CacheStore.Clean(root,keys,p.Days,p.MiB,all,false);return "Removed "+x.Removed+" session(s), freed "+(x.Freed/1048576.0).ToString("0.0")+" MiB; skipped "+x.Skipped+"; remaining "+(x.Remaining/1048576.0).ToString("0.0")+" MiB. "+String.Join("; ",x.Errors.ToArray());});
         }
     }
+    public sealed class CacheUsageForm : Form
+    {
+        readonly string root;
+        readonly KeyValuePair<string,string>[] protectedRoots;
+        readonly DarkList table;
+        readonly Label status;
+        readonly FlatBtn refresh,open;
+        bool busy;
+        public CacheUsageForm(string directory,IEnumerable<KeyValuePair<string,string>> resources){
+            root=directory;protectedRoots=resources.ToArray();
+            Text="Cache usage by category";StartPosition=FormStartPosition.CenterParent;
+            BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);
+            ClientSize=new Size(Theme.S(1050),Theme.S(560));MinimumSize=new Size(Theme.S(760),Theme.S(360));
+            var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),BackColor=Theme.Bg};
+            refresh=new FlatBtn("Refresh"){Width=Theme.S(100),Height=Theme.S(32)};
+            open=new FlatBtn("Open protected folder"){Width=Theme.S(195),Height=Theme.S(32)};
+            refresh.Click+=(s,e)=>Fill();
+            open.Click+=(s,e)=>{
+                var x=table.SelectedItems.Cast<ListViewItem>().Select(it=>it.Tag as CacheStore.Resource).FirstOrDefault(it=>it!=null&&it.Complete);
+                try{if(x!=null&&Directory.Exists(x.Path))Process.Start("explorer.exe",Fx.Q(x.Path));else status.Text="Select an existing protected resource.";}catch(Exception ex){status.Text=ex.Message;}
+            };
+            top.Controls.Add(refresh);top.Controls.Add(open);
+            table=new DarkList{Dock=DockStyle.Fill,OwnerDraw=false,MultiSelect=false,ShowItemToolTips=true};
+            foreach(var title in new[]{"Category / resource","Size (MiB)","Scope","Status"})table.Columns.Add(title);
+            int[] widths={290,110,160,450};for(int n=0;n<widths.Length;n++)table.Columns[n].Width=Theme.S(widths[n]);
+            status=new Label{Dock=DockStyle.Bottom,Height=Theme.S(75),Padding=new Padding(Theme.S(8)),ForeColor=Theme.Muted};
+            Controls.Add(table);Controls.Add(status);Controls.Add(top);
+            Shown+=(s,e)=>Fill();
+        }
+        protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);DarkTitle.Apply(Handle);DarkNativeScroll.Attach(this);}
+        void Fill(){
+            if(busy)return;
+            busy=true;refresh.Enabled=open.Enabled=false;status.Text="Scanning…";
+            new Thread(()=>{
+                List<CacheStore.Entry> managed=null;List<CacheStore.Resource> resources=null;string error=null;
+                try{managed=CacheStore.Inventory(root);resources=CacheStore.ProtectedInventory(protectedRoots);}
+                catch(Exception ex){error=ex.Message;}
+                try{BeginInvoke((Action)(()=>{
+                    busy=false;refresh.Enabled=open.Enabled=true;table.Items.Clear();
+                    if(error!=null){status.Text=error;return;}
+                    foreach(var group in managed.Where(x=>x.Safe).SelectMany(x=>x.Categories).GroupBy(x=>x.Key,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Key)){
+                        table.Items.Add(new ListViewItem(new[]{group.Key,(group.Sum(x=>x.Value)/1048576.0).ToString("0.00"),"Managed","Session lease applies; not independently removable"}));
+                    }
+                    foreach(var x in resources){
+                        var row=new ListViewItem(new[]{x.Name,x.Complete?(x.Bytes/1048576.0).ToString("0.00"):"—","Protected",x.Status}){Tag=x,ToolTipText=x.Path};
+                        row.ForeColor=Theme.Muted;table.Items.Add(row);
+                    }
+                    status.Text="Managed categories exclude owner markers; protected roots are disjoint and read-only. Active sessions may change during scanning. "+managed.Count(x=>!x.Safe)+" unsafe or incomplete managed session(s) not counted.";
+                }));}catch{}
+            }){IsBackground=true}.Start();
+        }
+    }
+
 }
