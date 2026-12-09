@@ -52,7 +52,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:exe /out:dist/LocalHardwareSmoke.exe /r:dist/FFmpegForge.exe tests/LocalHardwareSmoke.cs
+          & $csc /nologo /target:exe /out:dist/LocalHardwareSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LocalHardwareSmoke.cs')
           if ($LASTEXITCODE -ne 0) { throw 'Monitor test compile failed' }
           & dist/LocalHardwareSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'Monitor smoke failed' }
