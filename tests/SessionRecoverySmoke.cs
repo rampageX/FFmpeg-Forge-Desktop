@@ -143,6 +143,79 @@ public static class SessionRecoverySmoke
         File.Delete(track);File.Delete(cover);
         Console.WriteLine("PASS: exact filter/editor/graph/custom settings, resource stamps, external track and cover UI, legacy v2 and explicit raw command review");
     }
+    static object Invoke(MainForm f,string method,params object[] args){
+        try{return typeof(MainForm).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(f,args);}
+        catch(TargetInvocationException e){throw e.InnerException;}
+    }
+    static string[] Queue(MainForm f){return ((ListView)Field(f,"list")).Items.Cast<ListViewItem>().Select(x=>((Job)x.Tag).Path).ToArray();}
+    static void ProjectConfiguration(MainForm f,string root){
+        var baseline=Capture(f);
+        string one=Path.Combine(root,"工程源一 & %.mkv"),two=Path.Combine(root,"工程源二 (test).mkv"),file=Path.Combine(root,"手动项目 & %.forgeproj");
+        File.WriteAllText(one,"one");File.WriteAllText(two,"two");
+        var view=(ListView)Field(f,"list");
+        view.Items.Clear();
+        f.AddFromCommandLine(new[]{one,two});
+        Check(Queue(f).SequenceEqual(new[]{one,two}),"Initial project queue");
+        ((NumericUpDown)Field(f,"nuNvCrf")).Value=19;
+        var selected=Capture(f);
+        Invoke(f,"SaveManualProject",file,false);
+        var project=SessionRecovery.OpenProject(file);
+        Check(project.Files.SequenceEqual(new[]{one,two}),"Project queue order");Equal(selected,project.Settings);
+        byte[] before=File.ReadAllBytes(file);
+        Reject(()=>Invoke(f,"SaveManualProject",file,false));
+        Check(before.SequenceEqual(File.ReadAllBytes(file)),"Unapproved project overwrite");
+        string other=Path.Combine(root,"unrelated.forgeproj");File.WriteAllText(other,"not a project");
+        Reject(()=>Invoke(f,"SaveManualProject",other,true));
+        Check(File.ReadAllText(other)=="not a project","Unrelated file overwritten");
+        Reject(()=>Invoke(f,"SaveManualProject",Path.Combine(root,"autosave.forgeproj"),true));
+        Reject(()=>Invoke(f,"SaveManualProject",Path.Combine(root,"wrong.txt"),true));
+        ((NumericUpDown)Field(f,"nuNvCrf")).Value=24;
+        Invoke(f,"SaveManualProject",file,true);
+        Check(SessionRecovery.OpenProject(file).Settings["nvenc_cq"]=="24","Explicit project replacement");
+        var invalid=new SessionRecovery.Snapshot{Files=new[]{Path.Combine(root,"missing.mkv")},Settings=selected};
+        var prior=Capture(f);
+        Reject(()=>Invoke(f,"ApplyProjectSnapshot",invalid));Equal(prior,Capture(f));
+        Check(Queue(f).SequenceEqual(new[]{one,two}),"Missing source changed queue");
+        invalid=new SessionRecovery.Snapshot{Files=new[]{one},Settings=new Dictionary<string,string>(selected)};
+        invalid.Settings["video_codec"]="unknown-codec";
+        Reject(()=>Invoke(f,"ApplyProjectSnapshot",invalid));Equal(prior,Capture(f));
+        Check(Queue(f).SequenceEqual(new[]{one,two}),"Invalid settings changed queue");
+        view.Items.Clear();f.AddFromCommandLine(new[]{two});
+        Invoke(f,"ApplyProjectSnapshot",project);
+        Equal(selected,Capture(f));Check(Queue(f).SequenceEqual(new[]{one,two}),"Project did not restore exact queue");
+        Check(!(bool)Field(f,"running"),"Project started encoding");
+        using(var dialog=(Form)Invoke(f,"CreateProjectsDialog")){
+            dialog.Show();Application.DoEvents();
+            Check(dialog.Text.Contains("Projects"),"Project UI did not open");
+            dialog.Close();
+        }
+        var settings=(Dictionary<string,string>)Field(f,"settings");
+        settings["autosave"]="0";settings["autosave_s"]="15";
+        var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        Check(!(bool)typeof(MainForm).GetProperty("SessionAutosaveEnabled",flags).GetValue(f,null),"Autosave disabled");
+        Check((int)typeof(MainForm).GetProperty("SessionAutosaveSeconds",flags).GetValue(f,null)==15,"Autosave interval");
+        settings["autosave_s"]="999999";Check((int)typeof(MainForm).GetProperty("SessionAutosaveSeconds",flags).GetValue(f,null)==60,"Invalid persisted interval");
+        Reject(()=>Invoke(f,"SetSessionAutosave",true,9));
+        string cache=Path.Combine(root,"timer-test");
+        using(var recovery=new SessionRecovery(cache)){
+            SetField(f,"sessionRecovery",recovery);
+            settings["autosave"]="1";settings["autosave_s"]="10";
+            Invoke(f,"RestartSessionTimer");
+            Check(((Timer)Field(f,"sessionTimer")).Interval==10000&&recovery.Load().Files.Length==2,"Autosave timer and snapshot");
+            SetField(f,"sessionPreserveSnapshot",true);
+            Invoke(f,"RestartSessionTimer");
+            Check(Field(f,"sessionTimer")==null&&recovery.Load().Files.Length==2,"Preserved snapshot overwritten");
+            SetField(f,"sessionPreserveSnapshot",false);
+            settings["autosave"]="0";Invoke(f,"RestartSessionTimer");
+            Check(Field(f,"sessionTimer")==null&&recovery.Load().Files.Length==2,"Disabled autosave removed previous snapshot");
+            SetField(f,"sessionRecovery",null);
+            recovery.Discard();
+        }
+        settings.Remove("autosave");settings.Remove("autosave_s");
+        view.Items.Clear();Restore(f,baseline);
+        File.Delete(file);File.Delete(other);
+        Console.WriteLine("PASS: manual project atomic save/open, explicit overwrite, unrelated file protection, queue replacement and rollback, autosave timer and preserved snapshot, project UI");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -167,7 +240,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
