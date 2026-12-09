@@ -2287,7 +2287,7 @@ namespace FFmpegForge
         {
             if (running) return;
             if(sessionConfigNeedsReview){
-                if(MessageBox.Show(this,"A previously selected format or codec is unavailable in this FFmpeg build. Review the current settings before proceeding. Use the currently displayed settings?","Review conversion settings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,"A previous configuration could not be fully recovered or a format/codec became unavailable. Review the current settings before proceeding. Use the currently displayed settings?","Review conversion settings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 sessionConfigNeedsReview=false;
             }
             if (string.IsNullOrEmpty(Runner.FFmpeg)) { ChooseFFmpeg(); if (string.IsNullOrEmpty(Runner.FFmpeg)) return; }
@@ -3860,7 +3860,6 @@ namespace FFmpegForge
             if(CurrentFormat==null||CurrentFormat.Dynamic)reasons.Add("dynamic or unavailable format");
             if(!Formats.VideoCodecs.Any(x=>x.Key==SessionComboValue(cbVCodec))||!Formats.AudioCodecsForVideo.Any(x=>x.Key==SessionComboValue(cbACodec)))reasons.Add("dynamic encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
-            if(liteRestore.Enabled||liteAudio.Enabled||liteGradeEnabled)reasons.Add("studio settings");
             if(filters.Count>0||txtGraph.Text.Length>0||txtExtraInputs.Text.Length>0||txtCustom.Text.Length>0)reasons.Add("filters or custom arguments");
             if(extraTracks.Count>0||cbCover.SelectedIndex==2)reasons.Add("external tracks or cover");
             if(list.Items.Cast<ListViewItem>().Any(x=>((Job)x.Tag).AutoPilotRepair!=null))reasons.Add("source-bound repair");
@@ -3868,7 +3867,12 @@ namespace FFmpegForge
         }
         Dictionary<string,string> CaptureSessionSettings()
         {
-            var d=new Dictionary<string,string>{{"schema","forge-conversion-1"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
+            var d=new Dictionary<string,string>{{"schema","forge-conversion-2"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
+            d.Add("restoration",StudioRecovery.SaveRestore(liteRestore));
+            d.Add("audio_lab",StudioRecovery.SaveAudio(liteAudio));
+            for(int i=0;i<4;i++)d.Add("grade_"+(char)('a'+i),StudioRecovery.SaveGrade(liteGrades[i]));
+            d.Add("grade_index",liteGradeCurrent.ToString(CultureInfo.InvariantCulture));
+            d.Add("grade_enabled",liteGradeEnabled?"1":"0");
             foreach(var entry in SessionControls()){
                 Control c=entry.Value;
                 string v=c is ComboBox?SessionComboValue((ComboBox)c):c is CheckBox?(((CheckBox)c).Checked?"1":"0"):c is NumericUpDown?((NumericUpDown)c).Value.ToString(CultureInfo.InvariantCulture):c is TrackBar?((TrackBar)c).Value.ToString(CultureInfo.InvariantCulture):c.Text;
@@ -3883,9 +3887,33 @@ namespace FFmpegForge
         void RestoreSessionSettings(Dictionary<string,string> d)
         {
             var controls=SessionControls();
-            SessionRequire(d!=null&&d.Count==controls.Length+5&&d.ContainsKey("schema")&&d["schema"]=="forge-conversion-1"&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
+            SessionRequire(d!=null&&d.ContainsKey("schema"),"Missing conversion configuration schema.");
+            bool old=d["schema"]=="forge-conversion-1";
+            SessionRequire((old||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);
-            SessionRequire(SessionUnsupported()=="","Current advanced settings must be cleared or reviewed before restoring a basic configuration.");
+            SessionRequire(SessionUnsupported()=="","Current unsupported advanced settings must be cleared or reviewed before restoring this configuration.");
+            if(old)SessionRequire(!liteRestore.Enabled&&!liteAudio.Enabled&&!liteGradeEnabled,"Legacy configuration does not contain studio settings; review them manually.");
+            RestoreSettings recoveredRestore=null;
+            AudioLabSettings recoveredAudio=null;
+            GradeSettings[] recoveredGrades=null;
+            int recoveredGradeIndex=0;
+            bool recoveredGradeEnabled=false;
+            if(!old){
+                SessionRequire(new[]{"restoration","audio_lab","grade_a","grade_b","grade_c","grade_d","grade_index","grade_enabled"}.All(d.ContainsKey),"Missing studio settings.");
+                recoveredRestore=StudioRecovery.LoadRestore(d["restoration"]);
+                recoveredAudio=StudioRecovery.LoadAudio(d["audio_lab"]);
+                recoveredGrades=new GradeSettings[4];
+                for(int i=0;i<4;i++){
+                    recoveredGrades[i]=StudioRecovery.LoadGrade(d["grade_"+(char)('a'+i)]);
+                    SessionRequire(recoveredGrades[i].Name==((char)('A'+i)).ToString(),"Invalid grade slot.");
+                }
+                SessionRequire(Int32.TryParse(d["grade_index"],NumberStyles.Integer,CultureInfo.InvariantCulture,out recoveredGradeIndex)&&recoveredGradeIndex>=0&&recoveredGradeIndex<4,"Invalid grade index.");
+                SessionRequire(d["grade_enabled"]=="0"||d["grade_enabled"]=="1","Invalid grade enable flag.");
+                recoveredGradeEnabled=d["grade_enabled"]=="1";
+                // Reject noncanonical encodings before modifying any controls.
+                SessionRequire(StudioRecovery.SaveRestore(recoveredRestore)==d["restoration"]&&StudioRecovery.SaveAudio(recoveredAudio)==d["audio_lab"],"Noncanonical studio settings.");
+                for(int i=0;i<4;i++)SessionRequire(StudioRecovery.SaveGrade(recoveredGrades[i])==d["grade_"+(char)('a'+i)],"Noncanonical grade or changed LUT.");
+            }
             MediaKind kind;
             SessionRequire(Enum.TryParse<MediaKind>(d["category"],out kind)&&(kind==MediaKind.Video||kind==MediaKind.Audio||kind==MediaKind.Image)&&kind.ToString()==d["category"],"Invalid category.");
             SessionRequire(Formats.Of(kind).Count(f=>!f.Dynamic&&f.Label==d["format"])==1,"Saved format is not available.");
@@ -3928,10 +3956,11 @@ namespace FFmpegForge
                 cbFormat.SelectedIndex=f;
                 foreach(var action in apply)action();
                 liteLoudnessTarget=loud;
+                if(!old){liteRestore=recoveredRestore;liteAudio=recoveredAudio;liteGrades=recoveredGrades;liteGradeCurrent=recoveredGradeIndex;liteGradeEnabled=recoveredGradeEnabled;}
                 UpdateNavSummary();
             }finally{loadingSettings=before;}
             var actual=CaptureSessionSettings();
-            SessionRequire(d.All(kv=>actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value),"Restored configuration differs from the saved values; review before using.");
+            SessionRequire(d.All(kv=>(old&&kv.Key=="schema")||(actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value)),"Restored configuration differs from the saved values; review before using.");
         }
 
         // Only the real application entry point enables recovery; isolated designer/test
@@ -3975,7 +4004,7 @@ namespace FFmpegForge
             FormClosed+=(s,e)=>{
                 if(sessionTimer!=null){sessionTimer.Stop();sessionTimer.Dispose();sessionTimer=null;}
                 if(sessionRecovery!=null){
-                    try{sessionRecovery.Discard();}catch(Exception ex){System.Diagnostics.Trace.WriteLine("Recovery cleanup: "+ex.Message);}
+                    try{if(!sessionConfigNeedsReview)sessionRecovery.Discard();}catch(Exception ex){System.Diagnostics.Trace.WriteLine("Recovery cleanup: "+ex.Message);}
                     finally{sessionRecovery.Dispose();sessionRecovery=null;}
                 }
             };
