@@ -70,7 +70,7 @@ namespace FFmpegForge
         /// FFmpeg with every stderr line given to a parser (analysis filters print at info level).
         public static int Scan(string args, Action<string> line, Func<bool> cancel, Action<double> prog = null, double expected = 0)
         {
-            var psi = new ProcessStartInfo(Runner.FFmpeg, "-hide_banner -nostdin -nostats -progress pipe:1 " + args)
+            var psi = new ProcessStartInfo(Runner.FFmpeg, ForgeCli.InputOptions(Runner.FFmpeg,"-hide_banner -nostdin -nostats -progress pipe:1 " + args))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardErrorEncoding = Encoding.UTF8 };
             using (var p = new Process { StartInfo = psi })
             {
@@ -89,7 +89,7 @@ namespace FFmpegForge
 
         static string CaptureProcess(string exe, string args, int timeoutMs)
         {
-            var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true,
+            var psi = new ProcessStartInfo(exe, ForgeCli.InputOptions(exe,args)) { UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardError = true, RedirectStandardOutput = true,
                 StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 };
             using (var p = Process.Start(psi))
