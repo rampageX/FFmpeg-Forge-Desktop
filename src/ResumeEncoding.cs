@@ -113,8 +113,8 @@ namespace FFmpegForge
         // durations are exposed to the fixture harness, not the production UI.
         public static string Encode(TCtx c,string input,string output,string root,int encoder,int segmentSeconds,bool copyAudio=false)
         {
-            Need(encoder>=0&&encoder<=6,"Unknown resume encoder.");
-            string[] keys={"ffv1","h264","h265","av1","nvh264","nvh265","nvav1"};
+            Need(encoder>=0&&encoder<=12,"Unknown resume encoder.");
+            string[] keys={"ffv1","h264","h265","av1","nvh264","nvh265","nvav1","qsvh264","enc:hevc_qsv","enc:av1_qsv","amfh264","enc:hevc_amf","enc:av1_amf"};
             string args=encoder==0?"-c:v ffv1 -level 3":encoder==1?"-c:v libx264 -preset medium -crf 23":
                 CommandBuilder.VideoArgs(keys[encoder],new ConvSettings{QualityIdx=2,PresetIdx=3},"mkv");
             return EncodeCore(c,input,output,root,encoder<2?encoder.ToString(Fx.IC):"tool:"+args,args,segmentSeconds,copyAudio);
@@ -131,7 +131,7 @@ namespace FFmpegForge
             Need(!s.Normalize&&s.VolumePct==100&&s.SampleRate==0&&String.IsNullOrEmpty(s.ChLayout),"Resume does not support audio processing yet.");
             Need(!job.HasAudio||QueueCopiesAudio(s),"Resume with audio requires Existing audio: Keep as is, or Audio codec: Stream copy. No automatic audio conversion.");
             string key=s.VCodec=="auto"?s.Format.VCodec:s.VCodec;
-            Need(new[]{"h264","ffv1","h265","av1","nvh264","nvh265","nvav1"}.Contains(key),"Resume currently supports FFV1, x264/x265/SVT-AV1 and NVIDIA H.264/HEVC/AV1 only. No encoder fallback.");
+            Need(new[]{"h264","ffv1","h265","av1","nvh264","nvh265","nvav1","qsvh264","amfh264","enc:h264_qsv","enc:hevc_qsv","enc:av1_qsv","enc:h264_amf","enc:hevc_amf","enc:av1_amf","enc:h264_nvenc","enc:hevc_nvenc","enc:av1_nvenc"}.Contains(key),"Resume supports FFV1, x264/x265/SVT-AV1 and explicit NVENC/QSV/AMF H.264, HEVC or AV1. No encoder fallback.");
             Need(job.Width>0&&job.Height>0&&job.Width%2==0&&job.Height%2==0,"Resume requires even source dimensions.");
             Need(s.VBitrate>=0&&s.VBitrate<=1000000,"Invalid video bitrate.");
             return CommandBuilder.VideoArgs(key,s,"mkv");
@@ -151,7 +151,9 @@ namespace FFmpegForge
             string encoder=videoArgs.Split(' ')[1];
             string codec=ExpectedCodec(encoder);
             bool legacy=encoder=="ffv1"||encoder=="libx264";
+            bool qsv=encoder.EndsWith("_qsv",StringComparison.Ordinal);
             if(!legacy)profile+="|independent-gop-v2";
+            if(qsv)profile+="|explicit-qsv-device-v1";
             input=Path.GetFullPath(input);output=Path.GetFullPath(output);root=Path.GetFullPath(root);
             Local(input);Local(output);NoLink(root);
             Need(File.Exists(input)&&!File.Exists(output)&&!Directory.Exists(output),"Missing source or output already exists.");
@@ -189,8 +191,17 @@ namespace FFmpegForge
                             string partial=seg+".partial.mkv";Local(partial);if(File.Exists(partial))File.Delete(partial);
                             try{
                                 string vf="trim=start_frame="+first.ToString(Fx.IC)+":end_frame="+(first+n).ToString(Fx.IC)+",setpts=PTS-STARTPTS";
-                                string args="-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough -pix_fmt yuv420p -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+
-                                    videoArgs+IndependentGop(encoder,step)+" "+Fx.Q(partial);
+                                string device="",va=videoArgs;
+                                if(qsv){
+                                    // Explicit hardware implementation, D3D11 child device and hardware upload.
+                                    // The QSV encoder receives hardware frames, not a software MFX session.
+                                    device="-init_hw_device qsv=forge:hw,child_device_type=d3d11va -filter_hw_device forge ";
+                                    vf+=",format=nv12,hwupload=extra_hw_frames=64";
+                                    va=Regex.Replace(va,@"(?:^|\s)-pix_fmt\s+\S+","");
+                                    va+=" -pix_fmt qsv";
+                                }else if(!va.Contains(" -pix_fmt "))va+=" -pix_fmt yuv420p";
+                                string args=device+"-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+
+                                    va+IndependentGop(encoder,step)+" "+Fx.Q(partial);
                                 Run(args,n/(double)fps,c,p=>{});
                                 VerifyCodec(partial,codec);
                                 Need(Frames(partial,fps,c.Cancel)==n,"Segment frame count mismatch.");
@@ -239,9 +250,9 @@ namespace FFmpegForge
         {
             switch(encoder){
                 case "ffv1":return "ffv1";
-                case "libx264":case "h264_nvenc":return "h264";
-                case "libx265":case "hevc_nvenc":return "hevc";
-                case "libsvtav1":case "av1_nvenc":return "av1";
+                case "libx264":case "h264_nvenc":case "h264_qsv":case "h264_amf":return "h264";
+                case "libx265":case "hevc_nvenc":case "hevc_qsv":case "hevc_amf":return "hevc";
+                case "libsvtav1":case "av1_nvenc":case "av1_qsv":case "av1_amf":return "av1";
                 default:throw new InvalidOperationException("Unsupported resume encoder: "+encoder);
             }
         }
@@ -251,7 +262,7 @@ namespace FFmpegForge
             string g=" -g "+step.ToString(Fx.IC);
             // Each independently encoded segment begins a new closed sequence.
             // AV1 encoder reordering is validated by decoded timestamps and hashes.
-            if(encoder=="libx264"||encoder=="h264_nvenc"||encoder=="hevc_nvenc")return g+" -bf 0";
+            if(encoder=="libx264"||encoder.StartsWith("h264_",StringComparison.Ordinal)||encoder.StartsWith("hevc_",StringComparison.Ordinal))return g+" -bf 0";
             if(encoder=="libx265")return g+" -bf 0 -x265-params open-gop=0:log-level=error";
             return g;
         }

@@ -82,18 +82,21 @@ public static class ResumeSmoke
             Check(reusedCodec&&Fx.Info(dest).VideoCodec==(key=="h265"?"hevc":"av1"),"Expanded CPU encoder failed: "+key);
             Console.WriteLine("PASS: actual "+key+" resume and join");
         }
-        foreach(string key in new[]{"nvh264","nvh265","nvav1"}){
-            expanded.VCodec=key;string dest=Path.Combine(dir,"resume-"+key+".mkv"),hwRoot=Path.Combine(dir,"hw-"+key);
-            Check(ResumeEncoding.QueueVideoArgs(job,expanded).Contains("_nvenc"),"Hardware route changed to CPU");
+        foreach(string key in new[]{"nvh264","nvh265","nvav1","qsvh264","enc:hevc_qsv","enc:av1_qsv","amfh264","enc:hevc_amf","enc:av1_amf"}){
+            expanded.VCodec=key;string safeKey=key.Replace(':','-');string dest=Path.Combine(dir,"resume-"+safeKey+".mkv"),hwRoot=Path.Combine(dir,"hw-"+safeKey);
+            string hardwareArgs=ResumeEncoding.QueueVideoArgs(job,expanded);
+            string family=key.StartsWith("nv")?"_nvenc":key.Contains("qsv")?"_qsv":"_amf";
+            Check(hardwareArgs.Contains(family),"Hardware route changed to CPU");
             bool hardwareAvailable=true;
             try{ResumeEncoding.EncodeQueue(C(),job,expanded,dest,hwRoot,1);}
             catch(InvalidOperationException ex){
                 hardwareAvailable=false;
                 Check(ex.Message.Contains("FFmpeg failed:")&&!File.Exists(dest),"Unexpected hardware failure: "+ex.Message);
+                Check(!System.Text.RegularExpressions.Regex.IsMatch(ex.Message,"Unrecognized option|Error parsing options|Option not found|Unable to parse option value",System.Text.RegularExpressions.RegexOptions.IgnoreCase),"Malformed hardware command: "+ex.Message);
                 Check(!Directory.GetFiles(hwRoot,"*.sha256",SearchOption.AllDirectories).Any(),"Failed hardware segment committed");
                 Console.WriteLine("GPU unavailable; no fallback: "+key+" "+ex.Message);
             }
-            if(hardwareAvailable)Check(File.Exists(dest)&&Fx.Info(dest).VideoCodec==(key=="nvh264"?"h264":key=="nvh265"?"hevc":"av1"),"Wrong hardware output codec");
+            if(hardwareAvailable)Check(File.Exists(dest)&&Fx.Info(dest).VideoCodec==(hardwareArgs.Contains("h264_")?"h264":hardwareArgs.Contains("hevc_")?"hevc":"av1"),"Wrong hardware output codec");
         }
         refusal=cfg.Clone();refusal.CustomArgs="-vf null";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
         refusal=cfg.Clone();refusal.Overwrite=true;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
