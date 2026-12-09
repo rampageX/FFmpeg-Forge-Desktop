@@ -296,6 +296,49 @@ jobs:
                       Check(a84ref.StartsWith("SHA256=")&&a84ref==a84actual,"Filtered lossless audio hash mismatch");
                   }
                   Console.WriteLine("PASS: all-track MKV FLAC, MKV AAC and MP4 AAC; native rates/channels, timing, language/title/disposition, independent lossless filter hashes");
+                  // Reuse every previously encoded conventional audio fixture as a standalone input.
+                  var a85g=new Pipeline();var a85s=a85g.Add("source",0,0);var a85o=Output(a85g,a85s," (reopened)");
+                  a85o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="flac").ToString();
+                  string a85hasharg="-c:a pcm_s24le -f hash -hash sha256 -";
+                  foreach(var a85fmt in audioFormats){
+                      string a85src=Path.Combine(dir,Path.GetFileNameWithoutExtension(proSrc)+" (delivery "+a85fmt.Ext+" "+a85fmt.ACodec+")."+a85fmt.Ext);
+                      var a85p=Plan(a85g,a85src,dir);PipelineExec.Execute(a85p,null,Console.WriteLine,()=>false);
+                      if(new[]{"pcm16","pcm24","pcm16be","flac","alac","wavpack","tta"}.Contains(a85fmt.ACodec)){
+                          string a85h=Fx.Capture("-loglevel error -i "+Fx.Q(a85src)+" -map 0:a:0 "+a85hasharg).Trim();
+                          Check(a85h.StartsWith("SHA256=")&&a85h==Fx.Capture("-loglevel error -i "+Fx.Q(a85p[0].Destination)+" -map 0:a:0 "+a85hasharg).Trim(),"Reopened lossless input sample mismatch: "+a85src);
+                      }
+                  }
+                  string a85surround=null;
+                  foreach(var a85rate in new[]{88200,96000,176400,192000}){
+                      string a85layout=a85rate==96000?"5.1":a85rate==192000?"7.1":"stereo";
+                      int a85channels=a85layout=="5.1"?6:a85layout=="7.1"?8:2;
+                      string a85expr=String.Join("|",Enumerable.Range(0,a85channels).Select(k=>"0.05*sin(2*PI*"+(440+110*k)+"*t)").ToArray());
+                      string a85hi=Path.Combine(dir,"Native "+a85rate+" "+a85layout+".wav"),a85err;
+                      Check(Fx.Run("-f lavfi -i "+Fx.Q("aevalsrc="+a85expr+":s="+a85rate+":d=4:channel_layout="+a85layout)+" -c:a pcm_s24le "+Fx.Q(a85hi),4,null,null,()=>false,out a85err)==0,"Hi-res PCM fixture: "+a85err);
+                      a85o.P["suffix"]=" (native FLAC)";a85o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="flac").ToString();
+                      var a85native=Plan(a85g,a85hi,dir);PipelineExec.Execute(a85native,null,Console.WriteLine,()=>false);
+                      string a85h=Fx.Capture("-loglevel error -i "+Fx.Q(a85hi)+" -map 0:a:0 "+a85hasharg).Trim();
+                      Check(a85h.StartsWith("SHA256=")&&a85h==Fx.Capture("-loglevel error -i "+Fx.Q(a85native[0].Destination)+" -map 0:a:0 "+a85hasharg).Trim(),"High-resolution FLAC sample hash: "+a85hi);
+                      if(a85rate==96000)a85surround=a85native[0].Destination;
+                      a85o.P["suffix"]=" (native PCM24)";a85o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="wav"&&x.ACodec=="pcm24").ToString();
+                      var a85back=Plan(a85g,a85native[0].Destination,dir);PipelineExec.Execute(a85back,null,Console.WriteLine,()=>false);
+                      Check(a85h==Fx.Capture("-loglevel error -i "+Fx.Q(a85back[0].Destination)+" -map 0:a:0 "+a85hasharg).Trim(),"High-resolution WAV sample hash: "+a85hi);
+                      a85o.P["suffix"]=" (native W64)";a85o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="w64"&&x.ACodec=="pcm24").ToString();
+                      var a85w64=Plan(a85g,a85native[0].Destination,dir);PipelineExec.Execute(a85w64,null,Console.WriteLine,()=>false);
+                      Check(a85h==Fx.Capture("-loglevel error -i "+Fx.Q(a85w64[0].Destination)+" -map 0:a:0 "+a85hasharg).Trim(),"High-resolution W64 sample hash: "+a85hi);
+                      a85o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="mp3").ToString();Reject(()=>Plan(a85g,a85hi,dir),"Unsupported high-resolution lossy output");
+                  }
+                  string a85multi=Path.Combine(dir,"Native mixed surround.mkv"),a85me;
+                  Check(Fx.Run("-i "+Fx.Q(input)+" -i "+Fx.Q(a85surround)+" -map 0:v:0 -map 0:a:0 -map 1:a:0 -c copy -disposition:a:0 default -disposition:a:1 0 "+Fx.Q(a85multi),4,null,null,()=>false,out a85me)==0,"Mixed surround fixture: "+a85me);
+                  var a85mg=new Pipeline();var a85ms=a85mg.Add("source",0,0);var a85mo=Output(a85mg,a85ms," (all native)");a85mo.P["atrack"]="18";
+                  var a85mp=Plan(a85mg,a85multi,dir);PipelineExec.Execute(a85mp,null,Console.WriteLine,()=>false);
+                  for(int a85k=0;a85k<2;a85k++){
+                      string a85h=Fx.Capture("-loglevel error -i "+Fx.Q(a85multi)+" -map 0:a:"+a85k+" "+a85hasharg).Trim();
+                      Check(a85h.StartsWith("SHA256=")&&a85h==Fx.Capture("-loglevel error -i "+Fx.Q(a85mp[0].Destination)+" -map 0:a:"+a85k+" "+a85hasharg).Trim(),"Mixed native audio sample mismatch");
+                  }
+                  a85mo.P["format"]=a84mp4.P["format"];Reject(()=>Plan(a85mg,a85multi,dir),"Unverified surround AAC route");
+                  Console.WriteLine("PASS: 20 standalone audio input routes, 88.2/96/176.4/192 kHz FLAC/WAV/W64, 5.1/7.1 sample hashes and mixed-rate surround MKV");
+
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
