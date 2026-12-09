@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -146,10 +147,11 @@ namespace FFmpegForge
         }
         public static LocalPlugin Read(string dir){
             dir=Folder(dir,false);
-            var p=Parse(ReadText(Path.Combine(dir,"plugin.ini")));p.Directory=dir;
+            string manifest=ReadText(Path.Combine(dir,"plugin.ini")),preset=Path.Combine(dir,"preset.forgepreset");
+            var p=ParsePackage(manifest,File.Exists(preset)?ReadText(preset):null);p.Directory=dir;
             string flag=Path.Combine(dir,"enabled");
             p.Enabled=File.Exists(flag)&&ReadText(flag)=="forge-local-plugin-1\n";
-            if(p.Type=="preset")p.Preset=LocalPresets.Read(Path.Combine(dir,"preset.forgepreset"));
+            if(p.Type=="preset")p.Preset.Path=Path.Combine(dir,"plugin.ini");
             return p;
         }
         public static List<LocalPlugin> Load(string root,List<string> errors){
@@ -165,16 +167,83 @@ namespace FFmpegForge
                 byte[] b=new UTF8Encoding(false).GetBytes(text);f.Write(b,0,b.Length);f.Flush(true);
             }
         }
+        // Read only two recognized data files into memory, never extract an archive
+        // path or copy an executable. Validate the whole package before publishing.
+        static string ZipText(ZipArchiveEntry e,int limit){
+            Need(e.Length>=0&&e.Length<=limit,"Plugin ZIP entry exceeds size limit.");
+            using(var stream=e.Open())using(var b=new MemoryStream()){
+                byte[] buffer=new byte[8192];int n;
+                while((n=stream.Read(buffer,0,buffer.Length))>0){
+                    Need(b.Length+n<=limit,"Plugin ZIP entry exceeds size limit.");b.Write(buffer,0,n);
+                }
+                var bytes=b.ToArray();int start=bytes.Length>=3&&bytes[0]==239&&bytes[1]==187&&bytes[2]==191?3:0;
+                return new UTF8Encoding(false,true).GetString(bytes,start,bytes.Length-start);
+            }
+        }
+        public static LocalPlugin InstallZip(string root,string archive){
+            AdvancedRecovery.RequireLocalResource(archive);
+            Need(Path.GetExtension(archive).Equals(".zip",StringComparison.OrdinalIgnoreCase),"Expected local ZIP.");
+            string manifest=null,presetText=null,prefix=null;
+            using(var fs=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                Need(fs.Length<=1048576,"Data plugin ZIP exceeds 1 MiB.");
+                using(var zip=new ZipArchive(fs,ZipArchiveMode.Read,false)){
+                    Need(zip.Entries.Count>=1&&zip.Entries.Count<=4,"Unexpected plugin ZIP entries.");
+                    var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach(var e in zip.Entries){
+                        string name=e.FullName;
+                        Need(!String.IsNullOrEmpty(name)&&name.Length<=180&&!name.Contains("\\")&&!name.Contains(":")&&!name.StartsWith("/")&&!name.Any(Char.IsControl),"Unsafe ZIP entry.");
+                        bool folder=name.EndsWith("/");
+                        var parts=name.TrimEnd('/').Split('/');
+                        Need(parts.Length>=1&&parts.Length<=2&&parts.All(x=>x!=""&&x!="."&&x!=".."&&!x.EndsWith(".")&&!x.EndsWith(" ")),"Unsafe ZIP path.");
+                        Need(seen.Add(name),"Duplicate ZIP entry.");
+                        if(folder){
+                            Need(parts.Length==1&&e.Length==0,"Unexpected ZIP directory.");
+                            if(prefix==null)prefix=parts[0]+"/";else Need(prefix==parts[0]+"/","Multiple plugin folders.");
+                            continue;
+                        }
+                        string parent=parts.Length==2?parts[0]+"/":"";
+                        if(prefix==null)prefix=parent;else Need(prefix==parent,"Multiple plugin folders.");
+                        string file=parts[parts.Length-1];
+                        if(file=="plugin.ini"){Need(manifest==null,"Duplicate manifest.");manifest=ZipText(e,Limit);}
+                        else if(file=="preset.forgepreset"){Need(presetText==null,"Duplicate preset.");presetText=ZipText(e,262144);}
+                        else throw new InvalidOperationException("Unexpected ZIP entry: "+file+"; data-only plugins cannot contain programs, scripts or other files.");
+                    }
+                }
+            }
+            Need(manifest!=null,"Plugin ZIP missing plugin.ini.");
+            var p=ParsePackage(manifest,presetText);
+            return Publish(root,manifest,p);
+        }
+        static LocalPlugin ParsePackage(string manifest,string presetText){
+            // Upstream preset plugins keep the settings in the manifest.
+            int split=manifest.IndexOf("\n[settings]",StringComparison.Ordinal);
+            if(split>=0){
+                Need(presetText==null,"Ambiguous preset plugin data.");
+                string head=manifest.Substring(0,split);
+                var p=Parse(head);
+                Need(p.Type=="preset","Settings are only valid in a preset plugin.");
+                p.Preset=LocalPresets.ParseLegacy("name = "+p.Name+"\ngroup = "+p.Category+"\ndescription = "+p.Description+manifest.Substring(split));
+                return p;
+            }
+            var q=Parse(manifest);
+            if(q.Type=="preset"){Need(presetText!=null,"Preset plugin missing preset data.");q.Preset=LocalPresets.ParseAny(presetText);}
+            else Need(presetText==null,"Unexpected preset in filter plugin.");
+            return q;
+        }
         public static LocalPlugin Install(string root,string manifest){
             AdvancedRecovery.RequireLocalResource(manifest);
-            var src=Read(Path.GetDirectoryName(manifest));
             Need(Path.GetFileName(manifest)=="plugin.ini","Select plugin.ini.");
+            string text=ReadText(manifest),preset=Path.Combine(Path.GetDirectoryName(manifest),"preset.forgepreset");
+            var src=ParsePackage(text,File.Exists(preset)?ReadText(preset):null);
+            return Publish(root,text,src);
+        }
+        static LocalPlugin Publish(string root,string manifest,LocalPlugin src){
             root=Folder(root,true);
             string dest=Path.Combine(root,Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dest);
             try{
-                WriteNew(Path.Combine(dest,"plugin.ini"),ReadText(manifest));
-                if(src.Type=="preset")LocalPresets.Export(Path.Combine(dest,"preset.forgepreset"),src.Preset);
+                WriteNew(Path.Combine(dest,"plugin.ini"),manifest);
+                if(src.Type=="preset"&&manifest.IndexOf("\n[settings]",StringComparison.Ordinal)<0)LocalPresets.Export(Path.Combine(dest,"preset.forgepreset"),src.Preset);
                 return Read(dest);
             }catch{foreach(string f in new[]{"plugin.ini","preset.forgepreset"})try{File.Delete(Path.Combine(dest,f));}catch{}try{Directory.Delete(dest);}catch{}throw;}
         }
