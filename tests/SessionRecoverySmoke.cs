@@ -464,6 +464,75 @@ public static class SessionRecoverySmoke
             Console.WriteLine("PASS: actual timeline source and processed frames, hflip pixel comparison, source TC, DF transitions, cancellation, staged UI In/Out");
         }finally{Runner.FFmpeg=old;Runner.FFprobe=probe;}
     }
+    static void CacheConfiguration(string root)
+    {
+        string dir=Path.Combine(root,"managed cache & 中文"),outside=Path.Combine(root,"protected source.mkv");
+        File.WriteAllText(outside,"user source");
+        var policy=CachePolicy.Read(new Dictionary<string,string>{{"cache_auto","0"},{"cache_days","9999"},{"cache_mb","-1"}});
+        Check(!policy.Automatic&&policy.Days==7&&policy.MiB==20000,"Invalid cache policy fallback.");
+        var dict=new Dictionary<string,string>();
+        policy.Days=14;policy.MiB=1000;policy.Write(dict);
+        Check(CachePolicy.Read(dict).Days==14&&!CachePolicy.Read(dict).Automatic,"Policy roundtrip");
+        using(var active=new CacheStore(dir)){
+            string activeFile=Path.Combine(active.DirectoryFor("timeline"),"live.bin");File.WriteAllText(activeFile,"live");
+            string oldKey,oldFolder,oldFile,lockedKey,lockedFolder,lockedFile,newKey,newFolder;
+            using(var old=new CacheStore(dir)){
+                oldFolder=old.SessionDirectory;oldKey=Path.GetFileName(oldFolder);oldFile=Path.Combine(old.DirectoryFor("timeline"),"old.bin");File.WriteAllText(oldFile,"abandoned");
+            }
+            using(var locked=new CacheStore(dir)){
+                lockedFolder=locked.SessionDirectory;lockedKey=Path.GetFileName(lockedFolder);lockedFile=Path.Combine(locked.DirectoryFor("bench"),"locked.bin");File.WriteAllText(lockedFile,"locked");
+            }
+            using(var recent=new CacheStore(dir)){
+                newFolder=recent.SessionDirectory;newKey=Path.GetFileName(newFolder);File.WriteAllText(Path.Combine(recent.DirectoryFor("timeline"),"new.bin"),"recent");
+            }
+            var stale=DateTime.UtcNow.AddDays(-30);
+            foreach(string f in Directory.GetFiles(oldFolder,"*",SearchOption.AllDirectories))File.SetLastWriteTimeUtc(f,stale);
+            foreach(string d in Directory.GetDirectories(oldFolder,"*",SearchOption.AllDirectories))Directory.SetLastWriteTimeUtc(d,stale);
+            Directory.SetLastWriteTimeUtc(oldFolder,stale);
+            string unknown=Path.Combine(dir,"unrelated");Directory.CreateDirectory(unknown);File.WriteAllText(Path.Combine(unknown,"data"),"not managed");
+            string forged=Path.Combine(dir,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(forged);File.WriteAllText(Path.Combine(forged,"data"),"not owned");
+            var inventory=CacheStore.Inventory(dir);
+            Check(inventory.Count==5&&inventory.Single(e=>e.Key==Path.GetFileName(active.SessionDirectory)).Active&&inventory.Single(e=>e.Key==oldKey).Files==1&&!inventory.Single(e=>e.Path==forged).Safe,"Lease/owner inventory mismatch");
+            var result=CacheStore.Clean(dir,null,7,20000,false,true);
+            Check(result.Removed==1&&!Directory.Exists(oldFolder)&&File.Exists(activeFile)&&Directory.Exists(newFolder),"Age cleanup incorrect.");
+            using(var hold=new FileStream(lockedFile,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+                result=CacheStore.Clean(dir,new[]{lockedKey},7,20000,true,false);
+                Check(result.Removed==0&&result.Skipped==1&&File.Exists(lockedFile)&&File.Exists(Path.Combine(lockedFolder,".owner")),"Locked cache deleted or damaged.");
+            }
+            result=CacheStore.Clean(dir,new[]{lockedKey,newKey,Path.GetFileName(active.SessionDirectory)},7,20000,true,false);
+            Check(result.Removed==2&&File.Exists(activeFile)&&!Directory.Exists(newFolder)&&!Directory.Exists(lockedFolder),"Selected cleanup/active lease isolation");
+            Check(File.ReadAllText(outside)=="user source"&&Directory.Exists(unknown)&&Directory.Exists(forged),"Cleanup escaped managed ownership.");
+            // A junction into user storage must be refused before touching contents.
+            string linkFolder,linkKey;
+            using(var linked=new CacheStore(dir)){linkFolder=linked.SessionDirectory;linkKey=Path.GetFileName(linkFolder);}
+            string target=Path.Combine(root,"protected folder");Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"keep.txt"),"keep");
+            string link=Path.Combine(linkFolder,"junction");
+            using(var p=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe","/d /c mklink /J \""+link+"\" \""+target+"\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true})){
+                p.WaitForExit();Check(p.ExitCode==0,"Junction fixture unavailable: "+p.StandardError.ReadToEnd());
+            }
+            result=CacheStore.Clean(dir,new[]{linkKey},7,20000,true,false);
+            Check(result.Removed==0&&result.Skipped==1&&File.ReadAllText(Path.Combine(target,"keep.txt"))=="keep","Reparse-point cleanup escaped root");
+            Directory.Delete(link,false);
+            // Capacity test uses logical length, not a large in-memory fixture.
+            string hugeFolder,hugeKey;
+            using(var huge=new CacheStore(dir)){
+                hugeFolder=huge.SessionDirectory;hugeKey=Path.GetFileName(hugeFolder);
+                using(var fs=File.Create(Path.Combine(huge.DirectoryFor("bench"),"large.bin")))fs.SetLength(510L*1048576);
+            }
+            result=CacheStore.Clean(dir,new[]{hugeKey},365,500,false,true);
+            Check(result.Removed==0&&Directory.Exists(hugeFolder),"Automatic grace not respected");
+            result=CacheStore.Clean(dir,new[]{hugeKey},365,500,false,false);
+            Check(result.Removed==1&&!Directory.Exists(hugeFolder)&&result.Freed>=510L*1048576,"Capacity cleanup not applied");
+            using(var form=new CacheForm(dir,policy,p=>{})){
+                form.Show();
+                var table=(ListView)typeof(CacheForm).GetField("table",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);
+                PumpUntil(()=>table.Items.Count>=3,"Cache inventory UI");
+                form.Close();
+            }
+            Check(File.Exists(activeFile),"UI inventory removed live cache");
+        }
+        Console.WriteLine("PASS: leased cache ownership, age/budget/grace policies, locked-file and junction refusal, protected files and STA inventory");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -490,6 +559,7 @@ public static class SessionRecoverySmoke
         }
         using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);}
+        CacheConfiguration(root);
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
