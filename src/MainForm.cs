@@ -1110,6 +1110,7 @@ namespace FFmpegForge
             });
             m.Items.Add("Timeline / In-Out points…", null, (s,e)=>OpenSourceTimeline());
             m.Items.Add("Clear selected file In/Out", null, (s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.TimelineTrim=null;RefreshRow(j);SaveSessionQueue();}});
+            m.Items.Add("Local plugins…", null, (s,e)=>{if(!running)using(var f=new LocalPluginForm(LocalPlugins.Root))f.ShowDialog(this);});
             m.Items.Add("Local preset center…", null, (s,e)=>{if(!running)using(var f=new LocalPresetForm(LocalPresets.Root,CaptureLocalPreset,ApplyLocalPreset))f.ShowDialog(this);});
             m.Items.Add("Cache management…", null, (s,e)=>{if(!running)using(var f=new CacheForm(CachePolicy.Read(settings),SaveCachePolicy))f.ShowDialog(this);});
             m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
