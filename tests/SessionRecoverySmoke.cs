@@ -547,6 +547,47 @@ public static class SessionRecoverySmoke
         }
         Console.WriteLine("PASS: leased cache ownership, age/budget/grace policies, locked-file and junction refusal, protected files and STA inventory");
     }
+    static void PresetConfiguration(MainForm f,string root){
+        var baseline=Capture(f);var queue=Queue(f);
+        string lib=Path.Combine(root,"preset library & 中文");
+        var p=(LocalPreset)Invoke(f,"CaptureLocalPreset","My preset 中文","Local","Test");
+        Check(p.Settings.Count>10&&!p.Settings.ContainsKey("output_dir")&&!p.Settings.ContainsKey("custom_args")&&!p.Settings.ContainsKey("trim_start")&&!p.Settings.ContainsKey("filter_rows"),"Preset leaked source or raw fields.");
+        var installed=LocalPresets.Install(lib,p);
+        var errors=new List<string>();var items=LocalPresets.Load(lib,errors);
+        Check(items.Count==1&&errors.Count==0&&LocalPresets.Serialize(items[0])==LocalPresets.Serialize(p),"Preset disk roundtrip");
+        string export=Path.Combine(root,"export & %.forgepreset");
+        LocalPresets.Export(export,p);Check(LocalPresets.Serialize(LocalPresets.Read(export))==LocalPresets.Serialize(p),"Preset export/import");
+        Reject(()=>LocalPresets.Delete(lib,LocalPresets.Read(export)));
+        var bytes=File.ReadAllBytes(export);
+        try{LocalPresets.Export(export,p);throw new Exception("Preset export overwrote existing file");}catch(IOException){}
+        Check(bytes.SequenceEqual(File.ReadAllBytes(export)),"Export changed existing preset");
+        var bad=LocalPresets.Parse(LocalPresets.Serialize(p));bad.Settings["output_dir"]="C:\\other";
+        Reject(()=>LocalPresets.Serialize(bad));Reject(()=>Invoke(f,"ApplyLocalPreset",bad));Equal(baseline,Capture(f));
+        bad=LocalPresets.Parse(LocalPresets.Serialize(p));bad.Settings["video_codec"]="unknown-codec";
+        Reject(()=>Invoke(f,"ApplyLocalPreset",bad));Equal(baseline,Capture(f));
+        var built=LocalPresets.BuiltIns();
+        Check(built.Count==5,"Unexpected built-in list");
+        foreach(var b in built){
+            Invoke(f,"ApplyLocalPreset",b);
+            var actual=Capture(f);
+            Check(b.Settings.All(kv=>actual[kv.Key]==kv.Value),"Built-in preset differs: "+b.Name);
+            Check(actual["output_dir"]==baseline["output_dir"]&&actual["trim_start"]==baseline["trim_start"]&&actual["custom_args"]==baseline["custom_args"],"Preset changed source-specific fields");
+            Check(Queue(f).SequenceEqual(queue)&&!(bool)Field(f,"running"),"Preset changed queue or started conversion");
+            Restore(f,baseline);
+        }
+        ((ComboBox)Field(f,"cbQuality")).SelectedIndex=3;
+        Invoke(f,"ApplyLocalPreset",installed);Equal(baseline,Capture(f));
+        string invalid=Path.Combine(lib,"invalid.forgepreset");File.WriteAllText(invalid,"not a preset");
+        errors.Clear();Check(LocalPresets.Load(lib,errors).Count==1&&errors.Count==1,"Invalid file not reported");
+        using(var dialog=new LocalPresetForm(lib,(n,g,d)=>p,x=>{})){
+            dialog.Show();Application.DoEvents();
+            var table=(ListView)typeof(LocalPresetForm).GetField("table",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(dialog);
+            Check(table.Items.Count==6,"Preset center rows missing");
+            dialog.Close();
+        }
+        LocalPresets.Delete(lib,installed);Check(!File.Exists(installed.Path)&&File.Exists(export)&&File.Exists(invalid),"Preset deletion escaped library");
+        Restore(f,baseline);Console.WriteLine("PASS: local presets, five built-ins, save/import/export/delete, no queue or output mutation, strict rejection, STA preset center");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -571,7 +612,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);PresetConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);}
         CacheConfiguration(root);
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
