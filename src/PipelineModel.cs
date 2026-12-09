@@ -228,6 +228,7 @@ namespace FFmpegForge
                 var o = T("output", "Encoder / output", "Output", COut, "Encodes the result (FFmpeg Forge's formats and encoders). Several outputs can run from the same pipeline.");
                 o.Outputs = new string[0];
                 o.Add(TParam.Pick("format", "Format", 0, OutFormats)).Add(TParam.Pick("vcodec", "Video codec", 0, Formats.VideoCodecs.Select(c => c.Label).ToArray())).Add(TParam.Pick("quality", "Quality", 1, "Maximum", "Very high", "Balanced", "Compact", "Very compact"))
+                 .Add(TParam.Pick("atrack", "Audio routing", 0, new[]{"Source setting"}.Concat(Enumerable.Range(1,16).Select(x=>"Export track "+x)).Concat(new[]{"Copy all audio tracks (MKV video)"}).ToArray()))
                  .Add(TParam.Num("akbps", "Audio kb/s (0 = auto)", 0, 1024, 0, 32)).Add(TParam.Text("suffix", "File name suffix", " (pipeline)")).Add(TParam.Folder("dir", "Folder (empty = next to the source)"));
                 all = l;
                 return l;
