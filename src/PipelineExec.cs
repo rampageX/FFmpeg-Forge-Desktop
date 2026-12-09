@@ -297,7 +297,14 @@ namespace FFmpegForge
                     Require(error==null,error);
                     r.V.Add(ColorProduction.HdrManagedChain(job));r.ToneMapped=true;return;
                 }
-                Require(g!=null&&g.Aces==0&&!g.OcioOn,"ACES/OCIO Pipeline grades require separate verification.");
+                Require(g!=null&&g.Aces>=0&&g.Aces<=2&&!g.OcioOn,"Generic OCIO/unknown ACES Pipeline grades require separate verification.");
+                if(g.Aces!=0){
+                    Require(!i.Sdr2020&&r.ManagedSdr==null&&r.V.Count==0&&r.Cache==null&&!r.GeometryChanged&&!r.TimingChanged&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&start==0&&Math.Abs(duration-i.Duration)<0.000001,
+                        "ACES must be the sole video node on the full native-size progressive Rec.709 source.");
+                    var aces=GradeChain(r,g);
+                    Require(!String.IsNullOrEmpty(aces),"ACES did not produce a color chain.");
+                    r.V.Add(aces);r.ManagedSdr="709";return;
+                }
                 if(g.CmIn!="auto"||g.CmOut!="auto"){
                     Require(r.ManagedSdr==null&&r.V.Count==0&&r.Cache==null&&!r.GeometryChanged&&!r.TimingChanged&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&start==0&&Math.Abs(duration-i.Duration)<0.000001,
                         "Managed SDR must be the sole video node on the full native-size progressive source.");
