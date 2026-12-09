@@ -74,7 +74,7 @@ namespace FFmpegForge
             using(var img=Image.FromFile(file))return new Bitmap(img);
         }
         static string Temp(){
-            string dir=Path.Combine(Path.GetTempPath(),"FFmpegForge-timeline-"+Guid.NewGuid().ToString("N"));
+            string dir=Path.Combine(CacheStore.TempDir("timeline"),Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);return dir;
         }
         static void Clean(string dir){try{Directory.Delete(dir,true);}catch{}}
