@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - session recovery
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/SessionRecovery.cs','src/StudioRecovery.cs','src/AdvancedRecovery.cs','src/AutoPilot.cs','src/SourceTrim.cs','src/TimelineForm.cs','src/TimelinePreview.cs','src/Engine.cs','src/MainForm.cs','src/Program.cs','tests/SessionRecoverySmoke.cs','.github/workflows/migrate-41-recovery.yml']
+    paths: ['src/SessionRecovery.cs','src/StudioRecovery.cs','src/AdvancedRecovery.cs','src/AutoPilot.cs','src/SourceTrim.cs','src/TimelineForm.cs','src/TimelinePreview.cs','src/CacheStore.cs','src/CacheForm.cs','src/ForgeToolkit.Helpers.cs','src/HdrTools.cs','src/Preview.cs','src/ColorStudio.cs','src/Compression.cs','src/Engine.cs','src/MainForm.cs','src/Program.cs','tests/SessionRecoverySmoke.cs','.github/workflows/migrate-41-recovery.yml']
   workflow_dispatch:
 
 permissions:
