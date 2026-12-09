@@ -588,6 +588,66 @@ public static class SessionRecoverySmoke
         LocalPresets.Delete(lib,installed);Check(!File.Exists(installed.Path)&&File.Exists(export)&&File.Exists(invalid),"Preset deletion escaped library");
         Restore(f,baseline);Console.WriteLine("PASS: local presets, five built-ins, save/import/export/delete, no queue or output mutation, strict rejection, STA preset center");
     }
+    static void PluginConfiguration(string root,string ffmpeg){
+        string lib=Path.Combine(root,"plugins & 中文"),import=Path.Combine(root,"plugin source");
+        Directory.CreateDirectory(import);
+        string manifest=Path.Combine(import,"plugin.ini");
+        File.WriteAllText(manifest,"name=Flip\ntype=filter\nchain=hflip\n");
+        var flip=LocalPlugins.Install(lib,manifest);
+        var example=LocalPlugins.CreateExample(lib);
+        Check(!flip.Enabled&&!example.Enabled&&LocalPlugins.Chain(example,LocalPlugins.Defaults(example)).Contains("noise=alls=10"),"Plugin defaults/disabled policy");
+        var errors=new List<string>();Check(!LocalPlugins.Tools(lib,errors).Any()&&errors.Count==0,"Disabled plugin exposed");
+        LocalPlugins.Enable(lib,flip,true);LocalPlugins.Enable(lib,example,true);
+        Check(LocalPlugins.Tools(lib,errors).Count()==2,"Enabled filter tools missing");
+        Reject(()=>LocalPlugins.Parse("name=Unsafe\nchain=movie=foo\n"));
+        Reject(()=>LocalPlugins.Parse("name=Unsafe\nchain=hflip;movie=x\n"));
+        Reject(()=>LocalPlugins.Parse("name=Unsafe\ntype=tool\nexe=cmd.exe\n"));
+        Reject(()=>LocalPlugins.Parse("name=Unsafe\nparam=x|X|number|0|50|1\nchain=eq=brightness={x}\n"));
+        Reject(()=>LocalPlugins.Parse("name=Unsafe\nparam=x|X|text|hflip\nchain={x}\n"));
+        var invalid=LocalPlugins.Defaults(example);invalid.V["warmth"]=double.NaN;Reject(()=>LocalPlugins.Chain(example,invalid));
+        string pd=Path.Combine(root,"preset plugin source");Directory.CreateDirectory(pd);
+        File.WriteAllText(Path.Combine(pd,"plugin.ini"),"name=Preset plugin\ntype=preset\n");
+        LocalPresets.Export(Path.Combine(pd,"preset.forgepreset"),LocalPresets.BuiltIns()[0]);
+        var pp=LocalPlugins.Install(lib,Path.Combine(pd,"plugin.ini"));
+        Check(!LocalPlugins.PresetEntries(lib,errors).Any(),"Disabled preset exposed");
+        LocalPlugins.Enable(lib,pp,true);
+        Check(LocalPlugins.PresetEntries(lib,errors).Count()==1,"Preset plugin missing");
+        using(var form=new LocalPluginForm(lib)){
+            form.Show();Application.DoEvents();
+            var t=(ListView)typeof(LocalPluginForm).GetField("table",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);
+            Check(t.Items.Count==3,"Plugin manager rows");
+            form.Close();
+        }
+        string old=Runner.FFmpeg,oldProbe=Runner.FFprobe;
+        try{
+            Check(Runner.SetFFmpeg(ffmpeg),"FFmpeg unavailable");
+            string input=Path.Combine(root,"plugin test & 中文.mkv"),log;
+            int rc=Runner.Run("-hide_banner -nostdin -y -f lavfi -i testsrc2=size=160x96:rate=25 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 2 -c:v ffv1 -pix_fmt yuv420p -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a pcm_s16le "+Fx.Q(input),2,p=>{},l=>{},()=>false,out log);
+            Check(rc==0,"Plugin fixture: "+log);
+            var srcBytes=File.ReadAllBytes(input);
+            var output=LocalPlugins.Export(flip,LocalPlugins.Defaults(flip),input);
+            var src=Fx.Info(input);var dst=Fx.Info(output);
+            using(var a=TimelinePreview.SourceFrame(src,0.8,()=>false))
+            using(var b=TimelinePreview.SourceFrame(dst,0.8,()=>false)){
+                double diff=0;int n=0;
+                for(int y=8;y<88;y+=4)for(int x=8;x<152;x+=4){
+                    var q=a.GetPixel(159-x,y);var z=b.GetPixel(x,y);diff+=Math.Abs(q.R-z.R)+Math.Abs(q.G-z.G)+Math.Abs(q.B-z.B);n+=3;
+                }
+                Check(diff/n<12,"Plugin output did not match flipped picture.");
+            }
+            string audio1=Fx.Capture("-i "+Fx.Q(input)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
+            string audio2=Fx.Capture("-i "+Fx.Q(output)+" -map 0:a:0 -c copy -f hash -hash sha256 -");
+            Check(audio1.Trim()==audio2.Trim(),"Plugin audio payload differs.");
+            string vintage=LocalPlugins.Export(example,LocalPlugins.Defaults(example),input);
+            Check(File.Exists(vintage)&&Fx.Info(vintage).VideoCodec=="ffv1","Vintage plugin output missing.");
+            LocalPlugins.Enable(lib,flip,false);
+            Reject(()=>LocalPlugins.Export(flip,LocalPlugins.Defaults(flip),input));
+            var cancel=LocalPlugins.Defaults(example);cancel.Cancel=()=>true;
+            try{LocalPlugins.Export(example,cancel,input);throw new Exception("Plugin cancellation ignored");}catch(OperationCanceledException){}
+            Check(srcBytes.SequenceEqual(File.ReadAllBytes(input))&&!Directory.GetFiles(root,".forge-plugin-*").Any(),"Plugin source or staging changed.");
+        }finally{Runner.FFmpeg=old;Runner.FFprobe=oldProbe;}
+        Console.WriteLine("PASS: local filter/preset plugin lifecycle, strict grammar, disabled/stale refusal, STA manager, actual flipped pixels, vintage FFV1 and copied audio");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -613,7 +673,7 @@ public static class SessionRecoverySmoke
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
         using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);PresetConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
-        if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);}
+        if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);PluginConfiguration(root,a[1]);}
         CacheConfiguration(root);
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
