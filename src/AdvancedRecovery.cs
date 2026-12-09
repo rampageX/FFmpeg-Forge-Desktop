@@ -30,6 +30,7 @@ namespace FFmpegForge
             var f=new FileInfo(path);Need(f.Exists&&(f.Attributes&FileAttributes.ReparsePoint)==0,"Resource missing or a reparse point.");
             return path;
         }
+        public static string RequireLocalResource(string path){return CanonicalPath(path);}
         static string[] Stamp(string path){
             try{
                 var f=new FileInfo(CanonicalPath(path));
