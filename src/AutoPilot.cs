@@ -363,6 +363,31 @@ namespace FFmpegForge
             try{var f=new FileInfo(j.Path);return f.Exists&&f.Length==size&&f.LastWriteTimeUtc==write;}catch{return false;}
         }
         internal RestoreSettings Settings(){return restore.Clone();}
+        // Preserve the reviewed fingerprint, never restamp a changed source.
+        public string SerializeRecovery()
+        {
+            return MiniJson.Write(new[]{Path.GetFullPath(path),size.ToString(CultureInfo.InvariantCulture),write.Ticks.ToString(CultureInfo.InvariantCulture),StudioRecovery.SaveRestore(restore)});
+        }
+        public static AutoPilotPlan ParseRecovery(string source,string json)
+        {
+            var fields=MiniJson.Parse(json) as List<object>;
+            if(fields==null||fields.Count!=4||fields.Any(x=>!(x is string)))throw new InvalidOperationException("Invalid AutoPilot recovery plan.");
+            var a=fields.Cast<string>().ToArray();
+            long length,ticks;
+            if(!String.Equals(source,a[0],StringComparison.OrdinalIgnoreCase)||
+                !Int64.TryParse(a[1],NumberStyles.None,CultureInfo.InvariantCulture,out length)||length<=0||
+                !Int64.TryParse(a[2],NumberStyles.None,CultureInfo.InvariantCulture,out ticks)||ticks<=0||ticks>DateTime.MaxValue.Ticks)
+                throw new InvalidOperationException("AutoPilot recovery source identity is invalid.");
+            AdvancedRecovery.RequireLocalResource(source);
+            var settings=StudioRecovery.LoadRestore(a[3]);
+            if(!settings.Enabled||(!settings.AnyFfmpeg&&!settings.AutoDeint)||StudioRecovery.SaveRestore(settings)!=a[3])
+                throw new InvalidOperationException("Invalid AutoPilot recovery repair settings.");
+            var report=new AutoPilotReport{File=source,SourceSize=length,SourceWrite=new DateTime(ticks,DateTimeKind.Utc)};
+            var plan=new AutoPilotPlan(report,settings);
+            if(!plan.Matches(new Job{Path=source}))throw new InvalidOperationException("AutoPilot source changed; clear the repair or analyse again: "+source);
+            return plan;
+        }
+
     }
     public static class AutoPilotProduction
     {
