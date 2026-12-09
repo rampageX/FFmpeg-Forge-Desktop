@@ -13,8 +13,10 @@ namespace FFmpegForge
     public sealed class CacheStore : IDisposable
     {
         public static string Root {get{return Path.Combine(Path.GetTempPath(),"FFmpegForge-cache-v1");}}
-        static readonly Lazy<CacheStore> current=new Lazy<CacheStore>(()=>new CacheStore(Root));
-        public static string TempDir(string category){return current.Value.DirectoryFor(category);}
+        static readonly object currentSync=new object();
+        static CacheStore current;
+        public static void EnsureCurrent(){lock(currentSync){if(current==null)current=new CacheStore(Root);}}
+        public static string TempDir(string category){EnsureCurrent();return current.DirectoryFor(category);}
         readonly string root,key,folder;
         FileStream lease;
         const string Magic="forge-temporary-cache-1";
@@ -38,7 +40,7 @@ namespace FFmpegForge
             string path=Path.Combine(root,".gate");NoLink(path);
             for(int i=0;;i++){
                 try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
-                catch(IOException){if(i>=30)throw;Thread.Sleep(50);}
+                catch(IOException){if(i>=100)throw;Thread.Sleep(50);}
             }
         }
         static string LockPath(string root,string key){Need(Key(key),"Invalid cache key.");return Path.Combine(root,key+".lock");}
@@ -157,6 +159,7 @@ namespace FFmpegForge
                         using(var held=TryLease(root,e.Key)){
                             if(held==null){result.Skipped++;continue;}
                             VerifyMarker(e.Path,e.Key);var tree=ReadTree(e.Path);
+                            if(automatic&&DateTime.UtcNow-tree.Newest<TimeSpan.FromMinutes(10)){result.Skipped++;continue;}
                             // Preflight locks before deleting any part of this session.
                             foreach(var f in tree.Files){NoLink(f.FullName);using(var check=new FileStream(f.FullName,FileMode.Open,FileAccess.Read,FileShare.None)){}}
                             foreach(var f in tree.Files.Where(f=>f.Name!=".owner"||f.DirectoryName!=e.Path)){NoLink(f.FullName);long len=f.Length;File.Delete(f.FullName);result.Freed+=len;result.Remaining-=len;}
