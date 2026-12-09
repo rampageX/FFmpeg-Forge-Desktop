@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace FFmpegForge
+{
+    public static class LocalQuickConvert
+    {
+        public sealed class Profile
+        {
+            public readonly string Key,Label,Ext,Codec,Audio;
+            public readonly MediaKind Kind;
+            public Profile(string key,string label,MediaKind kind,string ext,string codec,string audio)
+            {Key=key;Label=label;Kind=kind;Ext=ext;Codec=codec;Audio=audio;}
+            public override string ToString(){return Label;}
+        }
+        public static readonly Profile[] Profiles={
+            new Profile("mp4-nv","MP4 / H.264 NVENC",MediaKind.Video,"mp4","nvh264","aac"),
+            new Profile("hevc-nv","MP4 / HEVC NVENC",MediaKind.Video,"mp4","nvh265","aac"),
+            new Profile("av1-nv","MP4 / AV1 NVENC",MediaKind.Video,"mp4","nvav1","aac"),
+            new Profile("mp4","MP4 / H.264 CPU",MediaKind.Video,"mp4","h264","aac"),
+            new Profile("hevc","MP4 / HEVC CPU",MediaKind.Video,"mp4","h265","aac"),
+            new Profile("mkv","MKV / FFV1 + FLAC lossless",MediaKind.Video,"mkv","ffv1","flac"),
+            new Profile("webm","WebM / VP9 + Opus",MediaKind.Video,"webm","vp9","opus"),
+            new Profile("v-mp3","Video to MP3",MediaKind.Video,"mp3",null,"mp3"),
+            new Profile("v-m4a","Video to AAC M4A",MediaKind.Video,"m4a",null,"aac"),
+            new Profile("mp3","Audio to MP3",MediaKind.Audio,"mp3",null,"mp3"),
+            new Profile("m4a","Audio to AAC M4A",MediaKind.Audio,"m4a",null,"aac"),
+            new Profile("flac","Audio to FLAC",MediaKind.Audio,"flac",null,"flac"),
+            new Profile("wav","Audio to PCM24 WAV",MediaKind.Audio,"wav",null,"pcm24"),
+            new Profile("opus","Audio to Opus",MediaKind.Audio,"opus",null,"opus"),
+            new Profile("alac","Audio to ALAC M4A",MediaKind.Audio,"m4a",null,"alac")
+        };
+        public static Profile Find(string key){return Profiles.FirstOrDefault(p=>p.Key==key);}
+        public static string LocalDirectory(string path,bool create)
+        {
+            if(String.IsNullOrWhiteSpace(path)||path.Length<3||!Char.IsLetter(path[0])||path[1]!=':'||path[2]!='\\'||path.Substring(2).IndexOf(':')>=0||path.Any(Char.IsControl)||Path.GetFullPath(path)!=path)
+                throw new InvalidOperationException("Use an absolute local directory.");
+            var drive=new DriveInfo(Path.GetPathRoot(path));
+            if(drive.DriveType!=DriveType.Fixed&&drive.DriveType!=DriveType.Removable&&drive.DriveType!=DriveType.Ram)throw new InvalidOperationException("Only local storage is supported.");
+            var dirs=new Stack<DirectoryInfo>();for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)dirs.Push(d);
+            foreach(var d in dirs){
+                if(!d.Exists){if(!create)throw new InvalidOperationException("Directory missing: "+d.FullName);Directory.CreateDirectory(d.FullName);d.Refresh();}
+                if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("Reparse point refused: "+d.FullName);
+            }
+            return new DirectoryInfo(path).FullName.TrimEnd('\\');
+        }
+        public static string ConvertFile(string path,string directory,string key,Action<string> log,Func<bool> cancel)
+        {
+            var p=Find(key);if(p==null)throw new InvalidOperationException("Unknown local quick preset.");
+            AdvancedRecovery.RequireLocalResource(path);
+            if(Formats.KindFromExt(path)!=p.Kind)throw new InvalidOperationException("Input type does not match the selected preset.");
+            AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);AdvancedRecovery.RequireLocalResource(Runner.FFprobe);
+            directory=LocalDirectory(directory,false);
+            var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
+            int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"?f.VCodec=="h264":f.VCodec==p.Codec)));
+            if(index<0)throw new InvalidOperationException("Quick preset format unavailable.");
+            int codec=p.Codec==null?0:Formats.VideoCodecs.FindIndex(c=>c.Key==p.Codec);
+            if(codec<0)throw new InvalidOperationException("Quick preset encoder unavailable.");
+            var graph=new Pipeline();var source=graph.Add("source",0,0);
+            var output=graph.Add("output",0,0,"format",index.ToString(Fx.IC),"vcodec",codec.ToString(Fx.IC),"quality","0","suffix"," (quick "+p.Key+")");
+            graph.Link(source,output);
+            var plans=PipelineExec.Plan(graph,new[]{path},directory,log,cancel);
+            if(plans.Count!=1)throw new InvalidOperationException("Expected one quick conversion output.");
+            PipelineExec.Execute(plans,null,log,cancel);
+            return plans[0].Destination;
+        }
+    }
+
+    public sealed class LocalWatchRule
+    {
+        public string Folder,Destination,Preset;
+        public bool Enabled;
+        public override string ToString(){return (Enabled?"On":"Off")+" | "+Folder+" → "+Destination+" | "+Preset;}
+    }
+    // Polling avoids dropped filesystem notifications; existing files are
+    // baselined on start/reconfiguration, not automatically converted.
+    public sealed class LocalWatchScan
+    {
+        sealed class Stamp {public long Size;public DateTime Write;public int Stable;public bool Done;}
+        readonly LocalWatchRule rule;
+        readonly Dictionary<string,Stamp> seen=new Dictionary<string,Stamp>(StringComparer.OrdinalIgnoreCase);
+        public LocalWatchScan(LocalWatchRule r){rule=r;Scan(true);}
+        static bool Match(LocalWatchRule r,string path)
+        {
+            var p=LocalQuickConvert.Find(r.Preset);
+            return p!=null&&Formats.KindFromExt(path)==p.Kind&&!Path.GetFileName(path).StartsWith("~")&&!Path.GetFileName(path).StartsWith(".forge-",StringComparison.OrdinalIgnoreCase);
+        }
+        public List<string> Scan(bool baseline=false)
+        {
+            LocalQuickConvert.LocalDirectory(rule.Folder,false);
+            var files=Directory.EnumerateFiles(rule.Folder).Take(4097).ToArray();
+            if(files.Length>4096)throw new InvalidOperationException("Watch folder exceeds 4096 files.");
+            var present=new HashSet<string>(files,StringComparer.OrdinalIgnoreCase);
+            foreach(var old in seen.Keys.Where(k=>!present.Contains(k)).ToArray())seen.Remove(old);
+            var ready=new List<string>();
+            foreach(var path in files.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){
+                if(!Match(rule,path))continue;
+                var f=new FileInfo(path);if(!f.Exists||(f.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+                Stamp prev;
+                if(!seen.TryGetValue(path,out prev)||prev.Size!=f.Length||prev.Write!=f.LastWriteTimeUtc){
+                    seen[path]=new Stamp{Size=f.Length,Write=f.LastWriteTimeUtc,Done=baseline};continue;
+                }
+                if(prev.Done||f.Length==0)continue;
+                if(prev.Stable<3)prev.Stable++;
+                if(prev.Stable<3)continue;
+                try{using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){}}
+                catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}
+                ready.Add(path);
+            }
+            return ready;
+        }
+        public void Mark(string path){Stamp s;if(seen.TryGetValue(path,out s))s.Done=true;}
+    }
+    public sealed class LocalWatchFolders:IDisposable
+    {
+        readonly string config;
+        readonly Action<string> log;
+        readonly Func<bool> allowed;
+        readonly System.Windows.Forms.Timer timer;
+        readonly List<KeyValuePair<LocalWatchRule,LocalWatchScan>> scans=new List<KeyValuePair<LocalWatchRule,LocalWatchScan>>();
+        readonly List<LocalWatchRule> rules=new List<LocalWatchRule>();
+        volatile bool stop;
+        volatile bool busy;
+        public bool Busy{get{return busy;}}
+        public LocalWatchRule[] Rules{get{return rules.Select(Clone).ToArray();}}
+        static LocalWatchRule Clone(LocalWatchRule r){return new LocalWatchRule{Folder=r.Folder,Destination=r.Destination,Preset=r.Preset,Enabled=r.Enabled};}
+        public LocalWatchFolders(string path,Func<bool> allowed,Action<string> log)
+        {
+            config=path;this.allowed=allowed;this.log=log;
+            timer=new System.Windows.Forms.Timer{Interval=1000};timer.Tick+=(s,e)=>Tick();
+            try{
+                if(File.Exists(config)){
+                    AdvancedRecovery.RequireLocalResource(config);
+                    if(new FileInfo(config).Length>65536)throw new InvalidOperationException("Watch configuration too large.");
+                    var loaded=new List<LocalWatchRule>();
+                    foreach(string line in File.ReadAllLines(config,new UTF8Encoding(false,true))){
+                        if(String.IsNullOrWhiteSpace(line))continue;
+                        var a=line.Split('\t');if(a.Length!=4||(a[0]!="0"&&a[0]!="1"))throw new InvalidOperationException("Invalid watch folder record.");
+                        loaded.Add(new LocalWatchRule{Enabled=a[0]=="1",Folder=a[1],Destination=a[2],Preset=a[3]});
+                    }
+                    Configure(loaded,false);
+                }
+            }catch(Exception ex){log("Watch folders disabled: "+ex.Message);}
+            timer.Start();
+        }
+        static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+        public void Configure(IEnumerable<LocalWatchRule> list,bool save=true)
+        {
+            if(busy)throw new InvalidOperationException("A quick conversion is running.");
+            var next=list.Select(Clone).ToArray();
+            if(next.Length>32)throw new InvalidOperationException("At most 32 watch rules.");
+            foreach(var r in next){
+                r.Folder=LocalQuickConvert.LocalDirectory(r.Folder,false);
+                r.Destination=LocalQuickConvert.LocalDirectory(r.Destination,false);
+                if(LocalQuickConvert.Find(r.Preset)==null)throw new InvalidOperationException("Unknown watch preset.");
+                if(next.Any(x=>Same(x.Folder,r.Destination)))throw new InvalidOperationException("An output folder cannot itself be watched.");
+            }
+            if(next.Select(r=>r.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=next.Length)throw new InvalidOperationException("Duplicate watch folder.");
+            var newScans=next.Where(x=>x.Enabled).Select(x=>new KeyValuePair<LocalWatchRule,LocalWatchScan>(x,new LocalWatchScan(x))).ToList();
+            if(save){
+                LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(config),true);
+                if(File.Exists(config))AdvancedRecovery.RequireLocalResource(config);
+                string tmp=config+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    using(var w=new StreamWriter(f,new UTF8Encoding(false)))foreach(var r in next)w.Write((r.Enabled?"1":"0")+"\t"+r.Folder+"\t"+r.Destination+"\t"+r.Preset+"\n");
+                    if(File.Exists(config))File.Replace(tmp,config,null);else File.Move(tmp,config);
+                }finally{if(File.Exists(tmp))File.Delete(tmp);}
+            }
+            rules.Clear();rules.AddRange(next);scans.Clear();scans.AddRange(newScans);
+        }
+        void Tick()
+        {
+            if(stop||busy||!allowed()||!File.Exists(Runner.FFmpeg)||!File.Exists(Runner.FFprobe))return;
+            foreach(var entry in scans.ToArray()){
+                try{
+                    var file=entry.Value.Scan().FirstOrDefault();
+                    if(file==null)continue;
+                    entry.Value.Mark(file);
+                    Start(file,entry.Key.Destination,entry.Key.Preset);return;
+                }catch(Exception ex){log("Watch folder paused: "+ex.Message);scans.Remove(entry);}
+            }
+        }
+        public void Start(string file,string destination,string preset)
+        {
+            if(stop||busy||!allowed())throw new InvalidOperationException("Another conversion is running.");
+            busy=true;
+            new Thread(()=>{
+                try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop));}
+                catch(OperationCanceledException){log("Local quick conversion cancelled.");}
+                catch(Exception ex){log("Local quick conversion failed: "+ex.Message);}
+                finally{busy=false;}
+            }){IsBackground=true,Name="Forge local quick conversion"}.Start();
+        }
+        public void Dispose(){stop=true;timer.Stop();timer.Dispose();}
+    }
+    public sealed class LocalWatchForm:Form
+    {
+        readonly LocalWatchFolders service;
+        readonly ListBox list;
+        readonly DarkCombo profiles;
+        readonly Label status;
+        public LocalWatchForm(LocalWatchFolders service)
+        {
+            this.service=service;Text="FFmpeg Forge Lite — Local quick conversion / watch folders";
+            StartPosition=FormStartPosition.CenterParent;BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);
+            ClientSize=new Size(Theme.S(880),Theme.S(420));MinimumSize=new Size(Theme.S(700),Theme.S(360));
+            var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
+            profiles=new DarkCombo{Width=Theme.S(300),DropDownStyle=ComboBoxStyle.DropDownList};
+            foreach(var p in LocalQuickConvert.Profiles)profiles.Items.Add(p);profiles.SelectedIndex=0;top.Controls.Add(profiles);
+            AddButton(top,"Convert file…",145,()=>Quick());
+            AddButton(top,"Add watch…",125,()=>Add());
+            var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
+            AddButton(bottom,"Enable / disable",150,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Close",100,()=>Close());
+            status=new Label{Dock=DockStyle.Bottom,Height=Theme.S(64),Padding=new Padding(Theme.S(8)),ForeColor=Theme.Muted,Text="New stable files only; no overwrite or encoder fallback. Existing files are skipped when a watch rule starts. The main log reports results."};
+            list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,HorizontalScrollbar=true};
+            Controls.Add(list);Controls.Add(status);Controls.Add(bottom);Controls.Add(top);RefreshRules();
+        }
+        protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);DarkTitle.Apply(Handle);}
+        void AddButton(Control row,string label,int w,Action action){
+            var b=new FlatBtn(label){Width=Theme.S(w),Height=Theme.S(32)};b.Click+=(s,e)=>{try{action();}catch(Exception ex){status.Text=ex.Message;}};row.Controls.Add(b);
+        }
+        LocalQuickConvert.Profile Selected(){return (LocalQuickConvert.Profile)profiles.SelectedItem;}
+        void RefreshRules(){list.Items.Clear();foreach(var r in service.Rules)list.Items.Add(r);}
+        void Quick(){
+            using(var d=new OpenFileDialog{Filter=Formats.OpenDialogFilter()})if(d.ShowDialog(this)==DialogResult.OK)
+            using(var outdir=new FolderBrowserDialog{Description="Choose local output folder"})if(outdir.ShowDialog(this)==DialogResult.OK){
+                service.Start(d.FileName,outdir.SelectedPath,Selected().Key);status.Text="Conversion started; see main log.";
+            }
+        }
+        void Add(){
+            using(var d=new FolderBrowserDialog{Description="Choose a local watched folder"})if(d.ShowDialog(this)==DialogResult.OK){
+                string dest=Path.Combine(d.SelectedPath,"Converted");
+                using(var o=new FolderBrowserDialog{Description="Choose output folder (different from every watch folder)",SelectedPath=d.SelectedPath}){
+                    if(o.ShowDialog(this)==DialogResult.OK&&o.SelectedPath!=d.SelectedPath)dest=o.SelectedPath;
+                    else if(MessageBox.Show(this,"Use the default Converted subfolder?","Watch folders",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                }
+                LocalQuickConvert.LocalDirectory(dest,true);
+                var next=service.Rules.ToList();next.Add(new LocalWatchRule{Folder=d.SelectedPath,Destination=dest,Preset=Selected().Key,Enabled=true});service.Configure(next);RefreshRules();
+            }
+        }
+        void Change(bool remove){
+            int i=list.SelectedIndex;if(i<0)return;var next=service.Rules.ToList();
+            if(remove)next.RemoveAt(i);else next[i].Enabled=!next[i].Enabled;
+            service.Configure(next);RefreshRules();
+        }
+    }
+}

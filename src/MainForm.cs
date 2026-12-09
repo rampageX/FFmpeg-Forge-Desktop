@@ -131,6 +131,7 @@ namespace FFmpegForge
 
         const string StQueued = "Queued", StConverting = "Converting…", StDone = "Done", StError = "Error", StCancelled = "Cancelled";
 
+        LocalWatchFolders localWatch;
         public MainForm()
         {
             using (var g = CreateGraphics()) Theme.Scale = g.DpiX / 96f;
@@ -160,7 +161,8 @@ namespace FFmpegForge
 
             DragEnter += OnDragEnter; DragDrop += OnDragDrop; DragLeave += (s, e) => { dropHint.Highlight = false; dropHint.Invalidate(); };
             FormClosing += OnClosing;
-            Shown += (s, e) => InitFFmpeg();
+            Shown += (s, e) => {InitFFmpeg();localWatch=new LocalWatchFolders(Path.Combine(AppPaths.DataDir,"watchfolders-lite.tsv"),()=>!running,x=>UI(()=>Log(x,Theme.Muted)));};
+            FormClosed += (s,e)=>{if(localWatch!=null)localWatch.Dispose();};
         }
 
         // =====================================================================
@@ -1112,6 +1114,7 @@ namespace FFmpegForge
             m.Items.Add("Clear selected file In/Out", null, (s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.TimelineTrim=null;RefreshRow(j);SaveSessionQueue();}});
             m.Items.Add("Local plugins…", null, (s,e)=>{if(!running)using(var f=new LocalPluginForm(LocalPlugins.Root))f.ShowDialog(this);});
             m.Items.Add("Local preset center…", null, (s,e)=>{if(!running)using(var f=new LocalPresetForm(LocalPresets.Root,CaptureLocalPreset,ApplyLocalPreset))f.ShowDialog(this);});
+            m.Items.Add("Local quick conversion / watch folders…", null, (s,e)=>{if(!running&&localWatch!=null)using(var f=new LocalWatchForm(localWatch))f.ShowDialog(this);});
             m.Items.Add("Cache management…", null, (s,e)=>{if(!running)using(var f=new CacheForm(CachePolicy.Read(settings),SaveCachePolicy))f.ShowDialog(this);});
             m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
             m.Items.Add("Pipeline Studio…", null, (s, e) =>
@@ -1230,6 +1233,7 @@ namespace FFmpegForge
         bool ReadyForLiteTool()
         {
             if (running) return false;
+            if(localWatch!=null&&localWatch.Busy){Log("A local quick conversion is running.",Theme.Accent1);return false;}
             if (File.Exists(Runner.FFmpeg) && File.Exists(Runner.FFprobe)) return true;
             MessageBox.Show(this, "Choose a working FFmpeg and FFprobe location first.", "FFmpeg Forge Lite", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
@@ -2319,6 +2323,7 @@ namespace FFmpegForge
         void StartConversion()
         {
             if (running) return;
+            if(localWatch!=null&&localWatch.Busy){Log("A local quick conversion is running.",Theme.Accent1);return;}
             if(sessionPendingStartup!=null){Log("Wait for FFmpeg format discovery before recovering the previous session.",Theme.Accent1);return;}
             if(sessionConfigNeedsReview){
                 if(MessageBox.Show(this,"A previous configuration could not be fully recovered or a format/codec became unavailable. Review the current settings before proceeding. Use the currently displayed settings?","Review conversion settings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
@@ -4447,6 +4452,7 @@ namespace FFmpegForge
 
         void OnClosing(object sender, FormClosingEventArgs e)
         {
+            if(localWatch!=null&&localWatch.Busy){MessageBox.Show(this,"A local quick conversion is running. Close after it completes.","FFmpeg Forge",MessageBoxButtons.OK,MessageBoxIcon.Information);e.Cancel=true;return;}
             if (running)
             {
                 if (MessageBox.Show(this, "A conversion is running. Quit and cancel it?", "FFmpeg Forge", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)

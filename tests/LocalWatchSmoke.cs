@@ -1,0 +1,39 @@
+using System;
+using System.IO;
+using System.Linq;
+using FFmpegForge;
+class LocalWatchSmoke
+{
+    static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+    [STAThread] static void Main(string[] args){
+        Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+        string root=args[1],input=Path.Combine(root,"Watch & (in)"),output=Path.Combine(root,"Converted");
+        Directory.CreateDirectory(input);Directory.CreateDirectory(output);
+        string src=Path.Combine(root,"sample.mkv"),err;
+        Check(Fx.Run("-f lavfi -i testsrc2=size=160x144:rate=25:duration=1 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a pcm_s16le "+Fx.Q(src),1,null,null,()=>false,out err)==0,"Fixture: "+err);
+        string old=Path.Combine(input,"old.mkv");File.Copy(src,old);
+        var rule=new LocalWatchRule{Folder=input,Destination=output,Preset="mkv",Enabled=true};
+        var scan=new LocalWatchScan(rule);Check(scan.Scan().Count==0,"Existing file was scheduled");
+        string fresh=Path.Combine(input,"New & (media).mkv");File.Copy(src,fresh);
+        Check(scan.Scan().Count==0&&scan.Scan().Count==0&&scan.Scan().Count==0,"Unstable input scheduled");
+        Check(scan.Scan().Single()==fresh,"Stable input not scheduled");
+        scan.Mark(fresh);Check(scan.Scan().Count==0,"Duplicate schedule");
+        string dst=LocalQuickConvert.ConvertFile(fresh,output,"mkv",Console.WriteLine,()=>false);
+        var info=Fx.Info(dst);Check(info.Probed&&info.VideoCodec=="ffv1"&&info.AudioCodec=="flac","Quick output format");
+        string ha="-map 0:v:0 -c:v rawvideo -threads 1 -f hash -hash sha256 -";
+        string hash=Fx.Capture("-loglevel error -i "+Fx.Q(fresh)+" "+ha).Trim();
+        Check(hash.StartsWith("SHA256=")&&hash==Fx.Capture("-loglevel error -i "+Fx.Q(dst)+" "+ha).Trim(),"Lossless quick pixels");
+        try{LocalQuickConvert.ConvertFile(fresh,output,"mkv",null,()=>false);throw new Exception("Overwrite accepted");}catch(InvalidOperationException){}
+        string wav=Path.Combine(root,"audio.wav");
+        Check(Fx.Run("-f lavfi -i sine=frequency=880:sample_rate=48000:duration=1 -c:a pcm_s24le "+Fx.Q(wav),1,null,null,()=>false,out err)==0,"Audio fixture");
+        string flac=LocalQuickConvert.ConvertFile(wav,output,"flac",Console.WriteLine,()=>false);
+        Check(Fx.Info(flac).AudioCodec=="flac","Audio quick output");
+        using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine)){
+            service.Configure(new[]{rule});
+            Check(service.Rules.Length==1,"Save rules");
+            try{service.Configure(new[]{new LocalWatchRule{Folder=input,Destination=input,Preset="mkv",Enabled=true}});throw new Exception("Loop accepted");}catch(InvalidOperationException){}
+        }
+        using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))Check(service.Rules.Length==1&&service.Rules[0].Enabled,"Reload rules");
+        Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
+    }
+}
