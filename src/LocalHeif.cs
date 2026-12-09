@@ -86,13 +86,13 @@ namespace FFmpegForge
             var chain=new List<string>();
             switch(rotate){case 0:break;case 1:chain.Add("transpose=clock");break;case 2:chain.Add("hflip,vflip");break;case 3:chain.Add("transpose=cclock");break;case 4:chain.Add("hflip");break;case 5:chain.Add("vflip");break;default:throw new InvalidOperationException("Invalid rotation.");}
             string sc=CommandBuilder.ScaleFilter(new ConvSettings{ResW=width,ResH=height,ScaleMode=scaleMode},true);if(sc!=null)chain.Add(sc);
-            chain.Add("scale=in_color_matrix=auto:in_range=auto:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1");
+            chain.Add("scale=in_color_matrix=auto:in_range=auto:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc="+tn+":colorspace=bt709");
             string id=Guid.NewGuid().ToString("N"),mp4=Path.Combine(dir,".forge-"+id+".mp4"),tmp=Path.Combine(dir,".forge-"+id+".heic");
             try{
                 Toolkit.CheckCancel(cancel);string error;
-                string args="-protocol_whitelist file -f "+demux+" -i "+Fx.Q(input)+" -map 0:v:0 -vf "+Fx.Q(String.Join(",",chain.ToArray()))+" -frames:v 1 -an -sn -dn -c:v libx265 -preset medium -crf "+Math.Max(0,Math.Min(51,(int)Math.Round(51-Math.Max(1,Math.Min(100,quality))*0.44)))+" -pix_fmt yuv420p -tag:v hvc1 -x265-params "+Fx.Q("keyint=1:bframes=0:repeat-headers=0:pools=2")+" -color_primaries bt709 -color_trc "+tn+" -colorspace bt709 -color_range tv -map_metadata -1 -f mp4";
+                string args="-protocol_whitelist file -f "+demux+" -i "+Fx.Q(input)+" -map 0:v:0 -vf "+Fx.Q(String.Join(",",chain.ToArray()))+" -frames:v 1 -an -sn -dn -c:v libx265 -preset medium -crf "+Math.Max(0,Math.Min(51,(int)Math.Round(51-Math.Max(1,Math.Min(100,quality))*0.44)))+" -pix_fmt yuv420p -tag:v hvc1 -x265-params "+Fx.Q("keyint=1:bframes=0:repeat-headers=0:pools=2:colorprim=bt709:transfer="+tn+":colormatrix=bt709:range=limited")+" -color_primaries bt709 -color_trc "+tn+" -colorspace bt709 -color_range tv -movflags +write_colr -map_metadata -1 -f mp4";
                 int rc=Fx.Run(args+" "+Fx.Q(mp4),1,null,log,cancel,out error);Toolkit.CheckCancel(cancel);Need(rc==0,"HEVC encode failed: "+error);
-                var e=Fx.Info(mp4);Need(e.Probed&&e.VideoCodec=="hevc"&&e.PixFmt=="yuv420p"&&e.ColorSpace=="bt709"&&e.ColorPrimaries=="bt709"&&e.ColorTransfer==tn&&e.ColorRange=="tv","encoded colour tags differ");
+                var e=Fx.Info(mp4);Need(e.Probed&&e.VideoCodec=="hevc"&&e.PixFmt=="yuv420p"&&e.ColorSpace=="bt709"&&e.ColorPrimaries=="bt709"&&e.ColorTransfer==tn&&e.ColorRange=="tv","encoded colour tags differ: "+e.VideoCodec+"/"+e.PixFmt+"/"+e.ColorSpace+"/"+e.ColorPrimaries+"/"+e.ColorTransfer+"/"+e.ColorRange);
                 Wrap(mp4,tmp,e.Width,e.Height,transfer);Toolkit.CheckCancel(cancel);src.Refresh();Need(src.Exists&&src.Length==length&&src.LastWriteTimeUtc==stamp,"source changed");LocalQuickConvert.LocalDirectory(dir,false);File.Move(tmp,output);
             }finally{foreach(string p in new[]{mp4,tmp})if(File.Exists(p))File.Delete(p);}
         }
