@@ -80,6 +80,21 @@ jobs:
             if ($name -eq 'ProTools.cs') { for ($i=439;$i -le 577;$i++) { [void]$indices.Add($i) } }
             foreach ($i in $indices) { Write-Output ("AUDIT {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
           }
+      - name: Audit per-source timeline and trim behavior
+        shell: pwsh
+        run: |
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $src = Join-Path $root 'src'
+          foreach ($name in @('MainForm.cs','MainFormTools.cs','Engine.cs','Timeline.cs')) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $src $name))
+            $hits = @(Select-String -LiteralPath (Join-Path $src $name) -Pattern '(?i)(InPoint|OutPoint|TrimStart|TrimEnd|InOut|OpenTimeline|class Timeline)')
+            $indices = [Collections.Generic.SortedSet[int]]::new()
+            foreach ($hit in $hits) {
+              for ($i=[Math]::Max(1,$hit.LineNumber-3);$i -le [Math]::Min($lines.Count,$hit.LineNumber+5);$i++) { [void]$indices.Add($i) }
+            }
+            if ($name -eq 'Timeline.cs') { for ($i=1;$i -le $lines.Count;$i++) { [void]$indices.Add($i) } }
+            foreach ($i in $indices) { Write-Output ("TRIM {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
+          }
       - name: Upload verification manifest only
         uses: actions/upload-artifact@v4
         with:
