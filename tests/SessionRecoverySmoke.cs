@@ -648,6 +648,54 @@ public static class SessionRecoverySmoke
         }finally{Runner.FFmpeg=old;Runner.FFprobe=oldProbe;}
         Console.WriteLine("PASS: local filter/preset plugin lifecycle, strict grammar, disabled/stale refusal, STA manager, actual flipped pixels, vintage FFV1 and copied audio");
     }
+    static void WritePluginZip(string path,params string[] pairs){
+        using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write))
+        using(var z=new System.IO.Compression.ZipArchive(f,System.IO.Compression.ZipArchiveMode.Create)){
+            for(int i=0;i<pairs.Length;i+=2)using(var w=new StreamWriter(z.CreateEntry(pairs[i]).Open(),new System.Text.UTF8Encoding(false)))w.Write(pairs[i+1]);
+        }
+    }
+    static void PluginZipConfiguration(MainForm f,string root){
+        string lib=Path.Combine(root,"zip plugins & 中文"),zip=Path.Combine(root,"valid plugin.zip");
+        string ini="name=ZIP flip\ncategory=Looks\ntype=filter\nchain=hflip\n";
+        WritePluginZip(zip,"folder/","", "folder/plugin.ini",ini);
+        var p=LocalPlugins.InstallZip(lib,zip);
+        Check(!p.Enabled&&p.Name=="ZIP flip"&&File.Exists(Path.Combine(p.Directory,"plugin.ini")),"ZIP install or disabled policy");
+        string legacy="name = Legacy MP4\ngroup = Imported\n[settings]\nformat = MP4 — H.264 + AAC (universal)\nvcodec = h264\nquality = 2\npreset = 2\nakbps = 192\n";
+        string presetFile=Path.Combine(root,"legacy preset.txt");File.WriteAllText(presetFile,legacy);
+        var preset=LocalPresets.Import(presetFile);
+        Check(preset.Settings["video_codec"]=="h264"&&preset.Settings["quality"]=="Balanced"&&preset.Settings["preset"]=="Fast","Upstream mapping");
+        var before=Capture(f);var queue=Queue(f);
+        Invoke(f,"ApplyLocalPreset",preset);Check(preset.Settings.All(kv=>Capture(f)[kv.Key]==kv.Value),"Legacy preset apply");
+        Restore(f,before);
+        var loud=LocalPresets.ParseLegacy("name=Podcast\n[settings]\nnormalize=1\nloud_target=0\nakbps=128\n");
+        Check(loud.Settings["normalize"]=="0"&&loud.Settings["measured_loudness"]=="0","Measured loudness mapping");
+        Reject(()=>LocalPresets.ParseLegacy(legacy+"outdir=C:\\unsafe\n"));
+        Reject(()=>LocalPresets.ParseLegacy(legacy+"quality=1\n"));
+        Reject(()=>LocalPresets.ParseLegacy(legacy.Replace("vcodec = h264","vcodec = h265bd10")));
+        string pzip=Path.Combine(root,"preset plugin.zip");
+        WritePluginZip(pzip,"plugin.ini","name=Plugin preset\ntype=preset\ncategory=Local\n[settings]\nquality=2\n");
+        var pp=LocalPlugins.InstallZip(lib,pzip);Check(!pp.Enabled&&pp.Preset.Settings["quality"]=="Balanced","Inline upstream preset plugin");
+        LocalPlugins.Enable(lib,pp,true);
+        Check(LocalPlugins.PresetEntries(lib,new List<string>()).Single().Name=="Plugin preset","Preset plugin integration");
+        string bad=Path.Combine(root,"bad path.zip"),dup=Path.Combine(root,"bad dup.zip"),exe=Path.Combine(root,"bad exe.zip"),large=Path.Combine(root,"bad size.zip");
+        WritePluginZip(bad,"../plugin.ini",ini);
+        WritePluginZip(dup,"plugin.ini",ini,"PLUGIN.INI",ini);
+        WritePluginZip(exe,"plugin.ini",ini,"run.exe","x");
+        WritePluginZip(large,"plugin.ini",new string('x',65537));
+        foreach(string archive in new[]{bad,dup,exe,large})Reject(()=>LocalPlugins.InstallZip(lib,archive));
+        Check(Directory.GetDirectories(lib).Length==2&&!File.Exists(Path.Combine(root,"plugin.ini")),"Rejected archive left files");
+        LocalPlugins.Enable(lib,p,true);
+        var add=LocalPlugins.Tools(lib,new List<string>(),true).Single(t=>t.Input=="none");
+        var ctx=LocalPlugins.Defaults(p);ctx.Host=(IToolHost)f;
+        add.RunAll(ctx);
+        var filters=(List<FilterEntry>)Field(f,"filters");
+        Check(filters.Last().Expr=="hflip"&&filters.Last().Enabled&&(bool)Field(f,"sessionRawNeedsReview"),"Main filter transfer failed");
+        Check(Queue(f).SequenceEqual(queue)&&!(bool)Field(f,"running"),"Plugin altered queue or started encode");
+        LocalPlugins.Enable(lib,p,false);Reject(()=>add.RunAll(ctx));
+        Reject(()=>((IToolHost)f).AddVideoFilter("movie=foo"));
+        Restore(f,before);
+        Console.WriteLine("PASS: ZIP and legacy INI preset plugins, archive path/duplicate/executable/size rejection, explicit main filter transfer and stale refusal");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -672,7 +720,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);PresetConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);PresetConfiguration(form,root);PluginZipConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);PluginConfiguration(root,a[1]);}
         CacheConfiguration(root);
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
