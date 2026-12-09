@@ -388,6 +388,28 @@ jobs:
                   a86mo.P["suffix"]=" (new static FFV1)";a87hevc.P["suffix"]=" (new static HEVC MKV)";a87mp4.P["suffix"]=" (unsupported static AV1)";
                   Reject(()=>Plan(a86mg,a86meta,dir),"Unverified AV1 static metadata preservation");
                   Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG and exact HDR10 mastering/CLL preservation, FFV1 decoded sample hashes, resize and mismatch refusal");
+                  var a88g=new Pipeline();var a88s=a88g.Add("source",0,0);var a88dn=a88g.Add("denoise",0,0,"str","1");a88g.Link(a88s,a88dn);
+                  var a88cas=a88g.Add("sharpen",0,0,"str","0.4");a88g.Link(a88dn,a88cas);var a88o=Output(a88g,a88cas," (native denoise CAS)");
+                  foreach(string a88src in new[]{a86meta,Path.Combine(dir,"Native 10-bit arib-std-b67.mkv"),Path.Combine(dir,"Native 10-bit bt709.mkv")}){
+                      var a88p=Plan(a88g,a88src,dir);PipelineExec.Execute(a88p,null,Console.WriteLine,()=>false);
+                      string a88ref=Path.Combine(dir,Path.GetFileNameWithoutExtension(a88src)+" (native reference).mkv"),a88err;
+                      Check(Fx.Run("-noauto_conversion_filters -i "+Fx.Q(a88src)+" -vf "+Fx.Q("hqdn3d=4,cas=strength=0.4")+" -an -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(a88ref),1,null,null,()=>false,out a88err)==0,"Native 10-bit filter reference without automatic conversion: "+a88err);
+                      string a88h=Fx.Capture("-loglevel error -i "+Fx.Q(a88ref)+" "+a87hasharg).Trim();
+                      Check(a88h.StartsWith("SHA256=")&&a88h==Fx.Capture("-loglevel error -i "+Fx.Q(a88p[0].Destination)+" "+a87hasharg).Trim(),"Native 10-bit filter sample mismatch");
+                      Check(a88h!=Fx.Capture("-loglevel error -i "+Fx.Q(a88src)+" "+a87hasharg).Trim(),"Native filters did not change pixels");
+                  }
+                  a88dn.P["algo"]="1";a88o.P["suffix"]=" (unsupported nlmeans)";Reject(()=>Plan(a88g,a86meta,dir),"8-bit intermediate in nlmeans");
+                  // A long low-resolution source exercises streaming rather than a giant JSON capture.
+                  string a88long=Path.Combine(dir,"Long HDR frame scan.mkv"),a88le;
+                  Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=32x32:rate=60:duration=180")+" -vf "+Fx.Q("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")+" -c:v ffv1 -field_order progressive "+Fx.Q(a88long),180,null,null,()=>false,out a88le)==0,"Long HDR fixture: "+a88le);
+                  var a88lg=new Pipeline();var a88ls=a88lg.Add("source",0,0);Output(a88lg,a88ls," (long scan)");
+                  var a88lp=Plan(a88lg,a88long,dir);PipelineExec.Execute(a88lp,null,Console.WriteLine,()=>false);
+                  Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 "+Fx.Q(a88lp[0].Destination),30000).Trim()=="10800","Long scan frame count");
+                  bool a88scanStarted=false;int a88checks=0;
+                  try{PipelineExec.Plan(a88lg,new[]{a88long},dir,line=>{if(line.Contains("Checking 10-bit source frame"))a88scanStarted=true;},()=>a88scanStarted&&++a88checks>=2);throw new Exception("Long scan cancellation ignored");}catch(OperationCanceledException){}
+                  Check(a88scanStarted&&a88checks>=2,"HDR scan cancellation test did not reach scan");
+                  Console.WriteLine("PASS: native 10-bit hqdn3d/CAS without 8-bit intermediate, SDR/PQ/HLG reference hashes, streaming 10800 frames and cancellation");
+
 
 
                   var plans=Plan(p,input,dir);
