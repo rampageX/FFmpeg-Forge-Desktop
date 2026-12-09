@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - Official ACES OpenColorIO
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/ColorProduction.cs','src/ColorStudio.cs','src/ColorStudioForm.cs','tools/forge_ocio.py','.github/workflows/migrate-41-ocio.yml','src/PipelineExec.cs','src/PipelineModel.cs','tests/PipelineAcesSmoke.cs']
+    paths: ['src/ColorProduction.cs','src/ColorStudio.cs','src/ColorStudioForm.cs','tools/forge_ocio.py','.github/workflows/migrate-41-ocio.yml','src/PipelineExec.cs','src/PipelineModel.cs','tests/PipelineAcesSmoke.cs','tests/GenericOcioSmoke.cs']
   workflow_dispatch:
 
 permissions:
@@ -135,6 +135,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pipeline ACES smoke compile failed' }
           & dist/PipelineAcesSmoke.exe $ff.FullName $root 2
           if ($LASTEXITCODE -ne 0) { throw 'Pipeline ACES smoke failed' }
+      - name: Actual generic local OCIO Rec.709 production
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'Generic OCIO & tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/GenericOcioSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\GenericOcioSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Generic OCIO smoke compilation failed' }
+          & dist/GenericOcioSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Generic OCIO smoke failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: forge41-stage31-ocio

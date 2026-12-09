@@ -91,6 +91,25 @@ namespace FFmpegForge
             if(p.IndexOfAny(new[]{'\'','"',';',',','[',']','\r','\n','\0'})>=0)return "Move the LUT to a path without FFmpeg graph delimiters or quotes.";
             return null;
         }
+        // A baked display transform can only be published with the signal tags
+        // that actually describe its output. Scene-linear/log/other display
+        // spaces are not encoded as Rec.709 by accident.
+        public const string OcioRec709="Rec.1886 Rec.709 - Display";
+        static string OcioCheck(Job j,ConvSettings s){
+            var g=s.Grade;
+            if(g.OcioConfig!=ColorTools.StudioConfig&&g.OcioConfig!="ocio://studio-config-latest")
+                return "Production OCIO requires the pinned built-in ACES studio config; external configurations are not enabled.";
+            if(!ColorTools.OcioReady)return "Production OCIO requires local OpenColorIO 2.4.2 in Tools/ocio-venv.";
+            if(g.Aces!=0||g.CmIn!="auto"||g.CmOut!="auto"||SdrSpace(j)!="709"||j.Width%2!=0||j.Height%2!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.CoverMode!=0||s.SdrHdr!=0||RestorationProduction.Active(s))
+                return "Production OCIO requires tagged progressive Rec.709, native size/rate, no other color management or Restoration.";
+            if(g.OcioIn!=OcioRec709)return "Production OCIO input must be Rec.1886 Rec.709 - Display.";
+            bool sameSpace=g.OcioOut==OcioRec709&&String.IsNullOrEmpty(g.OcioDisplay)&&String.IsNullOrEmpty(g.OcioView);
+            bool display=String.IsNullOrEmpty(g.OcioOut)&&g.OcioDisplay==OcioRec709&&new[]{"ACES 1.0 - SDR Video","Un-tone-mapped"}.Contains(g.OcioView);
+            if(!sameSpace&&!display)return "Production OCIO output must be the Rec.1886 Rec.709 space or its supported SDR display/view. Other selections are preview-only.";
+            if(!String.IsNullOrEmpty(g.Lut)||!String.IsNullOrEmpty(g.MatchLut)||Math.Abs(g.Saturation-1)>1e-6||g.Hsl.Any(h=>h.Any(v=>Math.Abs(v)>1e-6)))
+                return "Production OCIO permits wheels and curves only, before the display transform.";
+            return null;
+        }
         public static string Check(Job j,ConvSettings s)
         {
             if(!Active(s))return null;
@@ -114,8 +133,9 @@ namespace FFmpegForge
                 !string.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0||
                 s.Filters.Any(f=>f.Enabled&&f.Kind=='V'&&!string.IsNullOrWhiteSpace(f.Expr)))
                 return "Color Studio cannot yet be combined with separate AI/Scale/deinterlace stages, audio track editing, rotation, image sequences or custom video graphs/arguments.";
-            if(g.Aces<0||g.Aces>2||g.OcioOn||g.HdrMaxCll!=0||g.HdrMaxFall!=0)
-                return "Generic OCIO and HDR metadata writing are not enabled in production.";
+            if(g.Aces<0||g.Aces>2||g.HdrMaxCll!=0||g.HdrMaxFall!=0)
+                return "Unknown ACES mode or HDR metadata writing is not enabled in production.";
+            if(g.OcioOn){string ocioError=OcioCheck(j,s);if(ocioError!=null)return ocioError;}
             if(g.Aces==2&&!ColorTools.OcioReady)return "Official ACES requires OpenColorIO 2.4.2 in Tools/ocio-venv.";
             if(g.Aces==1||g.Aces==2){
                 if(SdrSpace(j)!="709"||Managed(s)||RestorationProduction.Active(s)||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.CoverMode!=0||
