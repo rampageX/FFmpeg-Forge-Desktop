@@ -127,6 +127,13 @@ jobs:
             }
             foreach ($i in $indices) { Write-Output ("LOCAL {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
           }
+      - name: Audit upstream conventional Pipeline nodes
+        shell: pwsh
+        run: |
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $src = Join-Path $root 'src'
+          $lines = @(Get-Content -LiteralPath (Join-Path $src 'PipelineEngine.cs'))
+          for ($i=1;$i -le $lines.Count;$i++) { Write-Output ("PIPE {0}: {1}" -f $i,$lines[$i-1]) }
       - name: Upload verification manifest only
         uses: actions/upload-artifact@v4
         with:
