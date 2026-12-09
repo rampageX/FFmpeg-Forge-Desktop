@@ -31,3 +31,7 @@ Lite 2.3.5 uses only the Graphite Aurora palette from the upstream 3.0.1 Git tag
 - Keep local path validation, strict argument construction, LF source files and isolated Windows CI. No merge into main or release without owner approval.
 
 - Owner clarification (2026-12-09): GUI-only product. Do not introduce a Forge CLI, console launcher, headless mode or CLI-specific build/package/tests. Existing GUI launch with file arguments and its invocation of FFmpeg/helper executables are retained. Stages 72–73 are withdrawn, not pending work.
+
+## Migration completion and acceptance
+
+Owner instruction: continue all outstanding local-only migration work without per-batch confirmation; batch IDs are audit references, not acceptance gates. Do not declare parity on the basis of compilation or a partial CI matrix. Preserve actual unsupported-route failures and distinguish physical GPU/visual owner acceptance from software fixture verification. Consolidate remaining source comparison, implementation and regression work before delivering one owner acceptance package. Existing release/merge restrictions remain.
