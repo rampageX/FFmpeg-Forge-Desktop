@@ -239,6 +239,7 @@ namespace FFmpegForge
             return Publish(root,text,src);
         }
         static LocalPlugin Publish(string root,string manifest,LocalPlugin src){
+            manifest=manifest.Replace("\r","");
             root=Folder(root,true);
             string dest=Path.Combine(root,Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dest);
