@@ -52,8 +52,8 @@ public static class SessionRecoverySmoke
         bad=new Dictionary<string,string>(selected);bad["unexpected"]="x";
         Reject(()=>Restore(f,bad));Equal(selected,Capture(f));
         ((TextBox)Field(f,"txtCustom")).Text="-metadata title=example";
-        var unsupported=Capture(f);Check(unsupported["unsupported"].Contains("custom"),"Raw command not gated");
-        Reject(()=>Restore(f,unsupported));
+        var raw=Capture(f);Check(raw["custom_args"]=="-metadata title=example","Raw command not saved.");
+        Restore(f,raw);Check((bool)Field(f,"sessionRawNeedsReview"),"Raw command review not required.");
         ((TextBox)Field(f,"txtCustom")).Text="";
         Restore(f,baseline);Equal(baseline,Capture(f));
         Console.WriteLine("PASS: versioned conversion settings persisted, exact controls restored, codec keys and invalid-field refusal");
@@ -63,6 +63,7 @@ public static class SessionRecoverySmoke
         var baseline=Capture(f);
         var legacy=new Dictionary<string,string>(baseline);
         foreach(string k in new[]{"restoration","audio_lab","grade_a","grade_b","grade_c","grade_d","grade_index","grade_enabled"})legacy.Remove(k);
+        foreach(string k in new[]{"filter_rows","filter_graph","custom_args","extra_input_text","extra_input_refs","extra_tracks","cover_ref"})legacy.Remove(k);
         legacy["schema"]="forge-conversion-1";
         Restore(f,legacy);Equal(baseline,Capture(f));
         string lut=Path.Combine(root,"色彩 & 100%.cube");
@@ -77,7 +78,7 @@ public static class SessionRecoverySmoke
         grades[1].Hsl[2][0]=17.123456789;
         grades[2].MatchLut=lut;
         SetField(f,"liteGrades",grades);SetField(f,"liteGradeCurrent",1);SetField(f,"liteGradeEnabled",true);
-        var selected=Capture(f);Check(selected["schema"]=="forge-conversion-2"&&selected["unsupported"]=="","Studio configuration not captured.");
+        var selected=Capture(f);Check(selected["schema"]=="forge-conversion-3"&&selected["unsupported"]=="","Studio configuration not captured.");
         using(var recovery=new SessionRecovery(root)){
             recovery.Save(new SessionRecovery.Snapshot{Files=new string[0],Settings=selected});
             Restore(f,baseline);Equal(baseline,Capture(f));
@@ -99,6 +100,48 @@ public static class SessionRecoverySmoke
         File.Delete(lut);
         Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
         Console.WriteLine("PASS: four exact grade slots, conventional restoration and EQ, v1 compatibility, invalid settings and changed/missing LUT refusal");
+    }
+    static void AdvancedConfiguration(MainForm f,string root){
+        var baseline=Capture(f);
+        var legacy=new Dictionary<string,string>(baseline);
+        foreach(string k in new[]{"filter_rows","filter_graph","custom_args","extra_input_text","extra_input_refs","extra_tracks","cover_ref"})legacy.Remove(k);
+        legacy["schema"]="forge-conversion-2";
+        Restore(f,legacy);Equal(baseline,Capture(f));
+        string input=Path.Combine(root,"辅助 & (clip) %.mkv"),track=Path.Combine(root,"音轨 & (eng) %.wav"),cover=Path.Combine(root,"封面 & (cover) %.png");
+        File.WriteAllText(input,"extra input");File.WriteAllText(track,"extra track");File.WriteAllText(cover,"cover");
+        var rows=(List<FilterEntry>)Field(f,"filters");
+        rows.Add(new FilterEntry{Kind='V',Enabled=true,Expr="eq=contrast=1.2",Values=new Dictionary<string,string>{{"contrast","1.2"},{"note","中文 & %"}}});
+        rows.Add(new FilterEntry{Kind='A',Enabled=false,Expr="volume=0.75"});
+        rows.Add(new FilterEntry{Kind='V',Enabled=true,Expr="hflip",Values=new Dictionary<string,string>()});
+        ((TextBox)Field(f,"txtGraph")).Text="[0:v][1:v]overlay=10:20[vout];\r\n[0:a]anull[aout]";
+        ((TextBox)Field(f,"txtCustom")).Text="-metadata title=\"中文 & %\"";
+        ((TextBox)Field(f,"txtExtraInputs")).Text="  \""+input+"\"  ";
+        ((List<ExtraTrack>)Field(f,"extraTracks")).Add(new ExtraTrack{Path=track,Lang="eng",Title="Commentary 中文",DelayMs=-125,Default=true});
+        SetField(f,"coverPath",cover);((ComboBox)Field(f,"cbCover")).SelectedIndex=2;
+        var selected=Capture(f);Check(selected["unsupported"]=="","Advanced configuration unexpectedly gated.");
+        using(var recovery=new SessionRecovery(root)){
+            recovery.Save(new SessionRecovery.Snapshot{Files=new string[0],Settings=selected});
+            Restore(f,baseline);Equal(baseline,Capture(f));
+            Restore(f,recovery.Load().Settings);Equal(selected,Capture(f));recovery.Discard();
+        }
+        Check((bool)Field(f,"sessionRawNeedsReview"),"Raw filter/command approval not armed.");
+        var restored=(List<FilterEntry>)Field(f,"filters");
+        Check(restored.Count==3&&restored[0].Values["note"]=="中文 & %"&&restored[1].Kind=='A'&&!restored[1].Enabled&&restored[2].Values.Count==0,"Filter order, raw editor metadata or enabled state lost.");
+        Check(((CheckedListBox)Field(f,"filterList")).Items.Count==3,"Filter list not refreshed.");
+        var t=((List<ExtraTrack>)Field(f,"extraTracks")).Single();
+        Check(t.Path==track&&t.Lang=="eng"&&t.Title=="Commentary 中文"&&t.DelayMs==-125&&t.Default,"External audio options lost.");
+        Check(((ListBox)Field(f,"lbTracks")).Items.Count==1&&((Label)Field(f,"lblCoverFile")).Text.Contains(Path.GetFileName(cover)),"Track/cover UI not refreshed.");
+        Reject(()=>Restore(f,legacy));Equal(selected,Capture(f));
+        var invalid=new Dictionary<string,string>(selected);
+        invalid["extra_input_text"]="C:\\different.mkv";Reject(()=>Restore(f,invalid));Equal(selected,Capture(f));
+        invalid=new Dictionary<string,string>(selected);invalid["filter_rows"]="[[\"X\",\"1\",\"hflip\",null]]";Reject(()=>Restore(f,invalid));Equal(selected,Capture(f));
+        invalid=new Dictionary<string,string>(selected);invalid["extra_input_refs"]="[[\"\\\\\\\\server\\\\share\\\\file.mkv\",\"0\",\"0\"]]";Reject(()=>Restore(f,invalid));Equal(selected,Capture(f));
+        invalid=new Dictionary<string,string>(selected);invalid["extra_tracks"]=AdvancedRecovery.SaveTracks(new[]{t,t});Reject(()=>Restore(f,invalid));Equal(selected,Capture(f));
+        Restore(f,baseline);Equal(baseline,Capture(f));
+        File.AppendAllText(track,"changed");Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+        File.Delete(input);Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+        File.Delete(track);File.Delete(cover);
+        Console.WriteLine("PASS: exact filter/editor/graph/custom settings, resource stamps, external track and cover UI, legacy v2 and explicit raw command review");
     }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
@@ -124,7 +167,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
