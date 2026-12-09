@@ -9,7 +9,7 @@ namespace FFmpegForge
 {
     // A local console frontend only. No listener, remote execution or implicit
     // GUI startup. All analysis routes reuse the existing validated toolbox.
-    public static class ForgeCli
+    public static partial class ForgeCli
     {
         public const string Usage =
             "FFmpeg Forge Lite — local CLI\n"+
@@ -21,6 +21,10 @@ namespace FFmpegForge
             "forge report <file> [--json]\n"+
             "forge check <file> [--profile 0]\n"+
             "forge profiles\n"+
+            "forge convert <file...> [--format mp4|mkv|mov|webm|mp3|flac|wav|m4a|png|jpg] [--vcodec <key>] [--quality 0-4] [--akbps N] [--out <existing folder>]\n"+
+            "forge thumbs <file> [--count 6] [--width 1280] [--title <text>]\n"+
+            "forge sheet <file> [--cols 4] [--rows 5] [--tile 400]\n"+
+            "forge gif <file> [--start 0] [--dur 5] [--width 480] [--fps 15] [--webp]\n"+
             "All media commands accept --ffmpeg <local ffmpeg.exe>.\n"+
             "Output: JSON on stdout, errors on stderr. Ctrl+C cancels scans.\n"+
             "Exit: 0 success; check: 1 review/incomplete, 2 outside preset; 2 invalid arguments; 3 processing error; 130 cancelled.\n";
@@ -32,7 +36,7 @@ namespace FFmpegForge
             bool probe=String.Equals(exe,Runner.FFprobe,StringComparison.OrdinalIgnoreCase);
             bool ff=String.Equals(exe,Runner.FFmpeg,StringComparison.OrdinalIgnoreCase);
             if(!probe&&!(ff&&args.Contains(" -i ")))return args;
-            return "-protocol_whitelist file -format_whitelist matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpeg,mpegts,mpegvideo,flac,wav,mp3,aac,ogg,asf,flv,ac3,eac3,dts,aiff,ape,amr,hevc,h264,av1,ivf,image2,png_pipe,jpeg_pipe,bmp_pipe,tiff_pipe,webp_pipe,gif "+args;
+            return "-protocol_whitelist file -format_whitelist matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpeg,mpegts,mpegvideo,flac,wav,mp3,aac,ogg,asf,flv,ac3,eac3,dts,aiff,ape,amr,hevc,h264,av1,ivf,image2,png_pipe,jpeg_pipe,bmp_pipe,tiff_pipe,webp_pipe,gif,apng "+args;
         }
         internal static bool LocalMode{get{return localMode;}}
         sealed class ArgumentError:Exception{public ArgumentError(string message):base(message){}}
@@ -47,7 +51,8 @@ namespace FFmpegForge
             try{LocalFile(path);return true;}catch{return false;}
         }
         sealed class Options{
-            public string File,Command;
+            public string File{get{return Files.FirstOrDefault();}} public string Command;
+            public List<string> Files=new List<string>();
             public Dictionary<string,string> Values=new Dictionary<string,string>(StringComparer.Ordinal);
             public string Get(string k,string def){string v;return Values.TryGetValue(k,out v)?v:def;}
             public double Num(string k,double def,double lo,double hi){
@@ -68,6 +73,10 @@ namespace FFmpegForge
                 case "silence":allowed=new[]{"db","min","ffmpeg"};break;
                 case "report":allowed=new[]{"json","ffmpeg"};break;
                 case "check":allowed=new[]{"profile","ffmpeg"};break;
+                case "convert":allowed=new[]{"format","vcodec","quality","akbps","out","ffmpeg"};break;
+                case "thumbs":allowed=new[]{"count","width","title","ffmpeg"};break;
+                case "sheet":allowed=new[]{"cols","rows","tile","ffmpeg"};break;
+                case "gif":allowed=new[]{"start","dur","width","fps","webp","ffmpeg"};break;
                 default:throw new ArgumentError("Unknown local command: "+o.Command);
             }
             bool literal=false;
@@ -77,11 +86,11 @@ namespace FFmpegForge
                 if(!literal&&a.StartsWith("--",StringComparison.Ordinal)){
                     string key=a.Substring(2);
                     Arg(allowed.Contains(key)&&!o.Values.ContainsKey(key),"Unknown or repeated option: "+a);
-                    if(key=="json")o.Values.Add(key,"1");
+                    if(key=="json"||key=="webp")o.Values.Add(key,"1");
                     else{Arg(i+1<args.Length&&!args[i+1].StartsWith("--",StringComparison.Ordinal),"Missing value for "+a);o.Values.Add(key,args[++i]);}
                 }else{
-                    Arg(o.File==null,"Exactly one input file is required.");
-                    o.File=a;
+                    Arg(o.Files.Count<(o.Command=="convert"?1000:1),"Too many input files.");
+                    o.Files.Add(a);
                 }
             }
             Arg(o.File!=null,"Missing input file.");
@@ -117,13 +126,16 @@ namespace FFmpegForge
                     Arg(args.Length==1,"profiles takes no options.");
                     output.WriteLine(MiniJson.Write(ToolkitQc.Profiles.Select((p,i)=>new Dictionary<string,object>{{"id",i},{"name",p.Name}}).ToArray(),true));return 0;
                 }
-                var o=Parse(args);string file=LocalFile(o.File);
+                var o=Parse(args);
+                if(o.Command=="convert")return ConvertFiles(o,output,error,cancel);
+                string file=LocalFile(o.File);
                 double threshold=o.Num("threshold",10,0,100),min=o.Num("min",o.Command=="scenes"?0.5:0.8,0.001,86400),db=o.Num("db",-40,-120,0);
                 int profile=o.Int("profile",0,0,ToolkitQc.Profiles.Length-1);
                 Toolkit.CheckCancel(cancel);
                 Init(o.Get("ffmpeg",null));var j=Fx.Info(file);Need(j.Probed&&(j.HasVideo||j.HasAudio),"No readable local media streams.");
                 var result=Info(j,o.Command);
                 int rc=0;
+                if(new[]{"thumbs","sheet","gif"}.Contains(o.Command))return ExportMedia(o,j,output,error,cancel);
                 switch(o.Command){
                     case "info":result["inventory"]=MiniJson.Parse(Toolkit.Inventory(file));break;
                     case "scenes":
