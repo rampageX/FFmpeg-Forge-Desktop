@@ -58,6 +58,48 @@ public static class SessionRecoverySmoke
         Restore(f,baseline);Equal(baseline,Capture(f));
         Console.WriteLine("PASS: versioned conversion settings persisted, exact controls restored, codec keys and invalid-field refusal");
     }
+    static void SetField(MainForm f,string name,object value){typeof(MainForm).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).SetValue(f,value);}
+    static void StudioConfiguration(MainForm f,string root){
+        var baseline=Capture(f);
+        var legacy=new Dictionary<string,string>(baseline);
+        foreach(string k in new[]{"restoration","audio_lab","grade_a","grade_b","grade_c","grade_d","grade_index","grade_enabled"})legacy.Remove(k);
+        legacy["schema"]="forge-conversion-1";
+        Restore(f,legacy);Equal(baseline,Capture(f));
+        string lut=Path.Combine(root,"色彩 & 100%.cube");
+        File.WriteAllText(lut,"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+        SetField(f,"liteRestore",new RestoreSettings{Enabled=true,Source="dvd",Strength=2,Deblock=true,Deband=true,Denoise=true,AutoDeint=false,Grain=1});
+        var audio=new AudioLabSettings{Enabled=true,Denoise=1,Strength=2,Declip=true,Declick=true,Vinyl=true,Mbc=2,EqOn=true};
+        audio.Eq.Add(new EqBand{Type=0,F=432.123456789,G=-4.25,Q=1.23456789});
+        audio.Eq.Add(new EqBand{Type=3,F=38,G=0,Q=0.707});
+        SetField(f,"liteAudio",audio);
+        var grades=new[]{new GradeSettings{Name="A",Enabled=true,Lut=lut},new GradeSettings{Name="B",Enabled=true,CurveM="0/0 0.5/0.62 1/1",Contrast=1.123456789},new GradeSettings{Name="C",Enabled=false,CmIn="pq",CmOut="709"},new GradeSettings{Name="D",Enabled=true,Aces=2,OcioConfig=ColorTools.StudioConfig}};
+        grades[0].Wheels[1][3]=0.1234567890123;
+        grades[1].Hsl[2][0]=17.123456789;
+        grades[2].MatchLut=lut;
+        SetField(f,"liteGrades",grades);SetField(f,"liteGradeCurrent",1);SetField(f,"liteGradeEnabled",true);
+        var selected=Capture(f);Check(selected["schema"]=="forge-conversion-2"&&selected["unsupported"]=="","Studio configuration not captured.");
+        using(var recovery=new SessionRecovery(root)){
+            recovery.Save(new SessionRecovery.Snapshot{Files=new string[0],Settings=selected});
+            Restore(f,baseline);Equal(baseline,Capture(f));
+            Restore(f,recovery.Load().Settings);Equal(selected,Capture(f));recovery.Discard();
+        }
+        var g=((GradeSettings[])Field(f,"liteGrades"));
+        Check(g[0].Wheels[1][3]==0.1234567890123&&g[1].Hsl[2][0]==17.123456789&&g[2].MatchLut==lut&&g[3].Aces==2,"Precise four-slot grade values");
+        Check(((AudioLabSettings)Field(f,"liteAudio")).Eq[0].F==432.123456789&&((RestoreSettings)Field(f,"liteRestore")).Strength==2,"Restoration/EQ exact values");
+        Reject(()=>Restore(f,legacy));Equal(selected,Capture(f));
+        var bad=new Dictionary<string,string>(selected);bad["audio_lab"]=StudioRecovery.SaveAudio(new AudioLabSettings{Strength=9});
+        Reject(()=>Restore(f,bad));Equal(selected,Capture(f));
+        bad=new Dictionary<string,string>(selected);bad["grade_index"]="4";
+        Reject(()=>Restore(f,bad));Equal(selected,Capture(f));
+        bad=new Dictionary<string,string>(selected);bad["grade_a"]=StudioRecovery.SaveGrade(new GradeSettings{Name="A",CurveM="0/0 0/1"});
+        Reject(()=>Restore(f,bad));Equal(selected,Capture(f));
+        Restore(f,baseline);Equal(baseline,Capture(f));
+        File.AppendAllText(lut,"# changed\n");
+        Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+        File.Delete(lut);
+        Reject(()=>Restore(f,selected));Equal(baseline,Capture(f));
+        Console.WriteLine("PASS: four exact grade slots, conventional restoration and EQ, v1 compatibility, invalid settings and changed/missing LUT refusal");
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -82,7 +124,7 @@ public static class SessionRecoverySmoke
             x.Discard();
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
-        using(var form=new MainForm()){Configuration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
