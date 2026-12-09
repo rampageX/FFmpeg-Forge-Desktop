@@ -18,6 +18,7 @@ namespace FFmpegForge
             public string[] Files;
             public Dictionary<string,string> Settings;
             public Dictionary<string,string> JobPlans=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string,string> JobTrims=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         }
         static void Need(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
         static void NoLink(string path)
@@ -47,6 +48,7 @@ namespace FFmpegForge
             Need(s.JobPlans!=null&&s.JobPlans.Count<=s.Files.Length&&(s.JobPlans.Count==0||s.Settings.Count>0),"Invalid source-plan count.");
             var paths=new HashSet<string>(s.Files,StringComparer.OrdinalIgnoreCase);
             Need(s.JobPlans.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.JobPlans.Count&&s.JobPlans.All(kv=>LocalFile(kv.Key)&&paths.Contains(kv.Key)&&kv.Value!=null&&kv.Value.Length>0&&kv.Value.Length<=65536),"Invalid or unbound source plan.");
+            Need(s.JobTrims!=null&&s.JobTrims.Count<=s.Files.Length&&(s.JobTrims.Count==0||s.Settings.Count>0)&&s.JobTrims.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.JobTrims.Count&&s.JobTrims.All(kv=>LocalFile(kv.Key)&&paths.Contains(kv.Key)&&kv.Value!=null&&kv.Value.Length>0&&kv.Value.Length<=65536),"Invalid or unbound timeline data.");
         }
         static Snapshot ReadSnapshot(string file)
         {
@@ -58,8 +60,9 @@ namespace FFmpegForge
             }
             var doc=MiniJson.Parse(json) as Dictionary<string,object>;
             Need(doc!=null,"Invalid recovery snapshot.");
-            bool plans=MiniJson.Str(doc,"schema")=="forge-session-2";
-            Need(plans?doc.Count==4:doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
+            bool trims=MiniJson.Str(doc,"schema")=="forge-session-3";
+            bool plans=trims||MiniJson.Str(doc,"schema")=="forge-session-2";
+            Need(trims?doc.Count==5:plans?doc.Count==4:doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
             object f,v;
             Need(doc.TryGetValue("files",out f),"Recovery files field missing.");
             Need(doc.TryGetValue("settings",out v),"Recovery settings field missing.");
@@ -72,13 +75,20 @@ namespace FFmpegForge
                 Need(map!=null&&map.Values.All(x=>x is string),"Invalid source plans.");
                 foreach(var kv in map){Need(!result.JobPlans.ContainsKey(kv.Key),"Duplicate source plan.");result.JobPlans.Add(kv.Key,(string)kv.Value);}
             }
+            if(trims){
+                object raw;Need(doc.TryGetValue("job_trims",out raw),"Missing timeline data.");
+                var map=raw as Dictionary<string,object>;
+                Need(map!=null&&map.Values.All(x=>x is string),"Invalid timeline data.");
+                foreach(var kv in map){Need(!result.JobTrims.ContainsKey(kv.Key),"Duplicate timeline entry.");result.JobTrims.Add(kv.Key,(string)kv.Value);}
+            }
             Validate(result);return result;
         }
         static void WriteSnapshot(string path,Snapshot s,bool overwrite)
         {
             Validate(s);NoLink(path);
-            var doc=new Dictionary<string,object>{{"schema",s.JobPlans.Count>0?"forge-session-2":"forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
-            if(s.JobPlans.Count>0)doc.Add("job_plans",s.JobPlans);
+            var doc=new Dictionary<string,object>{{"schema",s.JobTrims.Count>0?"forge-session-3":s.JobPlans.Count>0?"forge-session-2":"forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
+            if(s.JobPlans.Count>0||s.JobTrims.Count>0)doc.Add("job_plans",s.JobPlans);
+            if(s.JobTrims.Count>0)doc.Add("job_trims",s.JobTrims);
             byte[] bytes=new UTF8Encoding(false).GetBytes(MiniJson.Write(doc,true)+"\n");
             Need(bytes.Length<=Limit,"Recovery snapshot exceeds size limit.");
             string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
