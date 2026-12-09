@@ -274,7 +274,7 @@ namespace FFmpegForge
             try{
             if(acesIdt!=null&&File.Exists(acesIdt)&&File.Exists(acesOdt)){idt=acesIdt;odt=acesOdt;return true;}
             if(acesDir==null){
-                acesDir=Path.Combine(LutDir,"aces-"+Guid.NewGuid().ToString("N"));
+                acesDir=Path.Combine(CacheStore.TempDir("generated-luts"),"aces-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(acesDir);
                 AppDomain.CurrentDomain.ProcessExit+=(sender,e)=>{try{Directory.Delete(acesDir,true);}catch{}};
             }
@@ -552,7 +552,7 @@ namespace FFmpegForge
         static string Script()
         {
             if(ocioDir==null){
-                ocioDir=Path.Combine(ColorGrade.LutDir,"ocio-"+Guid.NewGuid().ToString("N"));
+                ocioDir=Path.Combine(CacheStore.TempDir("generated-luts"),"ocio-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(ocioDir);
                 AppDomain.CurrentDomain.ProcessExit+=(sender,e)=>{try{Directory.Delete(ocioDir,true);}catch{}};
             }
