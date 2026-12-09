@@ -115,6 +115,27 @@ jobs:
                   var dir=args[1];var input=Path.Combine(dir,"Source & (SDR).mkv");var p=Graph();
                   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                   using(var form=new PipelineStudioForm(null)){form.Show();Application.DoEvents();form.Close();}
+                  var scaleGraph=new Pipeline();var scaleSrc=scaleGraph.Add("source",0,0,"dur","1");
+                  var scaleNodes=new List<PNode>();
+                  foreach(var st in Scaling.Types.Where(x=>!x.GpuOnly)){
+                      var n=scaleGraph.Add("scale",0,0,"type",(Scaling.Types.IndexOf(st)+1).ToString(),"factor",st.Key=="integer"?"1.5":"2");
+                      scaleGraph.Link(scaleSrc,n);Output(scaleGraph,n," (CPU "+st.Key+")");scaleNodes.Add(n);
+                  }
+                  var scalePlans=Plan(scaleGraph,input,dir);
+                  Check(scalePlans.Count==9&&scalePlans.All(x=>!x.Arguments.Contains("libplacebo")),"CPU scaler planning");
+                  PipelineExec.Execute(scalePlans,null,Console.WriteLine,()=>false);
+                  for(int k=0;k<scalePlans.Count;k++){
+                      var j=Fx.Info(scalePlans[k].Destination);
+                      var st=Scaling.Types[scaleNodes[k].Int("type",0)-1];
+                      Check(j.Probed&&j.Width==(st.Key=="integer"?480:640)&&j.Height==(st.Key=="integer"?360:480)&&j.PixFmt=="yuv420p"&&j.VideoCodec=="ffv1"&&j.AudioStreams==1&&Math.Abs(j.Duration-1)<0.1,"CPU scaler output mismatch: "+st.Key);
+                  }
+                  var scaleBad=new Pipeline();var sb0=scaleBad.Add("source",0,0);var sb1=scaleBad.Add("scale",0,0,"height","144");
+                  var sb2=scaleBad.Add("scale",0,0,"type",(Scaling.Types.FindIndex(x=>x.Key=="nearest")+1).ToString());
+                  scaleBad.Link(sb0,sb1);scaleBad.Link(sb1,sb2);Output(scaleBad,sb2," (bad scale)");
+                  Reject(()=>Plan(scaleBad,input,dir),"factor scale after geometry change");
+                  sb1.Bypass=true;sb2.P["type"]="1";
+                  Reject(()=>Plan(scaleBad,input,dir),"unverified Vulkan route");
+                  Console.WriteLine("PASS: nine conventional CPU scalers, actual size/pixel format/audio/duration, geometry and GPU gates");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
