@@ -31,6 +31,7 @@ namespace FFmpegForge
     public sealed class PipelineCache
     {
         public string Path, Arguments;
+        public bool Persistent;
         public string QtgmcOrder,QtgmcMode;
         public int NodeId,QtgmcRate,QtgmcFrames;
     }
@@ -357,7 +358,16 @@ namespace FFmpegForge
                 string args="-protocol_whitelist file -f matroska -i "+Fx.Q(i.Path)+" -map 0:v:0 -map 0:a:0? -sn -dn";
                 if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                 args+=" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a copy -map_metadata 0 -map_chapters -1";
-                r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id};
+                bool persistent=n.Bool("reuse",false);
+                if(persistent){
+                    // Only deterministic inline filters without external resources.
+                    // A LUT/script may change independently of the graph text.
+                    Require(r.V.SelectMany(x=>x.Split(',')).All(x=>Regex.IsMatch(x,@"\A(?:hflip|vflip|null|negate|eq|hqdn3d|cas|median|unsharp|scale)(?:=[a-zA-Z0-9_+.:=\-]+)?\z")),
+                        "Persistent cache requires deterministic inline filters without external LUTs, scripts or complex graphs.");
+                    AdvancedRecovery.RequireLocalResource(i.Path);
+                    AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);
+                }
+                r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id,Persistent=persistent};
                 r.V.Clear();r.A.Clear();
             }
             void QtgmcStage(Route r,PNode n)
@@ -1041,8 +1051,20 @@ namespace FFmpegForge
                     string ce;
                     if(log!=null)log("Caching node "+p.Cache.NodeId+" (once for this run).");
                     Cancel(cancel);
-                    int cc;
-                    if(p.Cache.QtgmcRate>0){
+                    string persistentKey=null;bool restored=false;
+                    if(p.Cache.Persistent){
+                        persistentKey=CacheStore.PipelineKey(p.Source,Runner.FFmpeg,p.Cache.Arguments,cancel);
+                        restored=CacheStore.RestorePipeline(persistentKey,p.Cache.Path,log,cancel);
+                        if(restored){
+                            try{VerifyCache(p,cancel);}
+                            catch(OperationCanceledException){throw;}
+                            catch(Exception ex){File.Delete(p.Cache.Path);restored=false;if(log!=null)log("Persistent cache verification failed: "+ex.Message);}
+                        }
+                        if(log!=null)log(restored?"Persistent Pipeline cache hit (verified).":"Persistent Pipeline cache miss; rendering.");
+                    }
+                    int cc=0;ce=null;
+                    if(restored){}
+                    else if(p.Cache.QtgmcRate>0){
                         Require(Qtgmc.Ready,"QTGMC installation no longer available.");
                         string python=AdvancedRecovery.RequireLocalResource(Qtgmc.Python);
                         // Use the shipped script from the assembly in the managed
@@ -1061,6 +1083,13 @@ namespace FFmpegForge
                     Require(cc==0&&File.Exists(p.Cache.Path)&&new FileInfo(p.Cache.Path).Length>0,"Cache encoding failed ("+cc+"): "+ce);
                     VerifyCache(p,cancel);
                     source.Refresh();Require(source.Exists&&source.Length==p.InputSize&&source.LastWriteTimeUtc==p.InputWriteTime,"Source changed while caching.");
+                    if(persistentKey!=null){
+                        Require(persistentKey==CacheStore.PipelineKey(p.Source,Runner.FFmpeg,p.Cache.Arguments,cancel),"Persistent cache source or encoder changed.");
+                        if(!restored){
+                            CacheStore.PublishPipeline(persistentKey,p.Cache.Path,cancel);
+                            if(log!=null)log("Persistent Pipeline cache saved.");
+                        }
+                    }
                     ready.Add(p.Cache);
                     if(log!=null)log("Cache verified: node "+p.Cache.NodeId+".");
                 } else if(p.Cache!=null&&log!=null)log("Reusing cache node "+p.Cache.NodeId+".");

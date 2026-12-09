@@ -203,7 +203,7 @@ namespace FFmpegForge
                 cond.Add(TParam.Pick("prop", "Property", 4, Props)).Add(TParam.Pick("op", "Test", 4, Ops)).Add(TParam.Text("value", "Value", "1"));
                 var join = T("join", "Join branches", "Input & logic", CLog, "Continues with whichever input is active (after a condition: 'yes' branch or 'no' branch).");
                 join.Inputs = 2;
-                T("cache", "Cache point", "Input & logic", CIn, "Writes a verified lossless intermediate once for this run; downstream outputs share it. Limited SDR CFR MKV route; no cross-run cache yet.").Engine = true;
+                T("cache", "Cache point", "Input & logic", CIn, "Writes a verified lossless intermediate; downstream outputs share it. Optional cross-run reuse hashes the source, FFmpeg and filter chain. Limited SDR CFR MKV route.").Add(TParam.Bool("reuse", "Reuse across runs")).Engine = true;
                 // FFmpeg (merged into one pass)
                 T("ffmpeg", "FFmpeg filters (video)", "FFmpeg", CFf, "Allowlisted local numeric filters only. SDR: eq, hflip, vflip, negate, null, hqdn3d, unsharp, median; native 10-bit excludes eq/negate. Example: hqdn3d=luma_spatial=3,unsharp=lx=5:ly=5:la=0.5.").Add(TParam.Text("chain", "Filter chain", "eq=contrast=1.05:saturation=1.1"));
                 T("ffaudio", "FFmpeg filters (audio)", "FFmpeg", CFf, "Allowlisted local numeric filters only: highpass, lowpass, volume, anull. Example: highpass=f=80,volume=volume=0.8.").Add(TParam.Text("chain", "Filter chain", "highpass=f=80"));

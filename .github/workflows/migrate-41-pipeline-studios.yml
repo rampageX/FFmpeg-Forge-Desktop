@@ -617,6 +617,24 @@ jobs:
                   PipelineExec.Execute(applan,null,Console.WriteLine,()=>false);
                   string acmeta=Fx.Probe("-select_streams v:0 -show_entries stream=width,height -of default=nw=1 "+Fx.Q(applan[0].Destination));
                   Check(acmeta.Contains("width=320")&&acmeta.Contains("height=160"),"Actual crop output dimensions incorrect");
+                  var persist=new Pipeline();var prs=persist.Add("source",0,0);var prf=persist.Add("ffmpeg",0,0,"chain","hflip");persist.Link(prs,prf);
+                  var prc=persist.Add("cache",0,0,"reuse","1");persist.Link(prf,prc);var pro1=Output(persist,prc," (persistent first)");
+                  var prlogs=new List<string>();Action<string> prlog=x=>{lock(prlogs)prlogs.Add(x);Console.WriteLine(x);};
+                  var prp=Plan(persist,input,dir);Check(prp[0].Cache.Persistent,"Persistent option not planned");
+                  PipelineExec.Execute(prp,null,prlog,()=>false);
+                  Check(prlogs.Any(x=>x.Contains("cache miss"))&&prlogs.Any(x=>x.Contains("cache saved"))&&!File.Exists(prp[0].Cache.Path),"Persistent cache first render");
+                  pro1.P["suffix"]=" (persistent second)";var pr2=Plan(persist,input,dir);prlogs.Clear();
+                  PipelineExec.Execute(pr2,null,prlog,()=>false);
+                  Check(prlogs.Any(x=>x.Contains("cache hit"))&&!File.Exists(pr2[0].Cache.Path),"Persistent cache second run");
+                  string prhasharg="-map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p -f hash -hash sha256 -";
+                  Check(Fx.Capture("-loglevel error -i "+Fx.Q(prp[0].Destination)+" "+prhasharg).Trim()==Fx.Capture("-loglevel error -i "+Fx.Q(pr2[0].Destination)+" "+prhasharg).Trim(),"Persistent cache sample mismatch");
+                  var prfiles=Directory.GetFiles(CacheStore.TempDir("pipeline-reuse"),"*.mkv");Check(prfiles.Length==1,"Expected one persistent entry");
+                  using(var prstream=new FileStream(prfiles[0],FileMode.Open,FileAccess.Write)){prstream.SetLength(32);}
+                  pro1.P["suffix"]=" (persistent repaired)";var pr3=Plan(persist,input,dir);prlogs.Clear();PipelineExec.Execute(pr3,null,prlog,()=>false);
+                  Check(prlogs.Any(x=>x.Contains("cache rejected"))&&prlogs.Any(x=>x.Contains("cache saved")),"Corrupt persistent cache was not rebuilt");
+                  prf.P["chain"]="vflip";pro1.P["suffix"]=" (persistent different graph)";var pr4=Plan(persist,input,dir);prlogs.Clear();PipelineExec.Execute(pr4,null,prlog,()=>false);
+                  Check(prlogs.Any(x=>x.Contains("cache miss"))&&Directory.GetFiles(CacheStore.TempDir("pipeline-reuse"),"*.mkv").Length==2,"Changed graph did not invalidate persistent cache");
+                  Console.WriteLine("PASS: persistent Pipeline cache miss/hit, sample equality, corruption recovery, changed graph invalidation and leased storage");
                   Console.WriteLine("PASS: Pipeline regressions, cache, actual LUT 0/50/100 percent pixel midpoint, chained LUTs, actual full-scan crop and no-crop output");
               }
           }

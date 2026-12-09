@@ -66,6 +66,108 @@ namespace FFmpegForge
             string path=Path.Combine(folder,category);NoLink(path);Directory.CreateDirectory(path);NoLink(path);return path;
         }
         public void Dispose(){if(lease!=null){lease.Dispose();lease=null;}}
+
+        // Opt-in cross-run Pipeline reuse. Only the application's own managed
+        // sessions participate; a foreign live session is never read or changed.
+        internal static string PipelineHash(string path,Func<bool> cancel){
+            NoLink(path);
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var h=System.Security.Cryptography.SHA256.Create()){
+                byte[] buffer=new byte[1048576];int n;
+                while((n=f.Read(buffer,0,buffer.Length))>0){
+                    if(cancel!=null&&cancel())throw new OperationCanceledException();
+                    h.TransformBlock(buffer,0,n,buffer,0);
+                }
+                h.TransformFinalBlock(new byte[0],0,0);
+                return BitConverter.ToString(h.Hash).Replace("-","").ToLowerInvariant();
+            }
+        }
+        internal static string PipelineKey(string source,string engine,string arguments,Func<bool> cancel){
+            string identity="forge-pipeline-reuse-v1\n"+PipelineHash(source,cancel)+"\n"+PipelineHash(engine,cancel)+"\n"+arguments;
+            using(var h=System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(h.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity))).Replace("-","").ToLowerInvariant();
+        }
+        static bool PipelineKeyValid(string key){return Regex.IsMatch(key??"",@"\A[0-9a-f]{64}\z");}
+        static void PipelineCopy(string source,string target,Func<bool> cancel){
+            NoLink(source);NoLink(target);
+            using(var a=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var b=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                var buffer=new byte[1048576];int n;
+                while((n=a.Read(buffer,0,buffer.Length))>0){
+                    if(cancel!=null&&cancel())throw new OperationCanceledException();
+                    b.Write(buffer,0,n);
+                }
+                b.Flush();
+            }
+        }
+        static bool RestorePipelineEntry(string folder,string key,string target,Action<string> log,Func<bool> cancel){
+            string dir=Path.Combine(folder,"pipeline-reuse"),media=Path.Combine(dir,key+".mkv"),manifest=Path.Combine(dir,key+".sha256");
+            if(!File.Exists(media)||!File.Exists(manifest))return false;
+            try{
+                NoLink(dir);NoLink(media);NoLink(manifest);
+                Need(new FileInfo(manifest).Length==65,"Invalid Pipeline cache manifest length.");
+                string hash=File.ReadAllText(manifest).Trim();
+                Need(PipelineKeyValid(hash),"Invalid Pipeline cache digest.");
+                PipelineCopy(media,target,cancel);
+                Need(PipelineHash(target,cancel)==hash,"Pipeline cache digest mismatch.");
+                return true;
+            }catch(OperationCanceledException){if(File.Exists(target))File.Delete(target);throw;}
+            catch(Exception ex){
+                if(File.Exists(target))File.Delete(target);
+                if(log!=null)log("Persistent cache rejected: "+ex.Message);
+                return false;
+            }
+        }
+        internal static bool RestorePipeline(string key,string target,Action<string> log,Func<bool> cancel){
+            Need(PipelineKeyValid(key)&&!File.Exists(target),"Invalid Pipeline cache restore target.");
+            lock(currentSync){
+                EnsureCurrent();
+                if(RestorePipelineEntry(current.folder,key,target,log,cancel))return true;
+                string root=current.root;
+                // The root gate protects against automatic cleanup; the inactive
+                // session lease protects the individual copy. Never borrow its path.
+                using(Gate(root)){
+                    foreach(var d in new DirectoryInfo(root).EnumerateDirectories().OrderByDescending(x=>x.LastWriteTimeUtc)){
+                        if(cancel!=null&&cancel())throw new OperationCanceledException();
+                        if(!Key(d.Name)||d.Name==current.key)continue;
+                        try{
+                            NoLink(d.FullName);
+                            using(var held=TryLease(root,d.Name)){
+                                if(held==null)continue;
+                                VerifyMarker(d.FullName,d.Name);
+                                if(RestorePipelineEntry(d.FullName,key,target,log,cancel))return true;
+                            }
+                        }catch(OperationCanceledException){throw;}
+                        catch(Exception ex){if(log!=null)log("Persistent cache session ignored: "+ex.Message);}
+                    }
+                }
+                return false;
+            }
+        }
+        internal static void PublishPipeline(string key,string source,Func<bool> cancel){
+            Need(PipelineKeyValid(key),"Invalid Pipeline cache key.");
+            lock(currentSync){
+                EnsureCurrent();
+                string dir=current.DirectoryFor("pipeline-reuse");
+                string media=Path.Combine(dir,key+".mkv"),manifest=Path.Combine(dir,key+".sha256");
+                NoLink(media);NoLink(manifest);
+                string temporary=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+                string metadata=temporary+".sha256";
+                try{
+                    PipelineCopy(source,temporary,cancel);
+                    string hash=PipelineHash(temporary,cancel);
+                    using(var file=new FileStream(metadata,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    using(var writer=new StreamWriter(file,new System.Text.UTF8Encoding(false)))writer.Write(hash+"\n");
+                    if(File.Exists(manifest))File.Delete(manifest);
+                    if(File.Exists(media))File.Delete(media);
+                    File.Move(temporary,media);File.Move(metadata,manifest);
+                }finally{
+                    if(File.Exists(temporary))File.Delete(temporary);
+                    if(File.Exists(metadata))File.Delete(metadata);
+                }
+            }
+        }
+
         public sealed class Entry{
             public string Key,Path,Status;
             public bool Active,Safe;
