@@ -116,10 +116,11 @@ namespace FFmpegForge
             b("Add common tags", () => { foreach (var k in new[] { "title", "artist", "album", "date", "genre", "comment", "description", "copyright", "encoded_by" }) if (!Rows().Any(r => r.Stream < 0 && r.Key == k)) grid.Rows.Add("file", k, ""); });
             b("Set language of all audio…", () => SetLang("audio"));
             b("Set language of all subtitles…", () => SetLang("subtitle"));
+            b("Strip text tags into copy…", () => StripText());
             var save = new FlatBtn("Write into a copy") { Width = Theme.S(216), Height = Theme.S(38), Primary = true, Margin = new Padding(0, Theme.S(12), 0, 0) };
             save.Click += (s, e) => { if (!Busy) Guard(Write); }; side.Controls.Add(save);
             var stop = new FlatBtn("Cancel write") { Width = save.Width, Height = Theme.S(32), Enabled = false }; stop.Click += (s,e) => CancelWrite(); side.Controls.Add(stop); BindEditor(grid, top, save, stop);
-            side.Controls.Add(new Label { Text = "Common file tags and track title/language. Set disposition:default and disposition:forced to 0 or 1; deleting those rows leaves flags unchanged. Writes a verified MKV copy.", Width = Theme.S(216), Height = Theme.S(160), ForeColor = Theme.Muted });
+            side.Controls.Add(new Label { Text = "Common tags and track title/language; default/forced flags. Strip text tags keeps playback metadata, chapters and attachments. Not a complete privacy scrub. Writes a verified MKV copy.", Width = Theme.S(216), Height = Theme.S(160), ForeColor = Theme.Muted });
             logBox = new TextBox { Dock = DockStyle.Bottom, Height = Theme.S(90), Multiline = true, ReadOnly = true, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             Controls.Add(grid); Controls.Add(side); Controls.Add(logBox); Controls.Add(top);
             if (file != null) Shown += (s, e) => Guard(() => LoadFile(file));
@@ -153,6 +154,13 @@ namespace FFmpegForge
             return r;
         }
 
+        void StripText()
+        {
+            if(path==null)throw new InvalidOperationException("Choose an MKV source.");
+            if(MessageBox.Show(this,"Write a new MKV with file and track descriptive text tags removed?\nLanguage, playback tags, chapter titles, attachments, and encoded media are kept. Unsaved grid edits are not applied. This is not a complete privacy scrub.","Strip text tags",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            var source=path;var output=Fx.OutPath(source,"text tags stripped",".mkv");
+            StartWrite((log,cancel)=>VerifiedMkv.StripTextTags(source,output,log,cancel));
+        }
         void SetLang(string kind)
         {
             if(path==null)throw new InvalidOperationException("Choose an MKV source.");

@@ -84,6 +84,28 @@ namespace FFmpegForge
             return result;
         }
         static bool Generated(string k){return k.Equals("encoder",StringComparison.OrdinalIgnoreCase)||k.Equals("duration",StringComparison.OrdinalIgnoreCase);}
+        // Do not remove playback-relevant track metadata, attachment file
+        // names/types, chapter data or codec-side metadata. This is not a
+        // privacy scrub of the encoded media.
+        static readonly HashSet<string> PlaybackTags=new HashSet<string>(new[]{"language","filename","mimetype","stereo_mode","alpha_mode","rotate","rotation","projection","handler_name","codec_name","codec_id","timecode","display_matrix","field_order","color_range","color_space","color_transfer","color_primaries","sample_aspect_ratio"},StringComparer.OrdinalIgnoreCase);
+        static bool SafeTagName(string key){return !String.IsNullOrEmpty(key)&&Regex.IsMatch(key,@"\A[A-Za-z0-9_][A-Za-z0-9_. -]{0,127}\z");}
+        static bool StripTextKey(int index,string key){return !Generated(key)&&!PlaybackTags.Contains(key);}
+        static List<Tag> TextRemovals(object inv){
+            var edits=new List<Tag>();
+            foreach(var kv in Tags(Get(inv,"format")).Where(x=>StripTextKey(-1,x.Key))){
+                Need(SafeTagName(kv.Key),"Unsupported metadata key for stripping: "+kv.Key);
+                edits.Add(new Tag{Stream=-1,Key=kv.Key,Value=""});
+            }
+            foreach(var stream in Arr(inv,"streams")){
+                if(S(stream,"codec_type")=="attachment")continue;
+                int index=(int)MiniJson.Num(stream,"index",-1);
+                foreach(var kv in Tags(stream).Where(x=>StripTextKey(index,x.Key))){
+                    Need(SafeTagName(kv.Key),"Unsupported metadata key for stripping: "+kv.Key);
+                    edits.Add(new Tag{Stream=index,Key=kv.Key,Value=""});
+                }
+            }
+            Need(edits.Count<=1000,"Too many text tags for this route.");return edits;
+        }
         static Dictionary<string,string> Tags(object o)
         {
             var r=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -254,6 +276,12 @@ namespace FFmpegForge
         public static string WriteTags(string input,List<Tag> edits,string output,Action<string> log,Func<bool> cancel)
         {
             return Write(input,output,null,edits,log,cancel);
+        }
+        public static string StripTextTags(string input,string output,Action<string> log,Func<bool> cancel)
+        {
+            CheckPath(input);
+            using(var locked=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read))
+                return Write(input,output,null,new List<Tag>(),log,cancel,false,false,true);
         }
         static object DvRecord(object stream){
             var list=Arr(stream,"side_data_list");
@@ -445,7 +473,7 @@ namespace FFmpegForge
         public static string RemoveDolbyVision81(string input,string output,Action<string> log,Func<bool> cancel){
             return Write(input,output,null,new List<Tag>(),log,cancel,true);
         }
-        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false,bool stripHdr=false)
+        static string Write(string input,string output,List<Chapter> chapters,List<Tag> edits,Action<string> log,Func<bool> cancel,bool stripDv=false,bool stripHdr=false,bool stripText=false)
         {
             CheckPath(input);input=AdvancedRecovery.RequireLocalResource(input);output=Path.GetFullPath(output);
             string directory=LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(output),false);
@@ -456,6 +484,7 @@ namespace FFmpegForge
             Toolkit.CheckCancel(cancel);var before=Probe(input);
             double duration=MiniJson.Num(Get(before,"format"),"duration",0);
             var streams=Arr(before,"streams");var oldChapters=Toolkit.ReadChapters(input);
+            if(stripText){Need(edits.Count==0&&chapters==null&&!stripDv&&!stripHdr,"Invalid mixed metadata operation.");edits=TextRemovals(before);if(log!=null)log("Removing "+edits.Count+" container text tags; retaining playback tags, chapters, attachment metadata and codec payload.");}
             int changedVideo=stripDv?DvVideo(before):stripHdr?HdrVideo(before):-1;
             if(stripHdr){Need(changedVideo>=0,"Invalid HDR10+ video stream.");VerifyHdrFrames(input,true,cancel);}
             if(stripDv)Need(changedVideo>=0&&Fx.Capture("-h bsf=dovi_rpu",20000).Contains("strip"),"FFmpeg dovi_rpu strip filter unavailable.");
@@ -469,7 +498,7 @@ namespace FFmpegForge
                     Need(t.Value=="0"||t.Value=="1","Disposition values must be 0 or 1.");
                     continue;
                 }
-                Need(Mutable(t.Stream,t.Key),"Invalid editable tag: "+t.Key);
+                Need(Mutable(t.Stream,t.Key)||stripText&&t.Value==""&&SafeTagName(t.Key)&&StripTextKey(t.Stream,t.Key),"Invalid editable tag: "+t.Key);
                 Need(t.Value!=null&&t.Value.Length<=4096&&t.Value.IndexOf('\0')<0,"Invalid tag value.");
                 if(t.Stream>=0)Need(S(streams[t.Stream],"codec_type")!="attachment","Attachment tags cannot be edited.");
                 if(t.Key.Equals("language",StringComparison.OrdinalIgnoreCase)&&t.Value!="")Need(Regex.IsMatch(t.Value,@"^[A-Za-z]{3}$"),"Use a three-letter language code.");
@@ -496,6 +525,14 @@ namespace FFmpegForge
                 string error;int code=Fx.Run(args+" "+Fx.Q(temp),duration,null,log,cancel,out error);
                 Toolkit.CheckCancel(cancel);Need(code==0&&File.Exists(temp),"Remux failed: "+error);
                 var after=Probe(temp);EqualStreams(before,after,edits,stripDv?changedVideo:-1);
+                if(stripText){
+                    var outputStreams=Arr(after,"streams");
+                    for(int i=0;i<streams.Count;i++){
+                        foreach(string k in new[]{"sample_aspect_ratio","profile","level","codec_tag","codec_tag_string","bits_per_raw_sample"})Need(S(streams[i],k)==S(outputStreams[i],k),"Playback property changed: "+k);
+                        Need(MiniJson.Write(Get(streams[i],"side_data_list"),false)==MiniJson.Write(Get(outputStreams[i],"side_data_list"),false),"Stream side data changed during text metadata removal.");
+                    }
+                    Need(TextRemovals(after).Count==0,"Removable container text metadata remains.");
+                }
                 if(stripHdr){
                     var copied=PacketHashes(temp,cancel);
                     Need(originalFull.Count==copied.Count&&originalFull.All(x=>copied.ContainsKey(x.Key)&&copied[x.Key]==x.Value),"Stream copy changed original packets; HDR10+ rewrite refused.");
