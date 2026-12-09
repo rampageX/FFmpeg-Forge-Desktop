@@ -305,7 +305,8 @@ namespace FFmpegForge
             if(j.IsHdr || j.Is10Bit || j.PixFmt!="yuv420p") throw new InvalidOperationException("This visual analysis is currently calibrated for SDR 8-bit yuv420p.");
             return j;
         }
-        public static List<TTool> All(bool includePluginApply=false)
+        public static List<TTool> All(){return All(false);}
+        public static List<TTool> All(bool includePluginApply)
         {
             var l=new List<TTool>();
             const string C="Analyse";
