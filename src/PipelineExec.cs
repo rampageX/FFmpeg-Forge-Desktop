@@ -20,7 +20,8 @@ namespace FFmpegForge
     public sealed class PipelineCache
     {
         public string Path, Arguments;
-        public int NodeId;
+        public string QtgmcOrder,QtgmcMode;
+        public int NodeId,QtgmcRate,QtgmcFrames;
     }
 
     // The first executable slice is deliberately bounded: local SDR 8-bit, one video
@@ -28,7 +29,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
@@ -247,6 +248,26 @@ namespace FFmpegForge
                 r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id};
                 r.V.Clear();r.A.Clear();
             }
+            void QtgmcStage(Route r,PNode n)
+            {
+                Require(Qtgmc.Ready,"QTGMC is not installed. Use the existing local QTGMC installation entry point; no fallback.");
+                Require(r.V.Count==0&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&i.Interlaced&&i.Sar=="1:1"&&i.W>=32&&i.H>=32&&i.W%2==0&&i.H%2==0&&i.W<=1920&&i.H<=1080,
+                    "QTGMC requires interlaced square-pixel video up to 1080p as the first processing node.");
+                Require(i.Demuxer=="matroska"&&i.TimeBase=="1/1000"&&i.Fps==25&&i.Range=="tv"&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709",
+                    "QTGMC requires tagged limited-range Rec.709 25 fps MKV.");
+                Require(i.Channels==0||(i.AudioTimeBase=="1/1000"&&(i.AudioCodec=="pcm_s16le"||i.AudioCodec=="flac")),"QTGMC audio requires PCM16 or FLAC with millisecond timestamps.");
+                Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&duration<=720,"QTGMC requires the full source, at most 720 seconds.");
+                AdvancedRecovery.RequireLocalResource(i.Path);
+                AdvancedRecovery.RequireLocalResource(Qtgmc.Python);
+                Cancel(cancel);
+                int count=VideoTimes(i.Path,i.Fps).Split(',').Length;
+                Require(count>=4&&count<=18000&&Math.Abs(count/i.Fps-duration)<=0.0011,"QTGMC requires exact complete CFR input.");
+                int order=n.Int("order",0);bool same=n.Int("mode",0)==1;
+                string parity=order==1?"tff":order==2?"bff":i.Field=="tt"||i.Field=="tb"?"tff":"bff";
+                r.Cache=new PipelineCache{NodeId=n.Id,Path=Path.Combine(CacheStore.TempDir("pipeline-cache"),".forge-qtgmc-"+Guid.NewGuid().ToString("N")+".mkv"),QtgmcOrder=parity,QtgmcMode=same?"same":"bob",QtgmcRate=same?25:50,QtgmcFrames=count*(same?1:2)};
+                r.Deinterlaced=true;r.TimingChanged=true;
+                r.MotionRate=r.Cache.QtgmcRate;r.MotionFrames=r.Cache.QtgmcFrames;
+            }
             void Motion(Route r,PNode n)
             {
                 double target=n.Num("fps",60);
@@ -322,6 +343,7 @@ namespace FFmpegForge
                             case "sharpen":r.V.Add("cas=strength="+J(n.Num("str",0.4)));break;
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
                             case "cache":Cache(r,n);break;
+                            case "qtgmc":QtgmcStage(r,n);break;
                             case "autocrop":AutoCrop(r);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
@@ -462,6 +484,12 @@ namespace FFmpegForge
         static void VerifyCache(PipelineOutput p,Func<bool> cancel)
         {
             var a=Inspect(p.Source);var b=Inspect(p.Cache.Path);
+            if(p.Cache.QtgmcRate>0){
+                Require(b.Codec=="ffv1"&&b.Field=="progressive"&&b.Fps==p.Cache.QtgmcRate&&b.W==a.W&&b.H==a.H&&b.Sar==a.Sar&&b.Matrix==a.Matrix&&b.Primaries==a.Primaries&&b.Transfer==a.Transfer&&b.Range==a.Range&&b.Channels==a.Channels&&b.Rate==a.Rate&&b.AudioCodec==a.AudioCodec&&b.AudioTimeBase==a.AudioTimeBase,"QTGMC intermediate format changed.");
+                VerifyMotion(p,p.Cache.Path,cancel);
+                if(a.Channels>0){string hash=AudioFingerprint(p.Source);Require(!string.IsNullOrWhiteSpace(hash)&&hash==AudioFingerprint(p.Cache.Path),"QTGMC intermediate audio packet data or timestamps changed.");}
+                Cancel(cancel);return;
+            }
             Require(b.Codec=="ffv1"&&b.TimeBase==a.TimeBase&&b.Field=="progressive"&&b.Fps==a.Fps&&
                 b.Matrix==a.Matrix&&b.Primaries==a.Primaries&&b.Transfer==a.Transfer&&b.Range==a.Range&&
                 b.Channels==a.Channels&&b.Rate==a.Rate&&b.AudioCodec==a.AudioCodec&&b.AudioTimeBase==a.AudioTimeBase,
@@ -505,7 +533,22 @@ namespace FFmpegForge
                     string ce;
                     if(log!=null)log("Caching node "+p.Cache.NodeId+" (once for this run).");
                     Cancel(cancel);
-                    int cc=Fx.Run(p.Cache.Arguments+" "+Fx.Q(p.Cache.Path),p.Duration,null,log,cancel,out ce);
+                    int cc;
+                    if(p.Cache.QtgmcRate>0){
+                        Require(Qtgmc.Ready,"QTGMC installation no longer available.");
+                        string python=AdvancedRecovery.RequireLocalResource(Qtgmc.Python);
+                        // Use the shipped script from the assembly in the managed
+                        // cache, not a mutable external script in the install folder.
+                        string script=Path.Combine(Path.GetDirectoryName(p.Cache.Path),".forge-qtgmc-"+Guid.NewGuid().ToString("N")+".py");
+                        owned.Add(script);
+                        using(var resource=typeof(Qtgmc).Assembly.GetManifestResourceStream("forge_qtgmc.py"))
+                        using(var file=new FileStream(script,FileMode.CreateNew,FileAccess.Write,FileShare.None)){Require(resource!=null,"Missing QTGMC script.");resource.CopyTo(file);}
+                        var driver=new Rtx.DriverPlan{NoHelper=true,DecExe=python,DecName="QTGMC",Expected=p.Duration,
+                            DecArgs="-I -u "+Fx.Q(script)+" -strict-local -src "+Fx.Q(AdvancedRecovery.RequireLocalResource(p.Source))+" -mode "+p.Cache.QtgmcMode+" -order "+p.Cache.QtgmcOrder+" -threads 2",
+                            DecEnv=new Dictionary<string,string>{{"PYTHONIOENCODING","utf-8"},{"__CWD",Qtgmc.Root}},
+                            EncArgs="-hide_banner -nostdin -n -loglevel warning -progress pipe:1 -nostats -thread_queue_size 64 -f yuv4mpegpipe -i - -protocol_whitelist file -f matroska -i "+Fx.Q(p.Source)+" -map 0:v:0 -map 1:a:0? -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a copy -map_chapters -1 "+Fx.Q(p.Cache.Path)};
+                        cc=Rtx.RunDriver(driver,x=>{},log??(x=>{}),cancel??(()=>false),out ce);
+                    }else cc=Fx.Run(p.Cache.Arguments+" "+Fx.Q(p.Cache.Path),p.Duration,null,log,cancel,out ce);
                     Cancel(cancel);
                     Require(cc==0&&File.Exists(p.Cache.Path)&&new FileInfo(p.Cache.Path).Length>0,"Cache encoding failed ("+cc+"): "+ce);
                     VerifyCache(p,cancel);
