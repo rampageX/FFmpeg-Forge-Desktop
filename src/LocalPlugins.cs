@@ -34,10 +34,10 @@ namespace FFmpegForge
             return p;
         }
         public static string OpenFolder(string root){return Folder(root,true);}
-        static string ReadText(string p){
+        static string ReadText(string p,int limit=Limit){
             AdvancedRecovery.RequireLocalResource(p);
             using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                Need(f.Length<=Limit,"Plugin manifest exceeds size limit.");
+                Need(f.Length<=limit,"Plugin data exceeds size limit.");
                 using(var rd=new StreamReader(f,new UTF8Encoding(false,true),true))return rd.ReadToEnd();
             }
         }
@@ -148,7 +148,7 @@ namespace FFmpegForge
         public static LocalPlugin Read(string dir){
             dir=Folder(dir,false);
             string manifest=ReadText(Path.Combine(dir,"plugin.ini")),preset=Path.Combine(dir,"preset.forgepreset");
-            var p=ParsePackage(manifest,File.Exists(preset)?ReadText(preset):null);p.Directory=dir;
+            var p=ParsePackage(manifest,File.Exists(preset)?ReadText(preset,262144):null);p.Directory=dir;
             string flag=Path.Combine(dir,"enabled");
             p.Enabled=File.Exists(flag)&&ReadText(flag)=="forge-local-plugin-1\n";
             if(p.Type=="preset")p.Preset.Path=Path.Combine(dir,"plugin.ini");
@@ -216,6 +216,7 @@ namespace FFmpegForge
         }
         static LocalPlugin ParsePackage(string manifest,string presetText){
             // Upstream preset plugins keep the settings in the manifest.
+            manifest=manifest.Replace("\r","");
             int split=manifest.IndexOf("\n[settings]",StringComparison.Ordinal);
             if(split>=0){
                 Need(presetText==null,"Ambiguous preset plugin data.");
@@ -234,7 +235,7 @@ namespace FFmpegForge
             AdvancedRecovery.RequireLocalResource(manifest);
             Need(Path.GetFileName(manifest)=="plugin.ini","Select plugin.ini.");
             string text=ReadText(manifest),preset=Path.Combine(Path.GetDirectoryName(manifest),"preset.forgepreset");
-            var src=ParsePackage(text,File.Exists(preset)?ReadText(preset):null);
+            var src=ParsePackage(text,File.Exists(preset)?ReadText(preset,262144):null);
             return Publish(root,text,src);
         }
         static LocalPlugin Publish(string root,string manifest,LocalPlugin src){
