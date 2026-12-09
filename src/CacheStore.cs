@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace FFmpegForge
+{
+    // Only data generated inside the new managed namespace is eligible for
+    // deletion. Each app instance owns a lease for the lifetime of its process.
+    public sealed class CacheStore : IDisposable
+    {
+        public static string Root {get{return Path.Combine(Path.GetTempPath(),"FFmpegForge-cache-v1");}}
+        static readonly Lazy<CacheStore> current=new Lazy<CacheStore>(()=>new CacheStore(Root));
+        public static string TempDir(string category){return current.Value.DirectoryFor(category);}
+        readonly string root,key,folder;
+        FileStream lease;
+        const string Magic="forge-temporary-cache-1";
+        static void Need(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+        static bool Key(string s){return Regex.IsMatch(s??"",@"\A[0-9a-f]{32}\z");}
+        static void NoLink(string path){
+            var dirs=new Stack<DirectoryInfo>();
+            for(var d=new DirectoryInfo(Path.GetDirectoryName(path));d!=null;d=d.Parent)dirs.Push(d);
+            foreach(var d in dirs){if(d.Exists)Need((d.Attributes&FileAttributes.ReparsePoint)==0,"Cache ancestor is a reparse point: "+d.FullName);}
+            try{Need((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0,"Cache path is a reparse point: "+path);}
+            catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+        }
+        static string LocalRoot(string path){
+            path=Path.GetFullPath(path);
+            Need(path.Length>=3&&Char.IsLetter(path[0])&&path[1]==':'&&path[2]=='\\'&&path.Substring(2).IndexOf(':')<0&&Path.GetPathRoot(path)!=path,"Cache root must be a local subdirectory.");
+            var drive=new DriveInfo(Path.GetPathRoot(path));
+            Need(drive.DriveType==DriveType.Fixed||drive.DriveType==DriveType.Removable||drive.DriveType==DriveType.Ram,"Unsupported cache drive.");
+            NoLink(path);return path;
+        }
+        static FileStream Gate(string root){
+            string path=Path.Combine(root,".gate");NoLink(path);
+            for(int i=0;;i++){
+                try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+                catch(IOException){if(i>=30)throw;Thread.Sleep(50);}
+            }
+        }
+        static string LockPath(string root,string key){Need(Key(key),"Invalid cache key.");return Path.Combine(root,key+".lock");}
+        static string Marker(string folder){return Path.Combine(folder,".owner");}
+        static string Stamp(string key){return Magic+"\n"+key+"\n";}
+        public CacheStore(string directory){
+            root=LocalRoot(directory);Directory.CreateDirectory(root);NoLink(root);
+            key=Guid.NewGuid().ToString("N");folder=Path.Combine(root,key);
+            using(Gate(root)){
+                string lockPath=LockPath(root,key);
+                Need(!Directory.Exists(folder)&&!File.Exists(lockPath),"Cache key collision.");
+                lease=new FileStream(lockPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+                try{
+                    Directory.CreateDirectory(folder);NoLink(folder);
+                    using(var writer=new StreamWriter(new FileStream(Marker(folder),FileMode.CreateNew,FileAccess.Write,FileShare.None)))writer.Write(Stamp(key));
+                }catch{lease.Dispose();lease=null;throw;}
+            }
+        }
+        public string SessionDirectory{get{return folder;}}
+        public string DirectoryFor(string category){
+            Need(lease!=null,"Cache lease is closed.");
+            Need(Regex.IsMatch(category??"",@"\A[a-z0-9][a-z0-9-]{0,39}\z"),"Invalid cache category.");
+            string path=Path.Combine(folder,category);NoLink(path);Directory.CreateDirectory(path);NoLink(path);return path;
+        }
+        public void Dispose(){if(lease!=null){lease.Dispose();lease=null;}}
+        public sealed class Entry{
+            public string Key,Path,Status;
+            public bool Active,Safe;
+            public long Bytes;
+            public int Files;
+            public DateTime Newest;
+        }
+        public sealed class Result{
+            public long Freed;
+            public int Removed,Skipped;
+            public long Remaining;
+            public List<string> Errors=new List<string>();
+        }
+        sealed class Tree{
+            public List<FileInfo> Files=new List<FileInfo>();
+            public List<DirectoryInfo> Folders=new List<DirectoryInfo>();
+            public long Bytes;
+            public DateTime Newest;
+        }
+        static Tree ReadTree(string path){
+            NoLink(path);var result=new Tree();
+            var stack=new Stack<DirectoryInfo>();stack.Push(new DirectoryInfo(path));
+            while(stack.Count>0){
+                var d=stack.Pop();NoLink(d.FullName);
+                Need(result.Folders.Count+result.Files.Count<200000,"Cache inventory limit exceeded.");
+                result.Folders.Add(d);if(d.LastWriteTimeUtc>result.Newest)result.Newest=d.LastWriteTimeUtc;
+                foreach(var item in d.EnumerateFileSystemInfos()){
+                    Need((item.Attributes&FileAttributes.ReparsePoint)==0,"Cache contains a reparse point: "+item.FullName);
+                    Need(result.Folders.Count+result.Files.Count+stack.Count<200000,"Cache inventory limit exceeded.");
+                    if(item is DirectoryInfo)stack.Push((DirectoryInfo)item);
+                    else{
+                        var file=(FileInfo)item;result.Files.Add(file);
+                        result.Bytes=checked(result.Bytes+file.Length);
+                        if(file.LastWriteTimeUtc>result.Newest)result.Newest=file.LastWriteTimeUtc;
+                    }
+                }
+            }
+            return result;
+        }
+        static void VerifyMarker(string folder,string key){
+            string p=Marker(folder);NoLink(p);
+            var f=new FileInfo(p);
+            Need(f.Exists&&f.Length<=128&&File.ReadAllText(p)==Stamp(key),"Unknown or invalid cache owner marker.");
+        }
+        static FileStream TryLease(string root,string key){
+            string p=LockPath(root,key);NoLink(p);
+            Need(File.Exists(p),"Missing cache lease file.");
+            try{return new FileStream(p,FileMode.Open,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException){return null;}
+        }
+        static List<Entry> InventoryLocked(string root){
+            var result=new List<Entry>();
+            foreach(var dir in new DirectoryInfo(root).EnumerateDirectories().OrderBy(d=>d.Name,StringComparer.Ordinal)){
+                if(!Key(dir.Name))continue;
+                var e=new Entry{Key=dir.Name,Path=dir.FullName,Status="Unknown"};result.Add(e);
+                try{
+                    NoLink(e.Path);
+                    using(var held=TryLease(root,e.Key)){
+                        e.Active=held==null;
+                        VerifyMarker(e.Path,e.Key);
+                        var tree=ReadTree(e.Path);
+                        e.Bytes=tree.Bytes;e.Files=tree.Files.Count-1;e.Newest=tree.Newest;
+                        e.Safe=true;e.Status=e.Active?"Active / protected":"Inactive";
+                    }
+                }catch(Exception ex){e.Safe=false;e.Status=ex.Message;}
+            }
+            return result;
+        }
+        public static List<Entry> Inventory(string directory){
+            string root=LocalRoot(directory);
+            if(!Directory.Exists(root))return new List<Entry>();
+            using(Gate(root))return InventoryLocked(root);
+        }
+        public static Result Clean(string directory,IEnumerable<string> selected,int days,long maxMiB,bool all,bool automatic){
+            Need(days>=1&&days<=365&&maxMiB>=500&&maxMiB<=2000000,"Invalid cache cleanup policy.");
+            Need(!automatic||!all,"Automatic cleanup cannot empty everything.");
+            var keys=selected==null?null:new HashSet<string>(selected,StringComparer.Ordinal);
+            Need(keys==null||keys.All(Key),"Invalid selected cache key.");
+            string root=LocalRoot(directory);var result=new Result();
+            if(!Directory.Exists(root))return result;
+            long budget=checked(maxMiB*1048576L);
+            using(Gate(root)){
+                var entries=InventoryLocked(root);
+                result.Remaining=entries.Sum(e=>e.Bytes);
+                var eligible=entries.Where(e=>keys==null||keys.Contains(e.Key)).OrderBy(e=>e.Newest).ThenBy(e=>e.Key,StringComparer.Ordinal);
+                foreach(var e in eligible){
+                    if(!e.Safe||e.Active){result.Skipped++;continue;}
+                    if(!all&&DateTime.UtcNow-e.Newest<TimeSpan.FromDays(days)&&result.Remaining<=budget)continue;
+                    if(automatic&&DateTime.UtcNow-e.Newest<TimeSpan.FromMinutes(10)){result.Skipped++;continue;}
+                    try{
+                        using(var held=TryLease(root,e.Key)){
+                            if(held==null){result.Skipped++;continue;}
+                            VerifyMarker(e.Path,e.Key);var tree=ReadTree(e.Path);
+                            // Preflight locks before deleting any part of this session.
+                            foreach(var f in tree.Files){NoLink(f.FullName);using(var check=new FileStream(f.FullName,FileMode.Open,FileAccess.Read,FileShare.None)){}}
+                            foreach(var f in tree.Files.Where(f=>f.Name!=".owner"||f.DirectoryName!=e.Path)){NoLink(f.FullName);long len=f.Length;File.Delete(f.FullName);result.Freed+=len;result.Remaining-=len;}
+                            foreach(var d in tree.Folders.OrderByDescending(d=>d.FullName.Length).Where(d=>d.FullName!=e.Path)){NoLink(d.FullName);Directory.Delete(d.FullName,false);}
+                            string marker=Marker(e.Path);long bytes=new FileInfo(marker).Length;NoLink(marker);File.Delete(marker);result.Freed+=bytes;result.Remaining-=bytes;
+                            Directory.Delete(e.Path,false);result.Removed++;
+                        }
+                        // Gate prevents a second cleaner racing lease removal.
+                        NoLink(LockPath(root,e.Key));File.Delete(LockPath(root,e.Key));
+                    }catch(Exception ex){result.Skipped++;result.Errors.Add(e.Key+": "+ex.Message);}
+                }
+            }
+            return result;
+        }
+    }
+}
