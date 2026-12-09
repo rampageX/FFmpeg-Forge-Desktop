@@ -211,7 +211,8 @@ namespace FFmpegForge
             public string DecArgs, HelperArgs, EncArgs; public double Expected; public int W, H, OW, OH;
             public string Helper, HelperName = "ForgeRTX";      // helper exe (null = ForgeRTX.exe)
             public bool NoHelper;                                // decoder → encoder directly (no middle process)
-            public bool BinaryY4m; // strict no-BOM stdin for the local QTGMC engine
+            public bool BinaryY4m; // strict no-BOM stdin for local Y4M engines
+            public bool BinaryRaw,StrictExit; // local script pipelines; no early-success or BOM
             public string DecExe, DecName = "ffmpeg";            // decoder exe (null = ffmpeg)
             public Dictionary<string, string> DecEnv;            // extra environment for the decoder
             public string Text()
@@ -436,7 +437,7 @@ namespace FFmpegForge
                     else if (l == "progress=end") onProgress(1.0);
                 };
                 enc.ErrorDataReceived += (o, e) => addErr("", e.Data);
-                if(plan.BinaryY4m){
+                if(plan.BinaryY4m||plan.BinaryRaw){
                     // .NET Framework's redirected StandardInput StreamWriter
                     // uses Console.InputEncoding and AutoFlush emits its preamble.
                     // Never allow a BOM before the binary YUV4MPEG2 header.
@@ -452,7 +453,8 @@ namespace FFmpegForge
 
                 if (!plan.NoHelper)
                 {
-                    rtx = Start(plan.Helper ?? DriverPath, plan.HelperArgs, true);
+                    if(plan.BinaryRaw){var previous=Console.InputEncoding;try{Console.InputEncoding=new UTF8Encoding(false);rtx=Start(plan.Helper??DriverPath,plan.HelperArgs,true);}finally{Console.InputEncoding=previous;}}
+                    else rtx = Start(plan.Helper ?? DriverPath, plan.HelperArgs, true);
                     rtx.ErrorDataReceived += (o, e) => addErr("", e.Data);
                     rtx.BeginErrorReadLine();
                 }
@@ -464,6 +466,8 @@ namespace FFmpegForge
                 dec.ErrorDataReceived += (o, e) => addErr(dtag, e.Data);
                 dec.BeginErrorReadLine();
 
+                int pipeFailed=0;
+                Action<Exception> pipeError=ex=>{if(plan.StrictExit){System.Threading.Interlocked.Exchange(ref pipeFailed,1);addErr("[local script pipe] ",ex.Message);}};
                 var d1 = dec; var r1 = rtx; var e1 = enc;
                 if (plan.NoHelper)
                 {
@@ -476,17 +480,17 @@ namespace FFmpegForge
                                 if(read!=9||Encoding.ASCII.GetString(magic)!="YUV4MPEG2")throw new InvalidDataException("QTGMC invalid Y4M header bytes: "+BitConverter.ToString(magic,0,read));
                                 onLog("QTGMC binary header verified.");
                                 output.Write(magic,0,magic.Length);
-                                Pump(input,output,ex=>addErr("[QTGMC pipe] ",ex.Message));
-                            }catch(Exception ex){addErr("[QTGMC pipe] ",ex.Message);try{e1.StandardInput.Close();}catch{}}
-                        }else Pump(d1.StandardOutput.BaseStream,e1.StandardInput.BaseStream,ex=>{});
+                                Pump(input,output,ex=>{addErr("[QTGMC pipe] ",ex.Message);pipeError(ex);});
+                            }catch(Exception ex){addErr("[QTGMC pipe] ",ex.Message);pipeError(ex);try{e1.StandardInput.Close();}catch{}}
+                        }else Pump(d1.StandardOutput.BaseStream,e1.StandardInput.BaseStream,pipeError);
                     }) { IsBackground = true };
                     t0.Start();
                     rtx = dec;   // the "middle" process is the decoder itself for the exit checks below
                 }
                 else
                 {
-                    var t1 = new System.Threading.Thread(() => Pump(d1.StandardOutput.BaseStream, r1.StandardInput.BaseStream, ex => { })) { IsBackground = true };
-                    var t2 = new System.Threading.Thread(() => Pump(r1.StandardOutput.BaseStream, e1.StandardInput.BaseStream, ex => { })) { IsBackground = true };
+                    var t1 = new System.Threading.Thread(() => Pump(d1.StandardOutput.BaseStream, r1.StandardInput.BaseStream, pipeError)) { IsBackground = true };
+                    var t2 = new System.Threading.Thread(() => Pump(r1.StandardOutput.BaseStream, e1.StandardInput.BaseStream, pipeError)) { IsBackground = true };
                     t1.Start(); t2.Start();
                 }
 
@@ -505,6 +509,14 @@ namespace FFmpegForge
                     }
                 }
                 enc.WaitForExit();
+                if(plan.StrictExit){
+                    bool a=dec.WaitForExit(5000),b=rtx.WaitForExit(5000);
+                    if(!a)try{dec.Kill();}catch{}
+                    if(!b)try{rtx.Kill();}catch{}
+                    if(a)dec.WaitForExit();if(b)rtx.WaitForExit();
+                    int strictCode=enc.ExitCode==0&&a&&b&&dec.ExitCode==0&&rtx.ExitCode==0&&pipeFailed==0?0:1;
+                    lock(errs)lastErrors=String.Join(Environment.NewLine,errs.ToArray());return strictCode;
+                }
                 // decoder → encoder only: a decoder that was still writing when the encoder stopped (-shortest, end of trim)
                 // fails with a broken pipe — that is normal. A decoder that failed before the encoder finished is an error.
                 bool decFirst = dec.HasExited;

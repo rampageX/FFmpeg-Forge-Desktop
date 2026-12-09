@@ -33,6 +33,8 @@ namespace FFmpegForge
         public string Path, Arguments;
         public bool Persistent;
         public string QtgmcOrder,QtgmcMode;
+        public string ScriptKind,ScriptCode,ScriptParams,ScriptPython;
+        public int ScriptRate,ScriptFrames,ScriptWidth,ScriptHeight;
         public int NodeId,QtgmcRate,QtgmcFrames;
     }
 
@@ -41,7 +43,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","python","vapoursynth","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         sealed class ProProfile
@@ -390,6 +392,27 @@ namespace FFmpegForge
                 r.Deinterlaced=true;r.TimingChanged=true;
                 r.MotionRate=r.Cache.QtgmcRate;r.MotionFrames=r.Cache.QtgmcFrames;
             }
+
+            void ScriptStage(Route r,PNode n)
+            {
+                Require(!i.Deep&&!i.AudioOnly&&r.V.Count==0&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&i.Field=="progressive"&&i.Sar=="1:1"&&i.W>=32&&i.H>=32&&i.W%2==0&&i.H%2==0&&i.W<=1920&&i.H<=1080,
+                    "Local scripts require tagged progressive SDR 8-bit square-pixel video up to 1080p as the first processing node.");
+                Require(i.Demuxer=="matroska"&&i.TimeBase=="1/1000"&&(i.Fps==25||i.Fps==50)&&i.Range=="tv"&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709",
+                    "Local scripts require limited-range Rec.709 25/50 fps MKV.");
+                Require(i.Channels==0||(i.AudioTimeBase=="1/1000"&&(i.AudioCodec=="pcm_s16le"||i.AudioCodec=="flac")),"Script audio requires PCM16 or FLAC with millisecond timestamps.");
+                Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&duration<=720,"Local scripts require the full source, up to 720 seconds.");
+                AdvancedRecovery.RequireLocalResource(i.Path);
+                string runtime=LocalPipelineScript.Runtime(n.Type,n.Get("runtime"));
+                string code=n.Get("code");
+                Require(!String.IsNullOrWhiteSpace(code)&&code.Length<=65536&&code.IndexOf('\0')<0,"Missing or invalid local script.");
+                string parameters=n.Type=="python"?LocalPipelineScript.Parameters(n.Get("params")):"{}";
+                Cancel(cancel);
+                int count=VideoTimes(i.Path,i.Fps).Split(',').Length;
+                Require(count>=4&&count<=36000&&Math.Abs(count/i.Fps-duration)<=0.0011,"Local scripts require an exact uninterrupted CFR timeline.");
+                r.Cache=new PipelineCache{NodeId=n.Id,Path=Path.Combine(CacheStore.TempDir("pipeline-cache"),".forge-script-"+Guid.NewGuid().ToString("N")+".mkv"),
+                    ScriptKind=n.Type,ScriptCode=code,ScriptParams=parameters,ScriptPython=runtime,ScriptRate=(int)i.Fps,ScriptFrames=count,ScriptWidth=i.W,ScriptHeight=i.H};
+                r.MotionRate=(int)i.Fps;r.MotionFrames=count;
+            }
             void Motion(Route r,PNode n)
             {
                 double target=n.Num("fps",60);
@@ -471,6 +494,7 @@ namespace FFmpegForge
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
                             case "cache":Cache(r,n);break;
                             case "qtgmc":QtgmcStage(r,n);break;
+                            case "python":case "vapoursynth":ScriptStage(r,n);break;
                             case "autocrop":AutoCrop(r);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
@@ -518,11 +542,12 @@ namespace FFmpegForge
             public Route Output(PNode n) { return Input(n,0); }
         }
 
-        public static List<PipelineOutput> Plan(Pipeline graph,IEnumerable<string> inputs,string destination,Action<string> log,Func<bool> cancel,GradeSettings[] grades=null)
+        public static List<PipelineOutput> Plan(Pipeline graph,IEnumerable<string> inputs,string destination,Action<string> log,Func<bool> cancel,GradeSettings[] grades=null,bool trustedCode=false)
         {
             string error; var p=Pipeline.FromJson(graph.ToJson(),out error);
             Require(p!=null,error);var issues=p.Validate();Require(issues.Count==0,string.Join("; ",issues.ToArray()));
             Require(p.Nodes.Count(n=>n.Type=="source")==1,"Exactly one source node is required.");
+            Require(trustedCode||!p.Nodes.Any(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth")),"Local script execution requires explicit trust for this run.");
             Require(p.Nodes.All(n=>Supported.Contains(n.Type)),"Graph contains a node not enabled for execution: "+string.Join(", ",p.Nodes.Where(n=>!Supported.Contains(n.Type)).Select(n=>n.Type).Distinct().ToArray()));
             Require(!p.Nodes.Any(n=>n.Bypass&&(n.Type=="source"||n.Type=="condition"||n.Type=="join"||n.Type=="output")),"Source, logic and output nodes cannot be bypassed.");
             foreach(var n in p.Nodes) {
@@ -954,13 +979,13 @@ namespace FFmpegForge
         static void VerifyCache(PipelineOutput p,Func<bool> cancel)
         {
             var a=Inspect(p.Source);var b=Inspect(p.Cache.Path);
-            if(p.Cache.QtgmcRate>0){
+            if(p.Cache.QtgmcRate>0||p.Cache.ScriptRate>0){
                 string[] names={"codec","field order","fps","width","height","SAR","matrix","primaries","transfer","range","audio channels","audio rate","audio codec","audio time base"};
-                object[] expected={"ffv1","progressive",(double)p.Cache.QtgmcRate,a.W,a.H,a.Sar,a.Matrix,a.Primaries,a.Transfer,a.Range,a.Channels,a.Rate,a.AudioCodec,a.AudioTimeBase};
+                object[] expected={"ffv1","progressive",(double)(p.Cache.ScriptRate>0?p.Cache.ScriptRate:p.Cache.QtgmcRate),a.W,a.H,a.Sar,a.Matrix,a.Primaries,a.Transfer,a.Range,a.Channels,a.Rate,a.AudioCodec,a.AudioTimeBase};
                 object[] actual={b.Codec,b.Field,b.Fps,b.W,b.H,b.Sar,b.Matrix,b.Primaries,b.Transfer,b.Range,b.Channels,b.Rate,b.AudioCodec,b.AudioTimeBase};
-                for(int k=0;k<names.Length;k++)Require(Object.Equals(expected[k],actual[k]),"QTGMC intermediate "+names[k]+" mismatch: expected "+expected[k]+", found "+actual[k]+".");
+                for(int k=0;k<names.Length;k++)Require(Object.Equals(expected[k],actual[k]),"Local engine intermediate "+names[k]+" mismatch: expected "+expected[k]+", found "+actual[k]+".");
                 VerifyMotion(p,p.Cache.Path,cancel);
-                if(a.Channels>0){string hash=AudioFingerprint(p.Source);Require(!string.IsNullOrWhiteSpace(hash)&&hash==AudioFingerprint(p.Cache.Path),"QTGMC intermediate audio packet data or timestamps changed.");}
+                if(a.Channels>0){string hash=AudioFingerprint(p.Source);Require(!string.IsNullOrWhiteSpace(hash)&&hash==AudioFingerprint(p.Cache.Path),"Local engine intermediate audio packet data or timestamps changed.");}
                 Cancel(cancel);return;
             }
             Require(b.Codec=="ffv1"&&b.TimeBase==a.TimeBase&&b.Field=="progressive"&&b.Fps==a.Fps&&
@@ -1064,6 +1089,7 @@ namespace FFmpegForge
                     }
                     int cc=0;ce=null;
                     if(restored){}
+                    else if(p.Cache.ScriptRate>0)cc=LocalPipelineScript.Run(p,log,cancel,out ce);
                     else if(p.Cache.QtgmcRate>0){
                         Require(Qtgmc.Ready,"QTGMC installation no longer available.");
                         string python=AdvancedRecovery.RequireLocalResource(Qtgmc.Python);

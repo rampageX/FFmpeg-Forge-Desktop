@@ -344,6 +344,21 @@ namespace FFmpegForge
         {
             try { if(!IsDisposed && IsHandleCreated) BeginInvoke((Action)(()=>{if(!IsDisposed)a();})); } catch(InvalidOperationException) {}
         }
+        bool ApproveLocalCode(Pipeline graph)
+        {
+            var nodes=graph.Nodes.Where(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth")).ToArray();
+            if(nodes.Length==0)return true;
+            using(var f=new Form{Text="Review local Pipeline scripts",StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,ClientSize=new Size(Theme.S(880),Theme.S(620)),MinimumSize=new Size(Theme.S(640),Theme.S(420))}){
+                var warning=new Label{Dock=DockStyle.Top,Height=Theme.S(88),Padding=new Padding(Theme.S(10)),Text="These scripts execute with your Windows user permissions and are NOT sandboxed. They can access files, launch processes or use the network. Only authorize code and runtimes you trust. Permission applies to this run only.",ForeColor=Theme.Text};
+                var text=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,WordWrap=false,ScrollBars=ScrollBars.Both,BackColor=Theme.Card,ForeColor=Theme.Text,Font=new Font("Consolas",9f),
+                    Text=String.Join("\r\n\r\n",nodes.Select(n=>n.Name+" ["+n.Type+"]\r\nRuntime: "+(String.IsNullOrWhiteSpace(n.Get("runtime"))?"existing local QTGMC (VapourSynth only)":n.Get("runtime"))+"\r\nParameters: "+n.Get("params")+"\r\n\r\n"+n.Get("code").Replace("\r\n","\n").Replace("\n","\r\n")).ToArray())};
+                var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(52),Padding=new Padding(Theme.S(8)),FlowDirection=FlowDirection.RightToLeft};
+                var no=new FlatBtn("Cancel"){Width=Theme.S(100),Height=Theme.S(34)};no.Click+=(s,e)=>{f.DialogResult=DialogResult.Cancel;f.Close();};
+                var yes=new FlatBtn("Allow this run"){Width=Theme.S(150),Height=Theme.S(34)};yes.Click+=(s,e)=>{f.DialogResult=DialogResult.OK;f.Close();};
+                buttons.Controls.Add(no);buttons.Controls.Add(yes);f.Controls.Add(text);f.Controls.Add(warning);f.Controls.Add(buttons);
+                f.CancelButton=no;return f.ShowDialog(this)==DialogResult.OK;
+            }
+        }
         void RunPipeline()
         {
             if(busy)return;
@@ -355,10 +370,12 @@ namespace FFmpegForge
             {if(d.ShowDialog(this)!=DialogResult.OK)return;destination=d.SelectedPath;}
             string err;var graph=Pipeline.FromJson(P.ToJson(),out err);
             if(graph==null){Log(err);return;}
+            bool trusted=ApproveLocalCode(graph);
+            if(!trusted){Log("Local script execution not authorized.");return;}
             busy=true;cancel=false;bar.Value=0;runButton.Enabled=false;stopButton.Enabled=true;
             new Thread(()=>{
                 try {
-                    var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel,mainGrades);
+                    var plan=PipelineExec.Plan(graph,inputs,destination,Log,()=>cancel,mainGrades,trusted);
                     if(cancel)throw new OperationCanceledException();
                     Log("Preflight passed: "+plan.Count+" output(s), "+(plan.Any(x=>x.Cache!=null)?"shared verified cache where selected.":"independently encoded."));
                     PipelineExec.Execute(plan,p=>PostRun(()=>bar.Value=p),Log,()=>cancel);
@@ -397,7 +414,7 @@ namespace FFmpegForge
         void WarnCode(Pipeline p)
         {
             var code = p.Nodes.Where(n => n.Type == "python" || n.Type == "vapoursynth").ToList();
-            if (code.Count > 0) Log("! This pipeline contains " + code.Count + " code node(s) (" + string.Join(", ", code.Select(n => n.Name).ToArray()) + "). Read their code before running it: you will be asked to allow it once.");
+            if (code.Count > 0) Log("! This pipeline contains " + code.Count + " code node(s) (" + string.Join(", ", code.Select(n => n.Name).ToArray()) + "). Read their code before running it: you must explicitly allow the scripts for each run.");
         }
 
         void Open()
