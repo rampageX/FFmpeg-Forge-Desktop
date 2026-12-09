@@ -1129,12 +1129,12 @@ namespace FFmpegForge
                         string reason;var plan=AutoPilotProduction.Create(j,f.Report,preview.Result,Snapshot(),out reason);
                         if(plan==null){MessageBox.Show(this,reason,"AutoPilot — repair not applied",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
                         if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged. Conversion will not start automatically.","AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-                        j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);
+                        j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);SaveSessionQueue();
                     }
                 }
             });
             var clearAutoPilot=new ToolStripMenuItem("Clear selected file AutoPilot repair"){Enabled=!running&&SelectedJob()!=null&&SelectedJob().AutoPilotRepair!=null};
-            clearAutoPilot.Click+=(s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.AutoPilotRepair=null;Log("AutoPilot source repair cleared: "+Path.GetFileName(j.Path),Theme.Muted);}};
+            clearAutoPilot.Click+=(s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.AutoPilotRepair=null;Log("AutoPilot source repair cleared: "+Path.GetFileName(j.Path),Theme.Muted);SaveSessionQueue();}};
             m.Items.Add(clearAutoPilot);
             m.Items.Add("Restoration Studio…", null, (s, e) =>
             {
@@ -2302,7 +2302,7 @@ namespace FFmpegForge
                 sessionConfigNeedsReview=false;
             }
             if(sessionRawNeedsReview){
-                if(MessageBox.Show(this,"This session restored advanced FFmpeg options (filters, graph, extra inputs, command arguments or discovered formats/encoders). Review the selected format and codecs. Custom expressions may read or write files or open network protocols. Inspect the Filters and Destination settings and command preview before authorizing execution. Execute the currently displayed settings?","Review restored FFmpeg parameters",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,"This session restored advanced FFmpeg options or per-file AutoPilot repair plans (see the log for restored repair overrides). Review the selected format and codecs. Custom expressions may read or write files or open network protocols. Inspect the Filters and Destination settings and command preview before authorizing execution. Execute the currently displayed settings?","Review restored FFmpeg parameters",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 sessionRawNeedsReview=false;
             }
             if (string.IsNullOrEmpty(Runner.FFmpeg)) { ChooseFFmpeg(); if (string.IsNullOrEmpty(Runner.FFmpeg)) return; }
@@ -3914,7 +3914,6 @@ namespace FFmpegForge
             if(!SessionDynamicFormatAvailable(CurrentFormat))reasons.Add("unavailable or ambiguous format");
             if(SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')==null||SessionEncoderIdentity(SessionComboValue(cbACodec),'A')==null)reasons.Add("unavailable or ambiguous encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
-            if(list.Items.Cast<ListViewItem>().Any(x=>((Job)x.Tag).AutoPilotRepair!=null))reasons.Add("source-bound repair");
             return String.Join("; ",reasons.ToArray());
         }
         Dictionary<string,string> CaptureSessionSettings()
@@ -4091,15 +4090,50 @@ namespace FFmpegForge
         }
         SessionRecovery.Snapshot CurrentSessionSnapshot()
         {
-            return new SessionRecovery.Snapshot{
-                Files=list.Items.Cast<ListViewItem>().Select(x=>Path.GetFullPath(((Job)x.Tag).Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            var jobs=list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).ToArray();
+            var snapshot=new SessionRecovery.Snapshot{
+                Files=jobs.Select(j=>Path.GetFullPath(j.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 Settings=CaptureSessionSettings()
             };
+            foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null)){
+                string source=Path.GetFullPath(j.Path);
+                SessionRequire(!snapshot.JobPlans.ContainsKey(source),"Duplicate source repair plan.");
+                snapshot.JobPlans.Add(source,j.AutoPilotRepair.SerializeRecovery());
+            }
+            return snapshot;
+        }
+        Dictionary<string,AutoPilotPlan> ParseSessionPlans(SessionRecovery.Snapshot snapshot)
+        {
+            var result=new Dictionary<string,AutoPilotPlan>(StringComparer.OrdinalIgnoreCase);
+            SessionRequire(snapshot.JobPlans!=null,"Invalid source plan map.");
+            var sources=new HashSet<string>(snapshot.Files,StringComparer.OrdinalIgnoreCase);
+            foreach(var entry in snapshot.JobPlans){
+                SessionRequire(sources.Contains(entry.Key)&&!result.ContainsKey(entry.Key),"Unbound or duplicate source repair plan.");
+                result.Add(entry.Key,AutoPilotPlan.ParseRecovery(entry.Key,entry.Value));
+            }
+            return result;
+        }
+        void ApplySessionPlans(Dictionary<string,AutoPilotPlan> plans)
+        {
+            if(plans.Count==0)return;
+            var jobs=list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).ToArray();
+            foreach(var entry in plans){
+                var matches=jobs.Where(j=>String.Equals(j.Path,entry.Key,StringComparison.OrdinalIgnoreCase)).ToArray();
+                SessionRequire(matches.Length==1&&entry.Value.Matches(matches[0]),"Recovered source plan no longer matches its queue entry: "+entry.Key);
+            }
+            foreach(var j in jobs){
+                AutoPilotPlan plan;
+                if(!plans.TryGetValue(j.Path,out plan))continue;
+                j.AutoPilotRepair=plan;
+                Log("Restored AutoPilot override: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);
+            }
+            sessionRawNeedsReview=true;
         }
         void ValidateProjectResources(SessionRecovery.Snapshot snapshot)
         {
             SessionRequire(snapshot!=null&&snapshot.Settings!=null&&snapshot.Settings.Count>0,"Project has no encoding configuration.");
             foreach(string p in snapshot.Files)AdvancedRecovery.RequireLocalResource(p);
+            ParseSessionPlans(snapshot);
             string reason;
             SessionRequire(snapshot.Settings.TryGetValue("unsupported",out reason)&&reason=="","Project requires unsupported settings: "+reason);
         }
@@ -4120,6 +4154,7 @@ namespace FFmpegForge
         {
             SessionRequire(!running,"A conversion is running.");
             ValidateProjectResources(snapshot);
+            var plans=ParseSessionPlans(snapshot);
             var before=CurrentSessionSnapshot();
             SessionRequire(before.Settings["unsupported"]=="","Clear unsupported current options before opening a project: "+before.Settings["unsupported"]);
             bool rawBefore=sessionRawNeedsReview,reviewBefore=sessionConfigNeedsReview;
@@ -4132,6 +4167,7 @@ namespace FFmpegForge
                 RestoreSessionSettings(snapshot.Settings);
                 ClearAll();AddPaths(snapshot.Files);
                 SessionRequire(list.Items.Cast<ListViewItem>().Select(x=>((Job)x.Tag).Path).SequenceEqual(snapshot.Files,StringComparer.OrdinalIgnoreCase),"Could not restore the complete project queue.");
+                ApplySessionPlans(plans);
                 sessionConfigNeedsReview=false;
                 sessionPreserveSnapshot=false;
             }catch{
@@ -4227,17 +4263,29 @@ namespace FFmpegForge
             if(choice==DialogResult.Cancel){sessionPreserveSnapshot=true;return;}
             if(choice==DialogResult.Yes){
                 bool restoredConfig=false;
+                var plans=new Dictionary<string,AutoPilotPlan>(StringComparer.OrdinalIgnoreCase);
                 if(saved.Settings.Count>0){
-                    try{RestoreSessionSettings(saved.Settings);restoredConfig=true;}
+                    try{plans=ParseSessionPlans(saved);RestoreSessionSettings(saved.Settings);restoredConfig=true;}
                     catch(Exception ex){
                         Log("Conversion configuration not restored: "+ex.Message,Theme.Error);
                         if(MessageBox.Show(this,"The full encoding configuration cannot be restored: "+ex.Message+"\n\nRestore only the file list and review all settings manually? No leaves the original snapshot untouched.","Incomplete session recovery",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){sessionRecovery.Dispose();sessionRecovery=null;return;}
-                        sessionConfigNeedsReview=true;
+                        plans.Clear();sessionConfigNeedsReview=true;
                     }
                 }
-                var files=saved.Files.Where(File.Exists).ToArray();
+                var admitted=new List<string>();
+                foreach(string source in saved.Files){
+                    try{admitted.Add(AdvancedRecovery.RequireLocalResource(source));}
+                    catch(Exception ex){Log("Recovery skipped source: "+source+" — "+ex.Message,Theme.Accent1);sessionConfigNeedsReview=true;}
+                }
+                var files=admitted.ToArray();
                 sessionRestoring=true;
-                try{AddPaths(files);}finally{sessionRestoring=false;}
+                try{
+                    AddPaths(files);
+                    if(restoredConfig){
+                        try{ApplySessionPlans(plans);}
+                        catch(Exception ex){sessionConfigNeedsReview=true;Log("Source repair recovery refused; review the queue: "+ex.Message,Theme.Error);}
+                    }
+                }finally{sessionRestoring=false;}
                 if(files.Length!=saved.Files.Length)Log("Recovery: "+(saved.Files.Length-files.Length)+" missing source(s) not loaded.",Theme.Accent1);
                 Log(restoredConfig?"Recovered file list and supported encoding settings; review before starting.":"Recovered file list only; review conversion settings before starting.",Theme.Accent1);
             }
