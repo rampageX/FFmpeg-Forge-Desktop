@@ -78,8 +78,8 @@ namespace FFmpegForge
             var src=new FileInfo(input);long length=src.Length;DateTime stamp=src.LastWriteTimeUtc;
             string info=Fx.Probe("-protocol_whitelist file -f "+demux+" -select_streams v:0 -show_streams -show_entries stream=color_primaries,color_transfer,color_space:stream_side_data=side_data_type -of json "+Fx.Q(input));
             var root=MiniJson.Parse(info) as Dictionary<string,object>;object raw;var streams=root!=null&&root.TryGetValue("streams",out raw)?raw as List<object>:null;Need(streams!=null&&streams.Count==1,"cannot read colour tags");
-            string prim=MiniJson.Str(streams[0],"color_primaries"),trc=MiniJson.Str(streams[0],"color_transfer"),matrix=MiniJson.Str(streams[0],"color_space");
-            Need(new[]{"","unknown","unspecified","bt709"}.Contains(prim)&&new[]{"","unknown","unspecified","iec61966-2-1","bt709"}.Contains(trc)&&new[]{"","unknown","unspecified","gbr","bt709","bt470bg","smpte170m"}.Contains(matrix),"unsupported source colour tags");
+            string prim=MiniJson.Str(streams[0],"color_primaries")??"",trc=MiniJson.Str(streams[0],"color_transfer")??"",matrix=MiniJson.Str(streams[0],"color_space")??"";
+            Need(new[]{"","unknown","unspecified","bt709"}.Contains(prim)&&new[]{"","unknown","unspecified","iec61966-2-1","bt709"}.Contains(trc)&&new[]{"","unknown","unspecified","gbr","bt709","bt470bg","smpte170m"}.Contains(matrix),"unsupported source colour tags: "+prim+"/"+trc+"/"+matrix);
             Need(!info.Contains("ICC profile")&&!info.Contains("Display Matrix")&&!info.Contains("Mastering display")&&!info.Contains("Content light"),"embedded colour/orientation metadata requires separate handling");
             int transfer=trc=="bt709"?1:13;string tn=transfer==1?"bt709":"iec61966-2-1";
             if(log!=null)log("HEIC: opaque 8-bit 4:2:0; untagged conventional images interpreted as sRGB.");
