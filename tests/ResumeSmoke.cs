@@ -131,6 +131,15 @@ public static class ResumeSmoke
         try{ResumeEncoding.Encode(C(),staticHdr,Path.Combine(dir,"mastering-out.mkv"),root,0,1);throw new Exception("HDR metadata unexpectedly accepted");}
         catch(InvalidOperationException ex){Check(ex.Message.Contains("side data"),"Wrong rejection reason: "+ex.Message);Console.WriteLine("PASS: "+ex.Message);}
         Check(!File.Exists(Path.Combine(dir,"mastering-out.mkv")),"HDR mastering metadata silently discarded");
+        string staticOut=Path.Combine(dir,"mastering-x265.mkv");var staticJob=Fx.Info(staticHdr);var staticSettings=cfg.Clone();staticSettings.VCodec="h265";staticSettings.PresetIdx=0;
+        bool staticCancel=false;var staticContext=C();staticContext.Cancel=()=>staticCancel;staticContext.Progress=p=>{if(p>0)staticCancel=true;};
+        try{ResumeEncoding.EncodeQueue(staticContext,staticJob,staticSettings,staticOut,root,1);throw new Exception("HDR10 cancellation ignored");}catch(OperationCanceledException){}
+        bool staticReuse=false;var staticResume=C();staticResume.Log=l=>{Console.WriteLine(l);if(l.Contains("Reused verified segment"))staticReuse=true;};
+        ResumeEncoding.EncodeQueue(staticResume,staticJob,staticSettings,staticOut,root,1);
+        Check(staticReuse&&File.Exists(staticOut),"HDR10 resume failed");
+        string metadataOut=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,white_point_x,white_point_y,min_luminance,max_luminance,max_content,max_average -of compact=p=0:nk=0 "+Fx.Q(staticOut));
+        Check(metadataOut.Contains("max_content=1000")&&metadataOut.Contains("max_average=400")&&metadataOut.Contains("Mastering display metadata"),"Missing expected HDR10 output values");
+        Console.WriteLine("PASS: actual static HDR10 mastering and light metadata preserved through x265 resume");
         var big=Path.Combine(dir,"120s.mkv");
         Fx.Capture("-f lavfi -i testsrc2=s=64x64:r=25:d=121 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 "+Fx.Q(big));
         cfg.VCodec="ffv1";var longJob=Fx.Info(big);string full=Path.Combine(dir,"120s-out.mkv");

@@ -58,6 +58,8 @@ namespace FFmpegForge
         sealed class Signal
         {
             public string Pix, Matrix, Primaries, Transfer;
+            public string Mastering, Light;
+            public bool StaticHdr { get { return Mastering!=null||Light!=null; } }
             public bool Hdr { get { return Pix=="yuv420p10le"; } }
             public string Tags { get { return " -color_range tv -colorspace "+Matrix+" -color_primaries "+Primaries+" -color_trc "+Transfer+" "; } }
         }
@@ -80,29 +82,77 @@ namespace FFmpegForge
             args=Regex.Replace(args,@"(?:^|\s)-pix_fmt\s+\S+","");
             return args+" -pix_fmt "+(encoder.EndsWith("_nvenc",StringComparison.Ordinal)?"p010le":signal.Pix);
         }
-        static void CheckFrameSideData(string line)
+        // Canonicalize FFprobe rationals to the exact HEVC SEI integer units.
+        // Refuse malformed/nonrepresentable metadata instead of rounding it.
+        static string ExactUnits(Dictionary<string,string> fields,string key,int scale,long max)
         {
-            // FFprobe compact nesting can prefix fields with side_datum/<name>:.
-            foreach(Match m in Regex.Matches(line,@"(?:^|[|:])side_data_type=([^|]+)"))
-            {
-                string type=m.Groups[1].Value.Trim();
-                Need(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message",
-                    "Unsupported frame side data; cannot promise preservation: "+type);
+            string value;Need(fields.TryGetValue(key,out value),"Missing HDR static side data: "+key);
+            var parts=value.Split('/');long n=0,d=1;
+            Need(parts.Length<=2&&long.TryParse(parts[0],System.Globalization.NumberStyles.None,Fx.IC,out n)&&
+                (parts.Length==1||long.TryParse(parts[1],System.Globalization.NumberStyles.None,Fx.IC,out d))&&d>0,
+                "Invalid HDR static side data: "+key);
+            decimal units=(decimal)n*scale/d;
+            Need(units>=0&&units<=max&&units==Decimal.Truncate(units),"HDR static side data not exactly representable: "+key);
+            return ((long)units).ToString(Fx.IC);
+        }
+        static void StaticValue(Signal signal,bool source,bool mastering,string value)
+        {
+            Need(signal.Transfer=="smpte2084","HDR static side data requires PQ.");
+            string old=mastering?signal.Mastering:signal.Light;
+            if(source&&old==null){if(mastering)signal.Mastering=value;else signal.Light=value;return;}
+            Need(old!=null&&old==value,"HDR static side data changed or unexpected.");
+        }
+        static bool ReadSideData(Dictionary<string,string> fields,Signal signal,bool source,bool mastering)
+        {
+            string type;
+            if(!fields.TryGetValue("side_data_type",out type))return false;
+            if(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message")return false;
+            if(type=="Mastering display metadata"){
+                Func<string,string> c=k=>ExactUnits(fields,k,50000,50000);
+                Func<string,string> l=k=>ExactUnits(fields,k,10000,UInt32.MaxValue);
+                string value="G("+c("green_x")+","+c("green_y")+")B("+c("blue_x")+","+c("blue_y")+")R("+c("red_x")+","+c("red_y")+")WP("+c("white_point_x")+","+c("white_point_y")+")L("+l("max_luminance")+","+l("min_luminance")+")";
+                StaticValue(signal,source,true,value);return mastering;
+            }
+            if(type=="Content light level metadata"){
+                StaticValue(signal,source,false,ExactUnits(fields,"max_content",1,65535)+","+ExactUnits(fields,"max_average",1,65535));
+                return !mastering;
+            }
+            throw new InvalidOperationException("Unsupported frame side data; cannot promise preservation: "+type);
+        }
+        static void CheckFrameSideData(string line,Signal signal,bool source,ref bool master,ref bool light)
+        {
+            var fields=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach(string part in line.Split('|')){
+                int eq=part.IndexOf('=');if(eq<1)continue;
+                string key=part.Substring(0,eq);key=key.Substring(key.LastIndexOf(':')+1);
+                if(key=="side_data_type"){
+                    if(fields.Count>0){master|=ReadSideData(fields,signal,source,true);light|=ReadSideData(fields,signal,source,false);fields.Clear();}
+                    fields[key]=part.Substring(eq+1).Trim();
+                }else if(fields.Count>0)fields[key]=part.Substring(eq+1).Trim();
+            }
+            if(fields.Count>0){master|=ReadSideData(fields,signal,source,true);light|=ReadSideData(fields,signal,source,false);}
+        }
+        static void StreamSideData(object stream,Signal signal,bool source)
+        {
+            foreach(var item in Items(stream,"side_data_list")){
+                var d=item as Dictionary<string,object>;Need(d!=null,"Invalid stream side data.");
+                var fields=d.ToDictionary(kv=>kv.Key,kv=>Convert.ToString(kv.Value,Fx.IC),StringComparer.Ordinal);
+                ReadSideData(fields,signal,source,true);
             }
         }
-        static int Frames(string path,int fps,Signal signal,Func<bool> cancel)
+        static int Frames(string path,int fps,Signal signal,Func<bool> cancel,bool source=false)
         {
             // Read actual decoded presentation timestamps, not container duration.
-            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=0:nk=0 "+Fx.Q(path)){
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,white_point_x,white_point_y,min_luminance,max_luminance,max_content,max_average -of compact=p=0:nk=0 "+Fx.Q(path)){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-            int count=0;
+            int count=0;bool master=false,light=false;
             using(var p=Process.Start(psi)){
                 var e=p.StandardError.ReadToEndAsync();
                 try{
                     for(;;){
                         var t=p.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);
                         Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;
-                        CheckFrameSideData(line);
+                        CheckFrameSideData(line,signal,source,ref master,ref light);
                         var m=Regex.Match(line,@"(?:^|\|)best_effort_timestamp_time=([^|]+)");
                         if(!m.Success){if(String.IsNullOrWhiteSpace(line)||line.StartsWith("side_data"))continue;throw new InvalidOperationException("Missing decoded PTS.");}
                         Need(Math.Abs(Fx.D(m.Groups[1].Value)-count/(double)fps)<=0.0015,"Nonzero start, VFR or discontinuous timestamps.");
@@ -111,6 +161,7 @@ namespace FFmpegForge
                     }
                     while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
                     Need(e.Wait(5000)&&p.ExitCode==0&&String.IsNullOrWhiteSpace(e.Result)&&count>0,"Frame verification failed: "+e.Result);
+                    if(!source){Need((signal.Mastering==null||master)&&(signal.Light==null||light),"Expected HDR static side data missing.");}
                     return count;
                 }finally{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}
             }
@@ -129,9 +180,9 @@ namespace FFmpegForge
             var v=streams[0];string rate=S(v,"avg_frame_rate");
             fps=rate=="25/1"?25:rate=="50/1"?50:0;
             Need(fps>0&&S(v,"sample_aspect_ratio")=="1:1","Only square-pixel 25/50 fps sources supported.");
-            Need(Items(v,"side_data_list").Count==0,"Stream side data not supported.");
             signal=ReadSignal(S(v,"pix_fmt"),S(v,"color_space"),S(v,"color_primaries"),S(v,"color_transfer"),S(v,"color_range"));
-            return Frames(path,fps,signal,cancel);
+            StreamSideData(v,signal,true);
+            return Frames(path,fps,signal,cancel,true);
         }
         static void Run(string args,double expected,TCtx c,Action<double> progress)
         {
@@ -203,8 +254,10 @@ namespace FFmpegForge
                 string sourceHash=Hash(sourceLock,c.Cancel);
                 int fps,audioCount;Signal signal;int total=Admit(input,copyAudio,out fps,out audioCount,out signal,c.Cancel);
                 CheckHdrEncoder(encoder,signal);
+                Need(!signal.StaticHdr||encoder=="libx265","HDR static side data preservation currently requires x265.");
                 videoArgs=SignalVideoArgs(videoArgs,signal);
                 if(signal.Hdr)profile+="|hdr-signal-v1:"+signal.Transfer;
+                if(signal.StaticHdr)profile+="|static-hdr-v1:"+signal.Mastering+":"+signal.Light;
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
                 string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile+(audioCount>0?"|copyaudio":""),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
@@ -242,7 +295,7 @@ namespace FFmpegForge
                                     va+=" -pix_fmt qsv";
                                 }else if(!va.Contains(" -pix_fmt "))va+=" -pix_fmt "+signal.Pix;
                                 string args=device+"-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough"+signal.Tags+
-                                    va+IndependentGop(encoder,step)+" "+Fx.Q(partial);
+                                    va+IndependentGop(encoder,step,signal)+" "+Fx.Q(partial);
                                 Run(args,n/(double)fps,c,p=>{});
                                 VerifyCodec(partial,codec);
                                 Need(Frames(partial,fps,signal,c.Cancel)==n,"Segment frame count mismatch.");
@@ -297,14 +350,14 @@ namespace FFmpegForge
                 default:throw new InvalidOperationException("Unsupported resume encoder: "+encoder);
             }
         }
-        static string IndependentGop(string encoder,int step)
+        static string IndependentGop(string encoder,int step,Signal signal)
         {
             if(encoder=="ffv1")return "";
             string g=" -g "+step.ToString(Fx.IC);
             // Each independently encoded segment begins a new closed sequence.
             // AV1 encoder reordering is validated by decoded timestamps and hashes.
             if(encoder=="libx264"||encoder.StartsWith("h264_",StringComparison.Ordinal)||encoder.StartsWith("hevc_",StringComparison.Ordinal))return g+" -bf 0";
-            if(encoder=="libx265")return g+" -bf 0 -x265-params open-gop=0:log-level=error";
+            if(encoder=="libx265")return g+" -bf 0 -x265-params open-gop=0:log-level=error"+(signal.Mastering==null?"":":master-display="+signal.Mastering)+(signal.Light==null?"":":max-cll="+signal.Light);
             return g;
         }
         static void VerifyCodec(string path,string expected)
