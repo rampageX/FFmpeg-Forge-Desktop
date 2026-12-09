@@ -552,10 +552,11 @@ namespace FFmpegForge
             Cancel(cancel);
             string ext=Path.GetExtension(output).ToLowerInvariant();
             string demuxer=ext==".mp4"||ext==".mov"?"mov":ext==".mxf"?"mxf":"matroska";
-            string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time -of json "+Fx.Q(output),120000);
+            string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,interlaced_frame -of json "+Fx.Q(output),120000);
             var frames=ArrayAt(MiniJson.Parse(raw),"frames");
             Require(frames!=null&&frames.Count==p.MotionFrames,"Motion output frame count mismatch.");
             for(int k=0;k<frames.Count;k++){
+                if(p.ProfessionalCodec!=null)Require(N(frames[k],"interlaced_frame")==0,"Professional output has an interlaced or unverified decoded frame at "+k+".");
                 double t=N(frames[k],"best_effort_timestamp_time");
                 Require(!double.IsNaN(t)&&Math.Abs(t-(double)k/p.MotionRate)<=0.0011,"Motion output presentation timestamp mismatch at frame "+k+".");
             }
@@ -572,7 +573,13 @@ namespace FFmpegForge
             Require(v.Length==1&&a.Length==(p.ProfessionalChannels>0?1:0)&&streams.Count==v.Length+a.Length,"Professional stream inventory mismatch.");
             string[] keys={"codec_name","profile","pix_fmt","sample_aspect_ratio","field_order","color_space","color_primaries","color_transfer","color_range"};
             string[] expected={p.ProfessionalCodec,p.ProfessionalProfile,p.ProfessionalPixel,"1:1","progressive","bt709","bt709","bt709","tv"};
-            for(int k=0;k<keys.Length;k++)Require(String.Equals(S(v[0],keys[k]),expected[k],StringComparison.OrdinalIgnoreCase),"Professional "+keys[k]+" mismatch: expected "+expected[k]+", found "+S(v[0],keys[k])+".");
+            for(int k=0;k<keys.Length;k++){
+                string actual=S(v[0],keys[k]);
+                // DNxHR streams may omit stream-level field order. Require
+                // the decoded interlaced_frame flags in VerifyMotion instead.
+                if(p.ProfessionalCodec=="dnxhd"&&keys[k]=="field_order"&&(actual==""||actual=="unknown"))continue;
+                Require(String.Equals(actual,expected[k],StringComparison.OrdinalIgnoreCase),"Professional "+keys[k]+" mismatch: expected "+expected[k]+", found "+actual+".");
+            }
             Require(N(v[0],"width")==p.ProfessionalWidth&&N(v[0],"height")==p.ProfessionalHeight,"Professional dimensions changed.");
             if(a.Length>0)Require(S(a[0],"codec_name")=="pcm_s24le"&&N(a[0],"channels")==p.ProfessionalChannels&&N(a[0],"sample_rate")==p.ProfessionalAudioRate,"Professional PCM audio format mismatch.");
             object format=((Dictionary<string,object>)root)["format"];
