@@ -11,6 +11,7 @@ namespace FFmpegForge
         public string Source, Destination, Demuxer, Encoder, Arguments;
         public double Start, Duration;
         public int NodeId;
+        public int MotionRate,MotionFrames;
         public long InputSize;
         public DateTime InputWriteTime;
         public PipelineCache Cache;
@@ -125,8 +126,9 @@ namespace FFmpegForge
         {
             public List<string> V=new List<string>(), A=new List<string>();
             public bool Deinterlaced, TimingChanged, GeometryChanged;
+            public int MotionRate,MotionFrames;
             public PipelineCache Cache;
-            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,Cache=Cache}; }
+            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,MotionRate=MotionRate,MotionFrames=MotionFrames,Cache=Cache}; }
         }
         sealed class Evaluator
         {
@@ -245,6 +247,26 @@ namespace FFmpegForge
                 r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id};
                 r.V.Clear();r.A.Clear();
             }
+            void Motion(Route r,PNode n)
+            {
+                double target=n.Num("fps",60);
+                Require(r.V.Count==0&&r.Cache==null&&!r.TimingChanged&&i.Field=="progressive"&&i.Sar=="1:1"&&i.W>=32&&i.H>=32&&i.W<=1920&&i.H<=1080&&i.W%2==0&&i.H%2==0,
+                    "Motion interpolation currently requires progressive square-pixel video up to 1080p, before other video filters or cache.");
+                Require(i.Demuxer=="matroska"&&i.TimeBase=="1/1000"&&(i.Fps==25||i.Fps==50)&&i.Range=="tv"&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709",
+                    "Motion interpolation requires tagged limited-range Rec.709 25/50 fps MKV.");
+                Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&duration<=720,"Motion interpolation currently requires the full source, at most 720 seconds.");
+                double multiple=target/i.Fps;
+                Require(target==Math.Floor(target)&&target<=120&&multiple==Math.Floor(multiple)&&multiple>=2&&multiple<=4,"Select an integer 2–4x source frame rate, at most 120 fps.");
+                Cancel(cancel);
+                int count=VideoTimes(i.Path,i.Fps).Split(',').Length;
+                Require(count>=4&&count<=18000&&Math.Abs(count/i.Fps-duration)<=0.0011&&count*multiple<=36000,"Motion interpolation requires an exact complete CFR video timeline and at most 36000 output frames.");
+                Cancel(cancel);
+                r.MotionRate=(int)target;r.MotionFrames=(int)(count*multiple);
+                // minterpolate needs future frames. Clone the end only for its
+                // lookahead, then trim to the precise original timeline.
+                r.V.Add("tpad=stop=3:stop_mode=clone,minterpolate=fps="+r.MotionRate+":mi_mode=mci:mc_mode=aobmc:vsbmc=1,trim=end_frame="+r.MotionFrames+",setpts=PTS-STARTPTS");
+                r.TimingChanged=true;
+            }
             Route[] Eval(PNode n)
             {
                 Route[] old;if(memo.TryGetValue(n.Id,out old))return old;
@@ -263,7 +285,7 @@ namespace FFmpegForge
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;
-                            case "deint":r.V.Add("bwdif=mode="+(n.Int("mode",0)==0?"send_field":"send_frame")+":parity=auto:deint=all");r.Deinterlaced=true;r.TimingChanged=true;break;
+                            case "deint":Require(r.MotionRate==0,"Deinterlacing after motion interpolation is not enabled.");r.V.Add("bwdif=mode="+(n.Int("mode",0)==0?"send_field":"send_frame")+":parity=auto:deint=all");r.Deinterlaced=true;r.TimingChanged=true;break;
                             case "denoise":
                                 int k=n.Int("str",1);
                                 r.V.Add(n.Int("algo",0)==0? "hqdn3d="+new[]{"2","4","6"}[k] : "nlmeans=s="+new[]{"2","4","7"}[k]);break;
@@ -293,8 +315,10 @@ namespace FFmpegForge
                                 }
                                 r.GeometryChanged=true;break;
                             case "fps":
-                                Require(n.Int("mode",0)==0,"Motion interpolation is not yet enabled.");
-                                r.V.Add("fps="+J(n.Num("fps",60)));r.TimingChanged=true;break;
+                                Require(r.MotionRate==0,"Further frame-rate changes after motion interpolation are not enabled.");
+                                if(n.Int("mode",0)==1)Motion(r,n);
+                                else {r.V.Add("fps="+J(n.Num("fps",60)));r.TimingChanged=true;}
+                                break;
                             case "sharpen":r.V.Add("cas=strength="+J(n.Num("str",0.4)));break;
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
                             case "cache":Cache(r,n);break;
@@ -354,7 +378,7 @@ namespace FFmpegForge
             foreach(var n in p.Nodes) {
                 if(n.Type=="ffmpeg"||n.Type=="ffaudio")CheckedFilter(n.Get("chain"),n.Type=="ffaudio");
                 if(n.Type=="scale"&&n.Int("type",0)>0&&!n.Bypass)Require(!Scaling.Types[n.Int("type",0)-1].GpuOnly,"GPU scaler requires a separately verified Vulkan route.");
-                if(n.Type=="fps")Require(n.Int("mode",0)==0,"Motion interpolation is not yet enabled.");
+
             }
             var outputs=p.Nodes.Where(n=>n.Type=="output").ToList();
             Require(outputs.Count<=16,"At most 16 output nodes are supported.");
@@ -399,6 +423,7 @@ namespace FFmpegForge
                         " -map 0:v:0 -map 0:a:0? -sn -dn";
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     args+=" "+CommandBuilder.VideoArgs(key,settings,fmt.Ext);
+                    if(r.MotionRate>0)args+=" -fps_mode passthrough";
                     if(i.Channels>0) {
                         // Recent FFmpeg may deliver a whole short loudnorm clip as one huge audio frame.
                         // FLAC cannot encode a frame larger than its maximum block size. Resample first,
@@ -409,7 +434,7 @@ namespace FFmpegForge
                     } else args+=" -an";
                     args+=" -map_metadata 0 -map_chapters -1"+(fmt.Ext=="mp4"?" -movflags +faststart":"");
                     inputInfo.Refresh();Require(inputInfo.Exists&&inputInfo.Length==originalSize&&inputInfo.LastWriteTimeUtc==originalWrite,"Source changed during preflight: "+path);
-                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,Cache=r.Cache});
+                    plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=r.MotionRate,MotionFrames=r.MotionFrames,Cache=r.Cache});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -450,6 +475,20 @@ namespace FFmpegForge
             }
             Cancel(cancel);
         }
+        static void VerifyMotion(PipelineOutput p,string output,Func<bool> cancel)
+        {
+            if(p.MotionRate==0)return;
+            Cancel(cancel);
+            string demuxer=Path.GetExtension(output).Equals(".mp4",StringComparison.OrdinalIgnoreCase)?"mov":"matroska";
+            string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time -of json "+Fx.Q(output),120000);
+            var frames=ArrayAt(MiniJson.Parse(raw),"frames");
+            Require(frames!=null&&frames.Count==p.MotionFrames,"Motion output frame count mismatch.");
+            for(int k=0;k<frames.Count;k++){
+                double t=N(frames[k],"best_effort_timestamp_time");
+                Require(!double.IsNaN(t)&&Math.Abs(t-(double)k/p.MotionRate)<=0.0011,"Motion output presentation timestamp mismatch at frame "+k+".");
+            }
+            Cancel(cancel);
+        }
         public static void Execute(List<PipelineOutput> plans,Action<double> progress,Action<string> log,Func<bool> cancel)
         {
             int done=0;
@@ -479,6 +518,8 @@ namespace FFmpegForge
                     string error;if(log!=null)log("Encoding "+p.Encoder+" → "+p.Destination);
                     int code=Fx.Run(p.Arguments+" "+Fx.Q(temp),p.Duration,x=>{if(progress!=null)progress((done+x)/plans.Count);},log,cancel,out error);
                     Cancel(cancel);Require(code==0&&File.Exists(temp)&&new FileInfo(temp).Length>0,"FFmpeg failed ("+code+"): "+error);
+                    VerifyMotion(p,temp,cancel);
+                    source.Refresh();Require(source.Exists&&source.Length==p.InputSize&&source.LastWriteTimeUtc==p.InputWriteTime,"Source changed during encoding.");
                     File.Move(temp,p.Destination); // atomically refuses overwrites, even after a race
                     done++;if(progress!=null)progress((double)done/plans.Count);
                     if(log!=null)log("Written: "+p.Destination);
