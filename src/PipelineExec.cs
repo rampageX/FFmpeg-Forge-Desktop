@@ -581,6 +581,7 @@ namespace FFmpegForge
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
                     string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+(allTracks?"":" -ss "+J(start)+" -t "+J(dur))+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":allTracks?" -map 0:v:0 -map 0:a -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
+                    if(i.Deep&&!audioOnly&&key=="h265"&&deep.NativeMaster!=null)r.V.Add("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA"); // x265 writes explicit converted metadata; do not let the muxer inherit stale AV1 frame side data
                     if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     if(!audioOnly){
