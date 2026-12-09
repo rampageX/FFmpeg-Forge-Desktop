@@ -367,8 +367,27 @@ jobs:
                   }
                   string a86meta=Path.Combine(dir,"PQ with mastering metadata.mkv"),a86me;
                   Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=160x144:rate=25:duration=1")+" -vf "+Fx.Q("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")+" -c:v libx265 -pix_fmt yuv420p10le -color_range tv -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -field_order progressive -x265-params "+Fx.Q("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1")+" "+Fx.Q(a86meta),1,null,null,()=>false,out a86me)==0,"PQ mastering fixture: "+a86me);
-                  var a86mg=new Pipeline();var a86ms=a86mg.Add("source",0,0);Output(a86mg,a86ms," (metadata must not disappear)");try{Plan(a86mg,a86meta,dir);throw new Exception("Mastering metadata route was not rejected");}catch(InvalidOperationException ex){Check(ex.Message.Contains("side data requires"),"Unexpected mastering rejection: "+ex.Message);}
-                  Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG FFV1 and HEVC, decoded lossless video hashes, resize, HDR conditions and mastering metadata refusal");
+                  var a86mg=new Pipeline();var a86ms=a86mg.Add("source",0,0);var a86mo=Output(a86mg,a86ms," (static FFV1)");
+                  var a87hevc=Output(a86mg,a86ms," (static HEVC MKV)");a87hevc.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h265").ToString();
+                  var a87mp4=Output(a86mg,a86ms," (static HEVC MP4)");a87mp4.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Video&&x.Ext=="mp4"&&x.VCodec=="h264").ToString();a87mp4.P["vcodec"]=a87hevc.P["vcodec"];
+                  var a87p=Plan(a86mg,a86meta,dir);
+                  string a87master="G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)";
+                  Check(a87p.Count==3&&a87p.All(x=>x.DeepMaster==a87master&&x.DeepLight=="1000,400")&&a87p[1].Arguments.Contains("master-display="+a87master)&&a87p[2].Arguments.Contains("max-cll=1000,400"),"Exact static HDR10 planning");
+                  PipelineExec.Execute(a87p,null,Console.WriteLine,()=>false);
+                  string a87hasharg="-map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p10le -f hash -hash sha256 -";
+                  string a87hash=Fx.Capture("-loglevel error -i "+Fx.Q(a86meta)+" "+a87hasharg).Trim();
+                  Check(a87hash.StartsWith("SHA256=")&&a87hash==Fx.Capture("-loglevel error -i "+Fx.Q(a87p[0].Destination)+" "+a87hasharg).Trim(),"Static HDR FFV1 decoded pixels changed");
+                  foreach(var a87item in a87p){
+                      string a87raw=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type,max_content,max_average -of json "+Fx.Q(a87item.Destination),30000);
+                      Check(a87raw.Contains("Mastering display metadata")&&a87raw.Contains("Content light level metadata")&&a87raw.Contains("1000")&&a87raw.Contains("400"),"Static HDR missing from decoded output");
+                  }
+                  var a87scale=new Pipeline();var a87ss=a87scale.Add("source",0,0);var a87sc=a87scale.Add("scale",0,0,"height","288");a87scale.Link(a87ss,a87sc);var a87so=Output(a87scale,a87sc," (static resized)");var a87sp=Plan(a87scale,a86meta,dir);PipelineExec.Execute(a87sp,null,Console.WriteLine,()=>false);
+                  a87so.P["suffix"]=" (wrong static expected)";var a87bad=Plan(a87scale,a86meta,dir);a87bad[0].DeepLight="999,400";
+                  Reject(()=>PipelineExec.Execute(a87bad,null,Console.WriteLine,()=>false),"Static HDR mismatch before publish");Check(!File.Exists(a87bad[0].Destination),"Unverified HDR output was published");
+                  a87mp4.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="av1").ToString();
+                  a86mo.P["suffix"]=" (new static FFV1)";a87hevc.P["suffix"]=" (new static HEVC MKV)";a87mp4.P["suffix"]=" (unsupported static AV1)";
+                  Reject(()=>Plan(a86mg,a86meta,dir),"Unverified AV1 static metadata preservation");
+                  Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG and exact HDR10 mastering/CLL preservation, FFV1 decoded sample hashes, resize and mismatch refusal");
 
 
                   var plans=Plan(p,input,dir);
