@@ -89,7 +89,7 @@ namespace FFmpegForge
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
                 var j=Fx.Info(path);
                 if(ColorProduction.SdrSpace(j)!="709"||j.PixFmt!="yuv420p"||j.Duration<0.2||j.Duration>30||j.Width<2||j.Height<2||j.Width%2!=0||j.Height%2!=0||(long)j.Width*j.Height>33554432)
-                    throw new InvalidOperationException("GIF quick preset requires 0.2–30 seconds of tagged progressive Rec.709 8-bit MKV.");
+                    throw new InvalidOperationException("GIF quick preset requires 0.2–30 seconds of tagged progressive Rec.709 8-bit MKV. Found "+j.PixFmt+", "+j.ColorSpace+"/"+j.ColorPrimaries+"/"+j.ColorTransfer+"/"+j.ColorRange+", "+j.FieldOrder+", "+Fx.F(j.Duration)+" s.");
                 var inv=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f matroska -show_streams -show_chapters -of json "+Fx.Q(path))) as Dictionary<string,object>;
                 object raw;var streams=inv!=null&&inv.TryGetValue("streams",out raw)?raw as List<object>:null;
                 if(streams==null||streams.Count(x=>MiniJson.Str(x,"codec_type")=="video")!=1||streams.Any(x=>!new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))||
