@@ -85,7 +85,7 @@ namespace FFmpegForge
             string f = tb.Text.Trim();
             if (File.Exists(f)) f = Path.GetFullPath(f);
             if (!File.Exists(f)) { Log("Choose a video first."); return; }
-            operationDir = Path.Combine(Path.GetTempPath(), "FFmpegForge", "hdrtools", Guid.NewGuid().ToString("N"));
+            operationDir = Path.Combine(CacheStore.TempDir("hdrtools"), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(operationDir);
             busy = true; cancel = false; buttons.Enabled = false;
             if (plot.Image != null) { plot.Image.Dispose(); plot.Image = null; }
