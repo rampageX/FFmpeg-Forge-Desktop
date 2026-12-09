@@ -39,6 +39,37 @@ public static class ResumeSmoke
         string audio=Path.Combine(dir,"audio.mkv");
         Fx.Capture("-i "+Fx.Q(src)+" -f lavfi -i sine=frequency=440:duration=3.4 -map 0:v -map 1:a -c:v copy -c:a pcm_s16le "+Fx.Q(audio));
         Reject(()=>ResumeEncoding.Encode(C(),audio,Path.Combine(dir,"audio-out.mkv"),root,0,1));
-        Console.WriteLine("PASS: checkpoint cancel/reuse, exact FFV1 pixels, x264 join, corrupt state, overwrite and audio refusal");
+        var job=Fx.Info(src);
+        var cfg=new ConvSettings{SmartResume=true,Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="h264"),VCodec="h264",QualityIdx=0,PresetIdx=0};
+        Check(ResumeEncoding.QueueVideoArgs(job,cfg).Contains("-preset ultrafast -crf 17"),"Queue preset/CRF not retained");
+        cfg.VBitrate=500;Check(ResumeEncoding.QueueVideoArgs(job,cfg).Contains("-b:v 500k -maxrate 750k -bufsize 1000k"),"Queue bitrate not retained");
+        cfg.VBitrate=0;
+        string queue=Path.Combine(dir,"queue.mkv");cancel=false;
+        try{ResumeEncoding.EncodeQueue(c,job,cfg,queue,root,1);throw new Exception("Cancel ignored");}catch(OperationCanceledException){}
+        var oldState=ResumeEncoding.States(root).Single();
+        cfg.QualityIdx=2;cancel=false;
+        try{ResumeEncoding.EncodeQueue(c,job,cfg,queue,root,1);throw new Exception("Cancel ignored");}catch(OperationCanceledException){}
+        Check(ResumeEncoding.States(root).Count==2,"Changed quality reused old checkpoint");
+        cfg.QualityIdx=0;bool queueReuse=false;var qc=C();qc.Log=s=>{if(s.Contains("Reused verified segment"))queueReuse=true;};
+        ResumeEncoding.EncodeQueue(qc,job,cfg,queue,root,1);Check(queueReuse&&File.Exists(queue),"Queue resume failed");
+        var refusal=cfg.Clone();refusal.VCodec="nvh264";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        refusal=cfg.Clone();refusal.CustomArgs="-vf null";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        refusal=cfg.Clone();refusal.Overwrite=true;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        refusal=cfg.Clone();refusal.SeqExport=1;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        refusal=cfg.Clone();refusal.ResW=192;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        var big=Path.Combine(dir,"120s.mkv");
+        Fx.Capture("-f lavfi -i testsrc2=s=64x64:r=25:d=121 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 "+Fx.Q(big));
+        cfg.VCodec="ffv1";var longJob=Fx.Info(big);string full=Path.Combine(dir,"120s-out.mkv");
+        ResumeEncoding.EncodeQueue(C(),longJob,cfg,full,root);
+        Check(Hash(big)==Hash(full),"Production 60-second segments not lossless");
+        using(var form=new MainForm()){
+            form.Show();System.Windows.Forms.Application.DoEvents();
+            var check=(System.Windows.Forms.CheckBox)typeof(MainForm).GetField("chkResumable",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(form);
+            Check(!check.Checked,"Resume must default off on clean profile");check.Checked=true;
+            var snap=(ConvSettings)typeof(MainForm).GetMethod("Snapshot",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(form,null);
+            if(snap.Format.Kind==MediaKind.Video)Check(snap.SmartResume,"Main queue snapshot lost checkbox");
+            check.Checked=false;form.Close();
+        }
+        Console.WriteLine("PASS: checkpoint recovery, state safety, queue parameters and refusal, distinct settings fingerprint, real 60-second segment production and main UI");
     }
 }

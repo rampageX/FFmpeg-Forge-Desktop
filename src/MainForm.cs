@@ -43,7 +43,7 @@ namespace FFmpegForge
         NumericUpDown nuNvCrf; Label lblNvCrf, lblNvCrfHint;
         ResPicker resVideo, resImage;
         NumericUpDown nuVBitrate, nuStill;
-        CheckBox chkSubs, chkPreview;
+        CheckBox chkSubs, chkPreview, chkResumable;
         PreviewWindow previewWin;
         // Scale (Échelle)
         TableLayoutPanel secScale, secOpti, secDn;
@@ -396,6 +396,9 @@ namespace FFmpegForge
             chkPreview.Checked = true;
             AddRow(secVideo, null, chkPreview);
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
+            chkResumable=Check("Resumable encoding (verified 60 s segments)");
+            AddRow(secVideo,null,chkResumable);
+            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR video-only MKV, CPU x264/FFV1, no additional processing. No live preview; unsupported options fail explicitly. Segmented x264 uses independent GOPs and no B-frames. Global metadata is not retained.");
             stack.Controls.Add(secVideo);
 
             // Scale (Échelle)
@@ -2108,6 +2111,7 @@ namespace FFmpegForge
         ConvSettings Snapshot()
         {
             var s = new ConvSettings();
+            s.SmartResume=chkResumable.Checked && category==MediaKind.Video;
             s.Restore=liteRestore.Clone();
             s.AudioLab=liteAudio.Clone();
             s.LoudnessTarget=liteLoudnessTarget;
@@ -2240,6 +2244,7 @@ namespace FFmpegForge
             if (j == null) { Log("Add a file first.", Theme.Accent1); return; }
             string err;var s=AutoPilotProduction.ForJob(j,Snapshot(),out err);
             if(s==null){Log("Impossible: "+err,Theme.Error);return;}
+            if(s.SmartResume){try{Log("Resume: "+ResumeEncoding.QueueVideoArgs(j,s)+"; independent 60 s segments, verified join; no single FFmpeg command.",Theme.Text);}catch(Exception ex){Log("Impossible: "+ex.Message,Theme.Error);}return;}
             double exp;
             string exe, args;
             BuildJobCommand(j, s, MakeOutPath(j, s, IsSequence(j, s)), out exe, out args, out exp, out err);
@@ -2290,7 +2295,8 @@ namespace FFmpegForge
             int nf = s.Filters.Count(f => f.Enabled) + (string.IsNullOrWhiteSpace(s.FilterComplex) ? 0 : 1);
             Log("━━━  Converting " + jobs.Count + " file(s) to " + s.Format.Label + (nf > 0 ? "  ·  " + nf + " filter(s)" : "") + "  ━━━", Theme.Accent1);
 
-            usePreview = chkPreview.Checked && s.Format.Kind == MediaKind.Video && PreviewFrames.Supported;
+            usePreview = !s.SmartResume && chkPreview.Checked && s.Format.Kind == MediaKind.Video && PreviewFrames.Supported;
+            if(s.SmartResume)Log("Resumable encoding selected: no live preview; independent GOPs; no B-frames for x264; global metadata not retained.",Theme.Muted);
             if (usePreview) PreviewFrames.Reset();
             var t = new Thread(() => Worker(jobs, s)) { IsBackground = true };
             t.Start();
@@ -2305,7 +2311,7 @@ namespace FFmpegForge
             var sUser = s;
             int seqKind = s.Format.Kind == MediaKind.Video ? s.SeqExport : 0;
             bool seqHi = false;
-            if (seqKind > 0)
+            if (seqKind > 0 && !s.SmartResume)
             {
                 var mkv = Formats.All.FirstOrDefault(f => f.Kind == MediaKind.Video && f.Ext == "mkv" && f.VCodec == "ffv1");
                 if (mkv != null)
@@ -2328,6 +2334,22 @@ namespace FFmpegForge
                 if (!job.Probed && !string.IsNullOrEmpty(Runner.FFprobe)) Runner.Probe(job);
                 string autoError;s=AutoPilotProduction.ForJob(job,queueSettings,out autoError);
                 if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ AutoPilot: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
+
+                if(s.SmartResume){
+                    job.Status=StConverting;job.Started=DateTime.Now;job.Progress=0;
+                    try{
+                        string destination=MakeOutPath(job,s,false);
+                        job.Output=destination;
+                        UI(()=>{statusLbl.Text="Resumable encoding "+(index+1)+" / "+jobs.Count+" — "+Path.GetFileName(job.Path);RefreshRow(job);});
+                        var ctx=new TCtx{Cancel=()=>cancelRequested,Log=line=>UI(()=>Log("   "+line,Theme.Muted)),
+                            Progress=p=>{job.Progress=p;UI(()=>{overall.Value=(index+p)/jobs.Count;RefreshRow(job);});}};
+                        ResumeEncoding.EncodeQueue(ctx,job,s,destination,ResumeEncoding.Root);
+                        job.Status=StDone;job.Progress=1;lastOutput=destination;ok++;
+                        UI(()=>Log("✓ Verified resumable output: "+Path.GetFileName(destination),Theme.Success));
+                    }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>Log("   Cancelled; committed segments kept.",Theme.Muted));}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string why=ex.Message;UI(()=>Log("✗ Resume: "+why,Theme.Error));}
+                    UI(()=>RefreshRow(job));continue;
+                }
 
                 bool seq = IsSequence(job, s);
                 string outPath = MakeOutPath(job, s, seq);
@@ -3334,6 +3356,7 @@ namespace FFmpegForge
                     if (VisionEngine.Resolve(cand) != null) { VisionEngine.Dir = cand; break; }
             chkVision.Checked = gi("vn_on", 0) == 1;
             chkPreview.Checked = gi("preview", 1) == 1;
+            chkResumable.Checked = gi("smart_resume",0)==1;
             { int vs = gi("vn_scale", 2); cbVisionScale.SelectedIndex = vs == 1 ? 0 : vs == 3 ? 2 : vs == 4 ? 3 : vs == 8 ? 4 : 1; }
             cbVisionEngine.SelectedIndex = Math.Max(0, Math.Min(1, gi("vn_engine", 0)));
             if (gi("vn_cpu", 0) == 1) chkVisionCpu.Checked = true; else chkVisionGpu.Checked = true;
@@ -3349,6 +3372,7 @@ namespace FFmpegForge
             settings["vn_dir"] = VisionEngine.Dir ?? "";
             settings["vn_on"] = chkVision.Checked ? "1" : "0";
             settings["preview"] = chkPreview.Checked ? "1" : "0";
+            settings["smart_resume"] = chkResumable.Checked ? "1" : "0";
             settings["vn_scale"] = VisionScale().ToString(CultureInfo.InvariantCulture);
             settings["vn_engine"] = cbVisionEngine.SelectedIndex.ToString();
             settings["vn_cpu"] = chkVisionCpu.Checked ? "1" : "0";

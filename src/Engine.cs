@@ -46,6 +46,7 @@ namespace FFmpegForge
 
     public class ConvSettings
     {
+        public bool SmartResume; // explicit segmented encoding, fail closed on unsupported routes
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
         public GradeSettings Grade;
         public AudioLabSettings AudioLab;

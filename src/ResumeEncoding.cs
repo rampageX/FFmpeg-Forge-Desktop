@@ -108,6 +108,31 @@ namespace FFmpegForge
         public static string Encode(TCtx c,string input,string output,string root,int encoder,int segmentSeconds)
         {
             Need(encoder==0||encoder==1,"Unknown resume encoder.");
+            return EncodeCore(c,input,output,root,encoder.ToString(Fx.IC),encoder==0?"-c:v ffv1 -level 3":"-c:v libx264 -preset medium -crf 23",encoder==1,segmentSeconds);
+        }
+        public static string QueueVideoArgs(Job job,ConvSettings s)
+        {
+            Need(s!=null&&s.Format!=null&&s.Format.Kind==MediaKind.Video&&s.Format.Ext=="mkv"&&!s.Format.Dynamic&&String.IsNullOrEmpty(s.Format.Extra),"Resume requires a standard MKV video output.");
+            Need(job!=null&&job.Probed&&job.HasVideo&&!job.HasAudio&&job.SubtitleStreams==0&&!job.IsHdr&&!job.Is10Bit&&!job.IsInterlaced&&job.PixFmt=="yuv420p"&&job.AutoPilotRepair==null,"Resume currently requires a probed progressive SDR 8-bit video-only source; no AutoPilot override.");
+            Need(!s.Overwrite&&!s.KeepVideo&&s.ExistingAudio==0&&s.ExtraAudio.Count==0&&s.SeqExport==0&&s.CoverMode==0,"Resume does not support overwrite, stream copy, audio-track edits, image sequences or covers.");
+            Need(s.TrimStart<=0&&s.TrimEnd<=0&&s.Fps==0&&s.Rotate==0&&s.ResW==0&&s.ResH==0&&s.Deint==0&&s.SdrHdr==0,"Resume does not support trimming, rate/resolution changes, rotation, deinterlacing or HDR conversion yet.");
+            Need(!s.ScaleActive&&!s.RtxActive&&!s.DnEnabled&&!s.CaiEnabled&&(s.Seed==null||!s.Seed.Enabled)&&(s.Vision==null||!s.Vision.Enabled),"Resume does not support additional processing engines yet.");
+            Need(!RestorationProduction.Active(s)&&!ColorProduction.Active(s)&&!AudioLabProduction.Active(s)&&!LoudnessProduction.Active(s),"Resume does not support studio filters yet.");
+            Need(!s.Filters.Any(f=>f.Enabled)&&String.IsNullOrWhiteSpace(s.FilterComplex)&&String.IsNullOrWhiteSpace(s.CustomArgs)&&s.ExtraInputs.Count==0,"Resume does not support custom filters, arguments or additional inputs yet.");
+            Need(!s.Normalize&&s.VolumePct==100&&s.SampleRate==0&&String.IsNullOrEmpty(s.ChLayout),"Resume does not support audio processing yet.");
+            string key=s.VCodec=="auto"?s.Format.VCodec:s.VCodec;
+            Need(key=="h264"||key=="ffv1","Resume currently supports explicit CPU x264 or FFV1 only. No encoder fallback.");
+            Need(job.Width>0&&job.Height>0&&job.Width%2==0&&job.Height%2==0,"Resume requires even source dimensions.");
+            Need(s.VBitrate>=0&&s.VBitrate<=1000000,"Invalid video bitrate.");
+            return CommandBuilder.VideoArgs(key,s,"mkv");
+        }
+        public static string EncodeQueue(TCtx c,Job job,ConvSettings s,string output,string root,int segmentSeconds=60)
+        {
+            string args=QueueVideoArgs(job,s);
+            return EncodeCore(c,job.Path,output,root,"queue:"+args,args,args.StartsWith("-c:v libx264 ",StringComparison.Ordinal),segmentSeconds);
+        }
+        static string EncodeCore(TCtx c,string input,string output,string root,string profile,string videoArgs,bool x264,int segmentSeconds)
+        {
             Need(segmentSeconds>=1&&segmentSeconds<=60,"Invalid segment length.");
             input=Path.GetFullPath(input);output=Path.GetFullPath(output);root=Path.GetFullPath(root);
             Local(input);Local(output);NoLink(root);
@@ -121,7 +146,7 @@ namespace FFmpegForge
                 int fps;int total=Admit(input,out fps,c.Cancel);
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
-                string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,encoder.ToString(Fx.IC),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
+                string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile,segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
                 key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);
                 string lockPath=Path.Combine(root,key+".lock");Local(lockPath);
                 using(var lease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
@@ -146,7 +171,7 @@ namespace FFmpegForge
                             try{
                                 string vf="trim=start_frame="+first.ToString(Fx.IC)+":end_frame="+(first+n).ToString(Fx.IC)+",setpts=PTS-STARTPTS";
                                 string args="-i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough -pix_fmt yuv420p -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+
-                                    (encoder==0?"-c:v ffv1 -level 3":"-c:v libx264 -preset medium -crf 23 -g "+step.ToString(Fx.IC)+" -bf 0")+" "+Fx.Q(partial);
+                                    videoArgs+(x264?" -g "+step.ToString(Fx.IC)+" -bf 0":"")+" "+Fx.Q(partial);
                                 Run(args,n/(double)fps,c,p=>{});
                                 Need(Frames(partial,fps,c.Cancel)==n,"Segment frame count mismatch.");
                                 string hash=HashFile(partial,c.Cancel);
