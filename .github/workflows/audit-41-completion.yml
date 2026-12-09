@@ -1,0 +1,87 @@
+name: Forge Lite 4.1 - completion source comparison
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/audit-41-completion.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned official source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D .
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Official RAR SHA256 mismatch' }
+          7z x -y -ounpacked $rar | Select-Object -Last 6
+          if ($LASTEXITCODE -ne 0) { throw 'RAR extraction failed' }
+      - name: Verify all C# source files against owner-supplied ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($dirs.Count -ne 1) { throw "Expected one actual Source/src, found $($dirs.Count)" }
+          $root = $dirs[0].FullName
+          $files = @(Get-ChildItem (Join-Path $root 'src') -File -Filter '*.cs')
+          if ($files.Count -ne 73) { throw "Source count mismatch: $($files.Count)" }
+          $names = [string[]]@($files.Name)
+          [Array]::Sort($names, [StringComparer]::Ordinal)
+          $manifest = -join ($names | ForEach-Object { "$_`t$((Get-FileHash (Join-Path $root "src/$_") -Algorithm SHA256).Hash.ToLowerInvariant())`n" })
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($manifest))).ToLowerInvariant()
+          if ($hash -ne '0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a') { throw "Source differs from uploaded ZIP: $hash" }
+          "Verified all 73 C# files: $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $manifest | Set-Content -NoNewline -Encoding utf8 verified-source-manifest.tsv
+      - name: Compare upstream modules and local GUI feature entry points
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $up = Join-Path $root 'src'
+          $ours = (Resolve-Path src).Path
+          $files = @(Get-ChildItem -LiteralPath $up -File -Filter '*.cs')
+          foreach ($f in ($files | Sort-Object Name)) {
+            $dest = Join-Path $ours $f.Name
+            $local = if (Test-Path -LiteralPath $dest) { (Get-Content -LiteralPath $dest).Count } else { 0 }
+            Write-Output ("MODULE {0} upstream={1} sameNameLite={2}" -f $f.Name,(Get-Content -LiteralPath $f.FullName).Count,$local)
+          }
+          $names = @('WatchFolders.cs','QuickConvert.cs','ForgeToolkit.cs','ToolboxForm.cs','MainFormTools.cs','Design41.cs','QualityCheck.cs','Scopes.cs','Heif.cs','GpuEncoders.cs','HwMonitor.cs','AviSynth.cs','Integrations.cs','EditorForms.cs','ProTools.cs','PipelineEngine.cs','PipelineStudio.cs','Multitrack.cs','NodeEditor.cs','Timeline.cs','HdrTools.cs','LosslessTools.cs','Restoration.cs','AudioLab.cs','ColorStudio.cs','Formats.cs','Subtitles.cs','Routing.cs')
+          foreach ($name in $names) {
+            $p = Join-Path $up $name
+            if (-not (Test-Path -LiteralPath $p)) { throw "Missing verified source: $name" }
+            $lines = @(Get-Content -LiteralPath $p)
+            Write-Output ("FEATURES {0}" -f $name)
+            for ($i=0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match '^\s*(?:(?:public|private|protected|internal|static|sealed|partial|async|override|virtual)\s+)+(?:[^;{]+\s+)?\w+\s*\(' -or $lines[$i] -match '(?i)(new FlatBtn\(|new ToolStripMenuItem\(|Text\s*=\s*"|\.Click\s*\+=|T\(")') {
+                Write-Output ("ENTRY {0}:{1}: {2}" -f $name,($i+1),$lines[$i].Trim())
+              }
+            }
+          }
+          foreach ($name in @('WatchFolders.cs','MainFormTools.cs','AviSynth.cs','Heif.cs','HwMonitor.cs')) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $up $name))
+            for ($i=0; $i -lt $lines.Count; $i++) {
+              Write-Output ("SOURCE {0}:{1}: {2}" -f $name,($i+1),$lines[$i])
+            }
+          }
+          foreach ($name in @('MainForm.cs','QuickConvert.cs','Engine.cs','PipelineStudio.cs')) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $up $name))
+            $hits = @(Select-String -LiteralPath (Join-Path $up $name) -Pattern '(?i)(WatchFolder|QuickConvert|AviSynth|Heif|HwMonitor|Pipeline|PresetCenter|Scopes|Dsd)')
+            $indices = [Collections.Generic.SortedSet[int]]::new()
+            foreach ($hit in $hits) {
+              for ($i=[Math]::Max(1,$hit.LineNumber-2);$i -le [Math]::Min($lines.Count,$hit.LineNumber+3);$i++) { [void]$indices.Add($i) }
+            }
+            foreach ($i in $indices) { Write-Output ("INTEGRATION {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
+          }
+          "Source comparison is inventory evidence, not feature parity certification." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
