@@ -62,8 +62,21 @@ jobs:
           if ((Get-FileHash (Join-Path $root $archive) -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e7b6273563e10f59857a4085ba0ee7943a639efb73fe3b4ae1ef8c4d19878b9a') { throw 'AviSynth archive digest mismatch' }
           7z x -y "-o$root/avs" (Join-Path $root $archive) | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'AviSynth extraction failed' }
-          $dll = @(Get-ChildItem (Join-Path $root 'avs') -Recurse -File -Filter AviSynth.dll | Where-Object { $_.FullName -match '(?i)(x64|64bit|64-bit|amd64)' -and $_.FullName -notmatch '(?i)arm64' })
-          if($dll.Count -ne 1){Get-ChildItem (Join-Path $root 'avs') -Recurse -File -Filter AviSynth.dll | Select-Object FullName;throw 'Expected one x64 AviSynth DLL'}
+          function Find-X64Dll($folder,$name) {
+            $all=@(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter $name)
+            $matches=@(foreach($file in $all) {
+              $bytes=[IO.File]::ReadAllBytes($file.FullName)
+              if($bytes.Length -lt 64){continue}
+              $offset=[BitConverter]::ToInt32($bytes,60)
+              if($offset -ge 64 -and $offset -le ($bytes.Length-6) -and [BitConverter]::ToUInt32($bytes,$offset) -eq 0x4550 -and [BitConverter]::ToUInt16($bytes,($offset+4)) -eq 0x8664){$file}
+            })
+            foreach($file in $all){Write-Host "DLL candidate: $($file.FullName)"}
+            if($matches.Count -lt 1){throw "No x64 $name in pinned fixture"}
+            $unique=@($matches | Group-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+            if($unique.Count -ne 1){throw "Ambiguous distinct x64 $name variants"}
+            return $matches[0]
+          }
+          $dll = @(Find-X64Dll (Join-Path $root 'avs') 'AviSynth.dll')
           Copy-Item $dll[0].FullName (Join-Path $ff.DirectoryName 'AviSynth.dll') -Force
           $plugin='ffms2-5.0-msvc.7z'
           gh release download 5.0 -R FFMS/ffms2 -p $plugin -D $root
@@ -71,8 +84,7 @@ jobs:
           Write-Host "FFMS2 official release fixture digest: $((Get-FileHash (Join-Path $root $plugin) -Algorithm SHA256).Hash.ToLowerInvariant())"
           7z x -y "-o$root/ffms" (Join-Path $root $plugin) | Select-Object -Last 4
           if($LASTEXITCODE -ne 0){throw 'FFMS2 extraction failed'}
-          $plugins=@(Get-ChildItem (Join-Path $root 'ffms') -Recurse -File -Filter ffms2.dll | Where-Object {$_.FullName -match '(?i)(x64|64bit|64-bit|amd64)' -and $_.FullName -notmatch '(?i)arm64'})
-          if($plugins.Count -ne 1){Get-ChildItem (Join-Path $root 'ffms') -Recurse -File -Filter ffms2.dll | Select-Object FullName;throw 'Expected one x64 FFMS2 DLL'}
+          $plugins=@(Find-X64Dll (Join-Path $root 'ffms') 'ffms2.dll')
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           & $csc /nologo /target:exe /out:dist/AviSynthSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\AviSynthSmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'AviSynth smoke compile failed'}
