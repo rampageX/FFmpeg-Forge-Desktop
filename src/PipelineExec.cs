@@ -485,7 +485,10 @@ namespace FFmpegForge
         {
             var a=Inspect(p.Source);var b=Inspect(p.Cache.Path);
             if(p.Cache.QtgmcRate>0){
-                Require(b.Codec=="ffv1"&&b.Field=="progressive"&&b.Fps==p.Cache.QtgmcRate&&b.W==a.W&&b.H==a.H&&b.Sar==a.Sar&&b.Matrix==a.Matrix&&b.Primaries==a.Primaries&&b.Transfer==a.Transfer&&b.Range==a.Range&&b.Channels==a.Channels&&b.Rate==a.Rate&&b.AudioCodec==a.AudioCodec&&b.AudioTimeBase==a.AudioTimeBase,"QTGMC intermediate format changed.");
+                string[] names={"codec","field order","fps","width","height","SAR","matrix","primaries","transfer","range","audio channels","audio rate","audio codec","audio time base"};
+                object[] expected={"ffv1","progressive",(double)p.Cache.QtgmcRate,a.W,a.H,a.Sar,a.Matrix,a.Primaries,a.Transfer,a.Range,a.Channels,a.Rate,a.AudioCodec,a.AudioTimeBase};
+                object[] actual={b.Codec,b.Field,b.Fps,b.W,b.H,b.Sar,b.Matrix,b.Primaries,b.Transfer,b.Range,b.Channels,b.Rate,b.AudioCodec,b.AudioTimeBase};
+                for(int k=0;k<names.Length;k++)Require(Object.Equals(expected[k],actual[k]),"QTGMC intermediate "+names[k]+" mismatch: expected "+expected[k]+", found "+actual[k]+".");
                 VerifyMotion(p,p.Cache.Path,cancel);
                 if(a.Channels>0){string hash=AudioFingerprint(p.Source);Require(!string.IsNullOrWhiteSpace(hash)&&hash==AudioFingerprint(p.Cache.Path),"QTGMC intermediate audio packet data or timestamps changed.");}
                 Cancel(cancel);return;
@@ -546,7 +549,7 @@ namespace FFmpegForge
                         var driver=new Rtx.DriverPlan{NoHelper=true,BinaryY4m=true,DecExe=python,DecName="QTGMC",Expected=p.Duration,
                             DecArgs="-I -u "+Fx.Q(script)+" -strict-local -src "+Fx.Q(AdvancedRecovery.RequireLocalResource(p.Source))+" -mode "+p.Cache.QtgmcMode+" -order "+p.Cache.QtgmcOrder+" -threads 2",
                             DecEnv=new Dictionary<string,string>{{"PYTHONIOENCODING","utf-8"},{"__CWD",Qtgmc.Root}},
-                            EncArgs="-hide_banner -nostdin -n -loglevel warning -progress pipe:1 -nostats -thread_queue_size 64 -f yuv4mpegpipe -i - -protocol_whitelist file -f matroska -i "+Fx.Q(p.Source)+" -map 0:v:0 -map 1:a:0? -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a copy -map_chapters -1 "+Fx.Q(p.Cache.Path)};
+                            EncArgs="-hide_banner -nostdin -n -loglevel warning -progress pipe:1 -nostats -thread_queue_size 64 -f yuv4mpegpipe -i - -protocol_whitelist file -f matroska -i "+Fx.Q(p.Source)+" -map 0:v:0 -map 1:a:0? -vf setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a copy -map_chapters -1 "+Fx.Q(p.Cache.Path)};
                         cc=Rtx.RunDriver(driver,x=>{},log??(x=>{}),cancel??(()=>false),out ce);
                     }else cc=Fx.Run(p.Cache.Arguments+" "+Fx.Q(p.Cache.Path),p.Duration,null,log,cancel,out ce);
                     Cancel(cancel);
