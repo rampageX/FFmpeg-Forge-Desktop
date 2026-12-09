@@ -279,8 +279,8 @@ namespace FFmpegForge
                                         "Factor scaling requires square pixels, even dimensions and no preceding resize/crop.");
                                     Require(i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709"&&i.Range=="tv","Factor scaling requires explicitly tagged limited-range Rec.709.");
                                     double factor=n.Num("factor",2);
-                                    double w=Math.Round(i.W*factor),h=Math.Round(i.H*factor);w+=w%2;h+=h%2;
-                                    Require(w<=7680&&h<=7680&&w*h<=33554432,"Scaled dimensions exceed the bounded CPU route.");
+                                    double w=Math.Round(i.W*factor),scaledH=Math.Round(i.H*factor);w+=w%2;scaledH+=scaledH%2;
+                                    Require(w<=7680&&scaledH<=7680&&w*scaledH<=33554432,"Scaled dimensions exceed the bounded CPU route.");
                                     if(scaler.Key=="xbr"||scaler.Key=="hqx"){
                                         double f=Math.Max(2,Math.Min(4,Math.Ceiling(factor-1e-6)));
                                         Require(i.W*f*i.H*f<=33554432,"Pixel-art intermediate exceeds the bounded CPU route.");
