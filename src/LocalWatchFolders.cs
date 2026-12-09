@@ -220,6 +220,8 @@ namespace FFmpegForge
         readonly System.Windows.Forms.Timer timer;
         readonly List<KeyValuePair<LocalWatchRule,LocalWatchScan>> scans=new List<KeyValuePair<LocalWatchRule,LocalWatchScan>>();
         readonly List<LocalWatchRule> rules=new List<LocalWatchRule>();
+        FileStream watchLease;
+        public bool CanEditRules{get{return watchLease!=null;}}
         volatile bool stop;
         volatile bool cancelCurrent;
         volatile bool busy;
@@ -231,6 +233,11 @@ namespace FFmpegForge
             config=path;this.allowed=allowed;this.log=log;
             timer=new System.Windows.Forms.Timer{Interval=1000};timer.Tick+=(s,e)=>Tick();
             try{
+                LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(config),true);
+                string lockPath=config+".lock";
+                if(File.Exists(lockPath))AdvancedRecovery.RequireLocalResource(lockPath);
+                try{watchLease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+                catch(IOException){log("Another Forge instance owns the watch rules; manual quick conversion remains available.");return;}
                 if(File.Exists(config)){
                     AdvancedRecovery.RequireLocalResource(config);
                     if(new FileInfo(config).Length>65536)throw new InvalidOperationException("Watch configuration too large.");
@@ -248,6 +255,7 @@ namespace FFmpegForge
         static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
         public void Configure(IEnumerable<LocalWatchRule> list,bool save=true)
         {
+            if(watchLease==null)throw new InvalidOperationException("Watch rules are owned by another Forge instance.");
             if(busy)throw new InvalidOperationException("A quick conversion is running.");
             var next=list.Select(Clone).ToArray();
             if(next.Length>32)throw new InvalidOperationException("At most 32 watch rules.");
@@ -283,19 +291,30 @@ namespace FFmpegForge
                 }catch(Exception ex){log("Watch folder paused: "+ex.Message);scans.Remove(entry);}
             }
         }
-        public void Start(string file,string destination,string preset)
+        public void Start(string file,string destination,string preset){StartMany(new[]{file},destination,preset);}
+        public void StartMany(IEnumerable<string> files,string destination,string preset)
         {
             if(stop||busy||!allowed())throw new InvalidOperationException("Another conversion is running.");
+            var profile=LocalQuickConvert.Find(preset);
+            var inputs=files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if(profile==null||inputs.Length==0||inputs.Length>100)throw new InvalidOperationException("Select 1–100 files and a valid quick preset.");
+            foreach(string file in inputs){AdvancedRecovery.RequireLocalResource(file);if(Formats.KindFromExt(file)!=profile.Kind)throw new InvalidOperationException("All files must match the selected preset.");}
+            destination=LocalQuickConvert.LocalDirectory(destination,false);
             cancelCurrent=false;busy=true;
             new Thread(()=>{
-                try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop||cancelCurrent));}
-                catch(OperationCanceledException){log("Local quick conversion cancelled.");}
-                catch(Exception ex){log("Local quick conversion failed: "+ex.Message);}
+                try{
+                    foreach(string file in inputs){
+                        if(stop||cancelCurrent)throw new OperationCanceledException();
+                        try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop||cancelCurrent));}
+                        catch(OperationCanceledException){throw;}
+                        catch(Exception ex){log("Local quick conversion failed: "+ex.Message);}
+                    }
+                }catch(OperationCanceledException){log("Local quick conversion cancelled.");}
                 finally{busy=false;}
             }){IsBackground=true,Name="Forge local quick conversion"}.Start();
         }
         public void Cancel(){if(busy)cancelCurrent=true;}
-        public void Dispose(){stop=true;timer.Stop();timer.Dispose();}
+        public void Dispose(){stop=true;timer.Stop();timer.Dispose();if(watchLease!=null){watchLease.Dispose();watchLease=null;}}
     }
     public sealed class LocalWatchForm:Form
     {
@@ -303,21 +322,26 @@ namespace FFmpegForge
         readonly ListBox list;
         readonly DarkCombo profiles;
         readonly Label status;
-        public LocalWatchForm(LocalWatchFolders service)
+        readonly string initialSource;
+        public LocalWatchForm(LocalWatchFolders service):this(service,null,null){}
+        public LocalWatchForm(LocalWatchFolders service,string source,string preset)
         {
-            this.service=service;Text="FFmpeg Forge Lite — Local quick conversion / watch folders";
+            this.service=service;initialSource=source;Text="FFmpeg Forge Lite — Local quick conversion / watch folders";
             StartPosition=FormStartPosition.CenterParent;BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);
             ClientSize=new Size(Theme.S(880),Theme.S(420));MinimumSize=new Size(Theme.S(700),Theme.S(360));
             var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
             profiles=new DarkCombo{Width=Theme.S(300),DropDownStyle=ComboBoxStyle.DropDownList};
-            foreach(var p in LocalQuickConvert.Profiles)profiles.Items.Add(p);profiles.SelectedIndex=0;top.Controls.Add(profiles);
+            foreach(var p in LocalQuickConvert.Profiles)profiles.Items.Add(p);profiles.SelectedIndex=Math.Max(0,Array.FindIndex(LocalQuickConvert.Profiles,p=>p.Key==preset));top.Controls.Add(profiles);
             AddButton(top,"Convert file…",145,()=>Quick());
             AddButton(top,"Add watch…",125,()=>Add());
+            AddButton(top,"Explorer menu…",135,()=>ShellMenu());
             var bottom=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
             AddButton(bottom,"Enable / disable",150,()=>Change(false));AddButton(bottom,"Remove",100,()=>Change(true));AddButton(bottom,"Cancel task",115,()=>{service.Cancel();status.Text="Cancellation requested.";});AddButton(bottom,"Close",100,()=>Close());
             status=new Label{Dock=DockStyle.Bottom,Height=Theme.S(64),Padding=new Padding(Theme.S(8)),ForeColor=Theme.Muted,Text="New stable files only; no overwrite or encoder fallback. Existing files are skipped when a watch rule starts. The main log reports results."};
             list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,HorizontalScrollbar=true};
             Controls.Add(list);Controls.Add(status);Controls.Add(bottom);Controls.Add(top);RefreshRules();
+            if(initialSource!=null)status.Text="Selected source: "+initialSource+" — choose Convert file to start.";
+            else if(!service.CanEditRules)status.Text="Another Forge instance owns watch rules; manual quick conversion is available.";
         }
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);DarkTitle.Apply(Handle);}
         void AddButton(Control row,string label,int w,Action action){
@@ -326,10 +350,15 @@ namespace FFmpegForge
         LocalQuickConvert.Profile Selected(){return (LocalQuickConvert.Profile)profiles.SelectedItem;}
         void RefreshRules(){list.Items.Clear();foreach(var r in service.Rules)list.Items.Add(r);}
         void Quick(){
-            using(var d=new OpenFileDialog{Filter=Formats.OpenDialogFilter()})if(d.ShowDialog(this)==DialogResult.OK)
+            using(var d=new OpenFileDialog{Filter=Formats.OpenDialogFilter(),Multiselect=true,FileName=initialSource??""})if(d.ShowDialog(this)==DialogResult.OK)
             using(var outdir=new FolderBrowserDialog{Description="Choose local output folder"})if(outdir.ShowDialog(this)==DialogResult.OK){
-                service.Start(d.FileName,outdir.SelectedPath,Selected().Key);status.Text="Conversion started; see main log.";
+                service.StartMany(d.FileNames,outdir.SelectedPath,Selected().Key);status.Text="Conversion started; see main log.";
             }
+        }
+        void ShellMenu(){
+            var choice=MessageBox.Show(this,"Install the per-user Explorer quick conversion menu?\nYes = install / update. No = remove. Cancel = leave unchanged.\nThe menu opens a visible Forge dialog; it does not start conversion automatically.","Explorer menu",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+            if(choice==DialogResult.Yes){LocalQuickShell.InstallCurrentUser(Application.ExecutablePath);status.Text="Explorer menu installed for this Windows user.";}
+            else if(choice==DialogResult.No){LocalQuickShell.RemoveCurrentUser();status.Text="Explorer menu removed.";}
         }
         void Add(){
             using(var d=new FolderBrowserDialog{Description="Choose a local watched folder"})if(d.ShowDialog(this)==DialogResult.OK){

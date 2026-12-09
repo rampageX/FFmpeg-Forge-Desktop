@@ -49,6 +49,29 @@ class LocalWatchSmoke
         Check(Fx.Run("-f lavfi -i testsrc2=size=160x144:rate=2:duration=1 -c:v apng -f apng "+Fx.Q(animated),1,null,null,()=>false,out err)==0,"APNG fixture: "+err);
         try{LocalQuickConvert.ConvertFile(animated,output,"png",null,()=>false);throw new Exception("Animation silently discarded");}catch(InvalidOperationException){}
         Console.WriteLine("PASS: four still-image presets, native RGBA PNG/WebP pixel hashes, alpha and animation refusal");
+        string sp,sk;
+        Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"mkv",fresh},out sp,out sk)&&sp==fresh&&sk=="mkv","GUI shell activation parse");
+        Check(!LocalQuickShell.Parse(new[]{fresh},out sp,out sk),"Ordinary GUI file arguments changed");
+        try{LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"flac",fresh},out sp,out sk);throw new Exception("Wrong source type accepted");}catch(InvalidOperationException){}
+        string reg=@"Software\FFmpegForgeLite\Test\"+Guid.NewGuid().ToString("N");
+        try{
+            using(var registry=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(reg)){
+                string exe=Path.Combine(root,"FFmpegForge.exe");
+                LocalQuickShell.Install(registry,exe);
+                using(var command=registry.OpenSubKey(@".mkv\shell\FFmpegForgeLite.Quick\shell\ForgeLite.mkv\command"))
+                    Check(command!=null&&(string)command.GetValue("")=="\""+exe+"\" "+LocalQuickShell.Activation+" mkv \"%1\"","Explorer command quoting");
+                using(var other=registry.CreateSubKey(@".mkv\shell\ForeignVerb"))other.SetValue("","Do not touch");
+                LocalQuickShell.Install(registry,exe);LocalQuickShell.Remove(registry);
+                using(var other=registry.OpenSubKey(@".mkv\shell\ForeignVerb"))Check(other!=null&&(string)other.GetValue("")=="Do not touch","Unowned verb modified");
+                using(var own=registry.OpenSubKey(@".mkv\shell\FFmpegForgeLite.Quick"))Check(own==null,"Owned menu not removed");
+                using(var foreign=registry.CreateSubKey(@".png\shell\FFmpegForgeLite.Quick"))foreign.SetValue("","Foreign");
+                try{LocalQuickShell.Install(registry,exe);throw new Exception("Foreign menu overwritten");}catch(InvalidOperationException){}
+            }
+        }finally{Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(reg,false);}
+        using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))
+        using(var second=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))
+            Check(service.CanEditRules&&!second.CanEditRules,"Watch rule lease did not exclude another instance");
+        Console.WriteLine("PASS: per-user Explorer menu registration, GUI activation, ownership and watch lease");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }
 }

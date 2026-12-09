@@ -1114,7 +1114,7 @@ namespace FFmpegForge
             m.Items.Add("Clear selected file In/Out", null, (s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.TimelineTrim=null;RefreshRow(j);SaveSessionQueue();}});
             m.Items.Add("Local plugins…", null, (s,e)=>{if(!running)using(var f=new LocalPluginForm(LocalPlugins.Root))f.ShowDialog(this);});
             m.Items.Add("Local preset center…", null, (s,e)=>{if(!running)using(var f=new LocalPresetForm(LocalPresets.Root,CaptureLocalPreset,ApplyLocalPreset))f.ShowDialog(this);});
-            m.Items.Add("Local quick conversion / watch folders…", null, (s,e)=>{if(!running&&localWatch!=null)using(var f=new LocalWatchForm(localWatch))f.ShowDialog(this);});
+            m.Items.Add("Local quick conversion / watch folders…", null, (s,e)=>{var j=SelectedJob();OpenLocalQuickFromShell(j==null?null:j.Path,null);});
             m.Items.Add("Cache management…", null, (s,e)=>{if(!running)using(var f=new CacheForm(CachePolicy.Read(settings),SaveCachePolicy))f.ShowDialog(this);});
             m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
             m.Items.Add("Pipeline Studio…", null, (s, e) =>
@@ -2032,6 +2032,7 @@ namespace FFmpegForge
         }
 
         public void AddFromCommandLine(string[] a) { AddPaths(a); }
+        public void OpenLocalQuickFromShell(string source,string preset){if(!running&&localWatch!=null)using(var f=new LocalWatchForm(localWatch,source,preset))f.ShowDialog(this);}
 
         void AddPaths(IEnumerable<string> paths)
         {

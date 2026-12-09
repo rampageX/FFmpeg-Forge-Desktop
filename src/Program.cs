@@ -36,7 +36,9 @@ namespace FFmpegForge
                                     "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 var f = new MainForm();
                 f.EnableSessionRecovery();
-                if (args.Length > 0) f.Shown += (s, e) => f.AddFromCommandLine(args);
+                string source,preset;
+                if(LocalQuickShell.Parse(args,out source,out preset))f.Shown+=(s,e)=>f.OpenLocalQuickFromShell(source,preset);
+                else if (args.Length > 0) f.Shown += (s, e) => f.AddFromCommandLine(args);
                 Application.Run(f);
             }
             catch (Exception ex) { Report(ex, true); }

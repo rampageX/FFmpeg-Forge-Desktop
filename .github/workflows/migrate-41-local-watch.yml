@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - local quick conversion and watch folders
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/LocalWatchFolders.cs', 'src/MainForm.cs', 'tests/LocalWatchSmoke.cs', 'tests/PipelineCacheProcessSmoke.cs', 'src/CacheStore.cs', '.github/workflows/migrate-41-local-watch.yml']
+    paths: ['src/LocalWatchFolders.cs', 'src/LocalQuickShell.cs', 'src/Program.cs', 'src/MainForm.cs', 'tests/LocalWatchSmoke.cs', 'tests/PipelineCacheProcessSmoke.cs', 'src/CacheStore.cs', '.github/workflows/migrate-41-local-watch.yml']
   workflow_dispatch:
 
 permissions:
