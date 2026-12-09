@@ -622,7 +622,7 @@ public static class SessionRecoverySmoke
         try{
             Check(Runner.SetFFmpeg(ffmpeg),"FFmpeg unavailable");
             string input=Path.Combine(root,"plugin test & 中文.mkv"),log;
-            int rc=Runner.Run("-hide_banner -nostdin -y -f lavfi -i testsrc2=size=160x96:rate=25 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 2 -c:v ffv1 -pix_fmt yuv420p -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a pcm_s16le "+Fx.Q(input),2,p=>{},l=>{},()=>false,out log);
+            int rc=Runner.Run("-hide_banner -nostdin -y -f lavfi -i testsrc2=size=160x96:rate=25 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 2 -vf setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 -pix_fmt yuv420p -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -field_order progressive -c:a pcm_s16le "+Fx.Q(input),2,p=>{},l=>{},()=>false,out log);
             Check(rc==0,"Plugin fixture: "+log);
             var srcBytes=File.ReadAllBytes(input);
             var output=LocalPlugins.Export(flip,LocalPlugins.Defaults(flip),input);
