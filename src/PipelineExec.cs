@@ -295,7 +295,7 @@ namespace FFmpegForge
                     settings.Grade.Enabled=true;
                     var error=ColorProduction.HdrManagedCheck(job,settings);
                     Require(error==null,error);
-                    r.V.Add(ColorProduction.HdrManagedChain(job)+",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL");r.ToneMapped=true;return;
+                    r.V.Add(ColorProduction.HdrManagedChain(job));r.ToneMapped=true;return;
                 }
                 // An ordinary native-depth grade retains Rec.709. Other managed/ACES/OCIO
                 // output spaces need their own route metadata and are not silently admitted.
@@ -851,6 +851,19 @@ namespace FFmpegForge
                     hdr.Light=light;
                 }else Require(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message","10-bit side data requires a separately verified preservation route: "+type);
             }
+        }
+        // Shared bounded streaming metadata gate for the standalone Color Studio.
+        // It admits uniform static HDR on input only; dynamic or unknown side
+        // data is rejected by the same parser used for verified Pipeline routes.
+        internal static long InspectToneMappingSignal(string path,string transfer,bool mapped,Func<bool> cancel)
+        {
+            path=AdvancedRecovery.RequireLocalResource(path);
+            string ext=Formats.ExtOf(path);
+            Require(new[]{"mkv","mp4","mov","m4v"}.Contains(ext),"Tone mapping requires local MKV/MP4/MOV input.");
+            Require(mapped?transfer=="bt709":transfer=="smpte2084"||transfer=="arib-std-b67","Unexpected tone mapping transfer.");
+            var result=VerifyDeep(path,ext=="mkv"?"matroska":"mov","yuv420p10le",mapped?"bt709":"bt2020nc",mapped?"bt709":"bt2020",transfer,"tv",null,cancel);
+            Require(!result.Any||!mapped&&transfer=="smpte2084","Unexpected static HDR side data in the selected signal.");
+            return result.Frames;
         }
         static StaticHdr VerifyDeep(string path,string demux,string pix,string matrix,string prim,string transfer,string range,string codec,Func<bool> cancel)
         {

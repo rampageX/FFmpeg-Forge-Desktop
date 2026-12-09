@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - HDR to SDR color management
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/ColorProduction.cs','src/RestorationProduction.cs','src/MainForm.cs','src/ColorStudioForm.cs','.github/workflows/migrate-41-hdr-color.yml']
+    paths: ['src/ColorProduction.cs','src/RestorationProduction.cs','src/MainForm.cs','src/ColorStudioForm.cs','src/PipelineExec.cs','.github/workflows/migrate-41-hdr-color.yml']
   workflow_dispatch:
 
 permissions:
@@ -242,8 +242,24 @@ jobs:
                       tm.TrimStart=1;Reject(hj2,tm,dst);tm.TrimStart=-1;
                       tm.Overwrite=true;Reject(hj2,tm,dst);tm.Overwrite=false;
                       if(tr=="smpte2084"){
-                          bool refused=false;try{HdrStudioProduction.Prepare(Fx.Info(Path.Combine(dir,"Mastering PQ.mkv")),tm,()=>false);}catch(InvalidOperationException e){refused=e.Message.Contains("side data");}
-                          Check(refused,"Tone mapping accepted unsupported mastering metadata");
+                          string ms=Path.Combine(dir,"Mastering PQ.mkv");var mj=Fx.Info(ms);
+                          string mr=Path.Combine(dir,"Static HDR reference.mkv");
+                          int mrc=Fx.Run("-i "+Fx.Q(ms)+" -map 0:v:0 -an -vf "+Fx.Q(vfref)+" -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(mr),2,null,null,()=>false,out why);
+                          Check(mrc==0,"Static HDR reference failed: "+why);
+                          Reject(mj,tm,dst);
+                          HdrStudioProduction.Prepare(mj,tm,()=>false);
+                          foreach(string codec in new[]{"ffv1","h265","av1"}){
+                              tm.VCodec=codec;string mo=Path.Combine(dir,"Static tone "+codec+".mkv");
+                              string mc=Build(mj,tm,mo);
+                              Check(mc.Contains("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA")&&mc.Contains("sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"),"Explicit HDR metadata removal missing");
+                              Run(mj,tm,mo);HdrStudioProduction.Verify(mj,tm,mo,()=>false);
+                              Check(ColorProduction.Tagged10(Fx.Info(mo)),"Static HDR to SDR signal");
+                              string meta=Fx.Probe("-select_streams v:0 -show_streams -show_frames -show_entries stream_side_data:frame_side_data=side_data_type -of json "+Fx.Q(mo));
+                              Check(!meta.Contains("Mastering display metadata")&&!meta.Contains("Content light level metadata")&&!meta.Contains("HDR10+"),"Static HDR metadata leaked to SDR output");
+                              if(codec=="ffv1")Check(Hash(mo,"0:v:0","-an -c:v rawvideo")==Hash(mr,"0:v:0","-an -c:v rawvideo"),"Static HDR reference mismatch");
+                          }
+                          tm.VCodec="ffv1";
+                          Console.WriteLine("PASS: main Color Studio static HDR10 to SDR, FFV1 reference pixels, HEVC/AV1 tags and no obsolete metadata");
                       }
                       try{HdrStudioProduction.Prepare(hj2,tm,()=>true);throw new Exception("Cancelled HDR scan accepted");}catch(OperationCanceledException){}
                   }

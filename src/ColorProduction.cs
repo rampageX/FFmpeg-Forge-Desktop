@@ -28,7 +28,7 @@ namespace FFmpegForge
         public static string HdrManagedChain(Job j){
             // Same Hable curve as the upstream Color Studio preview. Fixed signal
             // interpretation, with FFmpeg's normal signal peak inference.
-            return "zscale=pin=2020:tin="+j.ColorTransfer+":min=2020_ncl:rin=limited:t=linear:npl=100,format=gbrpf32le,zscale=p=709,tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p10le,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+            return "zscale=pin=2020:tin="+j.ColorTransfer+":min=2020_ncl:rin=limited:t=linear:npl=100,format=gbrpf32le,zscale=p=709,tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p10le,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL";
         }
         public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s)||(Managed(s)&&j.PixFmt=="yuv420p10le");}
         public static string SdrSpace(Job j){

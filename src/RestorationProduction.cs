@@ -221,7 +221,7 @@ namespace FFmpegForge
             string why=RestorationProduction.Check(j,s)??ColorProduction.Check(j,s);Need(why==null,why);
             Need(NeedsScan(j,s),"HDR processing is not active.");
             var f=new FileInfo(j.Path);long size=f.Length;DateTime time=f.LastWriteTimeUtc;
-            long count=Scan(j.Path,j.ColorTransfer,cancel);
+            long count=ColorProduction.HdrManaged(j,s)?PipelineExec.InspectToneMappingSignal(j.Path,j.ColorTransfer,false,cancel):Scan(j.Path,j.ColorTransfer,cancel);
             f.Refresh();Need(f.Exists&&f.Length==size&&f.LastWriteTimeUtc==time,"Source changed during HDR scan.");
             s.HdrStudioPath=j.Path;s.HdrStudioSize=size;s.HdrStudioWrite=time;s.HdrStudioFrames=count;
         }
@@ -231,7 +231,7 @@ namespace FFmpegForge
             var j=Fx.Info(output);
             bool mapped=ColorProduction.HdrManaged(source,s);
             Need((mapped?ColorProduction.Tagged10(j):Tagged(j)&&j.ColorTransfer==source.ColorTransfer)&&j.Width==source.Width&&j.Height==source.Height,"HDR processing output signal or dimensions changed.");
-            long frames=mapped?Scan(output,"bt709",cancel,"bt709","bt709"):Scan(output,source.ColorTransfer,cancel);
+            long frames=mapped?PipelineExec.InspectToneMappingSignal(output,"bt709",true,cancel):Scan(output,source.ColorTransfer,cancel);
             Need(frames==s.HdrStudioFrames,"HDR processing output frame count changed.");
         }
     }
