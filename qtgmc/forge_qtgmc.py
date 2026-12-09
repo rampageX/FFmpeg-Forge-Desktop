@@ -12,6 +12,7 @@ def main():
     ap.add_argument("-to", type=float, default=-1.0)
     ap.add_argument("-threads", type=int, default=0)
     ap.add_argument("-probe", action="store_true")
+    ap.add_argument("-strict-local", action="store_true")
     a = ap.parse_args()
 
     import vapoursynth as vs
@@ -31,6 +32,8 @@ def main():
     try:
         clip = core.bs.VideoSource(a.src, cachemode=0)   # index in memory, no cache file next to the video
     except Exception:
+        if a.strict_local:
+            raise
         clip = core.bs.VideoSource(a.src)
 
     order = a.order
@@ -62,7 +65,7 @@ def main():
     try:
         out.output(sys.stdout.buffer, y4m=True)
     except (BrokenPipeError, OSError):
-        return 0
+        return 1 if a.strict_local else 0
     sys.stdout.buffer.flush()
     return 0
 
