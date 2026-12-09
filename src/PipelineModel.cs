@@ -220,7 +220,7 @@ namespace FFmpegForge
                 T("audiolab", "Audio Lab", "Audio", CAud, "Audio Lab FFmpeg treatments: spectral denoise, declip, declick, vinyl, multiband compressor.")
                     .Add(TParam.Pick("dn", "Noise reduction", 1, "Off", "FFmpeg spectral (afftdn)")).Add(TParam.Pick("str", "Strength", 1, "Light", "Balanced", "Strong")).Add(TParam.Bool("declip", "Declip")).Add(TParam.Bool("declick", "Declick / crackle")).Add(TParam.Bool("vinyl", "Vinyl restoration")).Add(TParam.Pick("mbc", "Multiband compressor", 0, "Off", "Gentle", "Broadcast", "Loud"));
                 // engines (separate pass, lossless intermediate)
-                T("qtgmc", "QTGMC", "Engines", CFf, "QTGMC deinterlacing (VapourSynth); execution pending.").Engine = true;
+                T("qtgmc", "QTGMC", "Engines", CFf, "QTGMC deinterlacing (existing local VapourSynth installation). Full tagged Rec.709 interlaced 25 fps MKV, first processing node; no bwdif fallback.").Engine = true;
                 l[l.Count - 1].Add(TParam.Pick("mode", "Rate", 0, "Double rate (50 / 60p)", "Same rate (25 / 30p)")).Add(TParam.Pick("order", "Field order", 0, "Automatic", "Top field first", "Bottom field first"));
                 var rest = T("restore", "Restoration Studio", "Engines", CFf, "Single-pass DVD, anime and compressed restoration; other presets and stabilization are pending.");
                 rest.Add(TParam.Pick("src", "Source", 1, Restoration.SourceNames.Skip(1).Take(7).ToArray())).Add(TParam.Pick("str", "Strength", 1, "Light", "Balanced", "Strong")).Add(TParam.Bool("stab", "Stabilise"));
