@@ -530,6 +530,20 @@ public static class SessionRecoverySmoke
                 form.Close();
             }
             Check(File.Exists(activeFile),"UI inventory removed live cache");
+            var liveEntry=CacheStore.Inventory(dir).Single(e=>e.Key==Path.GetFileName(active.SessionDirectory));
+            Check(liveEntry.Categories.Count==1&&liveEntry.Categories["timeline"]==new FileInfo(activeFile).Length,"Managed category size mismatch");
+            var roots=new[]{new KeyValuePair<string,string>("user resource",target),new KeyValuePair<string,string>("duplicate",target),new KeyValuePair<string,string>("nested",Path.Combine(target,"nested")),new KeyValuePair<string,string>("missing",Path.Combine(root,"missing resource"))};
+            var resources=CacheStore.ProtectedInventory(roots);
+            Check(resources.Count==4&&resources[0].Complete&&resources[0].Files==1&&resources[0].Bytes==4&&!resources[1].Complete&&!resources[2].Complete&&resources[3].Complete&&resources[3].Files==0,"Protected resource accounting/deduplication");
+            using(var form=new CacheUsageForm(dir,roots)){
+                form.Show();
+                var table=(ListView)typeof(CacheUsageForm).GetField("table",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);
+                PumpUntil(()=>table.Items.Count>=5,"Cache category inventory UI");
+                Check(table.Items.Cast<ListViewItem>().Any(x=>x.Text=="timeline")&&table.Items.Cast<ListViewItem>().Any(x=>x.Text=="user resource"&&x.SubItems[2].Text=="Protected"),"Category/protected resource missing from UI");
+                form.Close();
+            }
+            Check(File.ReadAllText(Path.Combine(target,"keep.txt"))=="keep","Protected inventory modified a resource");
+
         }
         Console.WriteLine("PASS: leased cache ownership, age/budget/grace policies, locked-file and junction refusal, protected files and STA inventory");
     }
