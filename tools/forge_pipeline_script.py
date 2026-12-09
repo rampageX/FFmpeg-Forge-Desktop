@@ -41,7 +41,13 @@ def run_python(job, out):
         result = process(frame, index / job["rate"], index, dict(job["params"]))
         if not isinstance(result, np.ndarray) or result.dtype != np.uint8 or result.shape != shape:
             raise RuntimeError("Python result must be an unchanged-size uint8 RGB NumPy array")
-        out.write(np.ascontiguousarray(result).tobytes())
+        view = memoryview(np.ascontiguousarray(result)).cast("B")
+        offset = 0
+        while offset < len(view):
+            written = out.write(view[offset:])
+            if not written:
+                raise RuntimeError("Incomplete RGB output")
+            offset += written
     if sys.stdin.buffer.read(1):
         raise RuntimeError("Unexpected additional input frames")
 

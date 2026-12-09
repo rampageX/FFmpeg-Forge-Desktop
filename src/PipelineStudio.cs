@@ -356,7 +356,7 @@ namespace FFmpegForge
                 var no=new FlatBtn("Cancel"){Width=Theme.S(100),Height=Theme.S(34)};no.Click+=(s,e)=>{f.DialogResult=DialogResult.Cancel;f.Close();};
                 var yes=new FlatBtn("Allow this run"){Width=Theme.S(150),Height=Theme.S(34)};yes.Click+=(s,e)=>{f.DialogResult=DialogResult.OK;f.Close();};
                 buttons.Controls.Add(no);buttons.Controls.Add(yes);f.Controls.Add(text);f.Controls.Add(warning);f.Controls.Add(buttons);
-                f.CancelButton=no;return f.ShowDialog(this)==DialogResult.OK;
+                f.KeyPreview=true;f.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){f.DialogResult=DialogResult.Cancel;f.Close();}};return f.ShowDialog(this)==DialogResult.OK;
             }
         }
         void RunPipeline()
