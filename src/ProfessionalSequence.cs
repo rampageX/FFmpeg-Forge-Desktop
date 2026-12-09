@@ -33,6 +33,9 @@ namespace FFmpegForge
             Need(new[]{24,25,30,50,60}.Contains(fps),"Unsupported CFR.");
             return ScanFrames(args,w,h,pix,true,2000000,(time,index)=>Need(Math.Abs(Fx.D(time)-index/(double)fps)<=0.0015,"Nonzero, VFR or discontinuous video timestamp."),cancel);
         }
+        internal static int VerifyTimeline(string args,int w,int h,string pix,int fps,IList<int> expected,Func<bool> cancel){
+            return ScanFrames(args,w,h,pix,true,2000000,(time,index)=>Need(index<expected.Count&&Math.Abs(Fx.D(time)-expected[index]/(double)fps)<=0.0015,"Output decoded presentation timestamp mismatch."),cancel);
+        }
         static int ScanFrames(string args,int w,int h,string pix,bool source,int maximum,Action<string,int> accept,Func<bool> cancel){
             int count=0;decimal prev=0;
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file "+args+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,width,height,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=1:nk=0"){
