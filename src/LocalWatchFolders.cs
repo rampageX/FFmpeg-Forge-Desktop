@@ -38,7 +38,8 @@ namespace FFmpegForge
             new Profile("png","Still image to PNG (lossless RGB)",MediaKind.Image,"png","png",null),
             new Profile("jpg","Still image to JPEG (opaque)",MediaKind.Image,"jpg","mjpeg",null),
             new Profile("webp","Still image to WebP (lossless RGB)",MediaKind.Image,"webp","libwebp",null),
-            new Profile("avif","Still image to AVIF (opaque)",MediaKind.Image,"avif","libaom-av1",null)
+            new Profile("avif","Still image to AVIF (opaque)",MediaKind.Image,"avif","libaom-av1",null),
+            new Profile("heic","Still image to HEIC (opaque)",MediaKind.Image,"heic","libx265",null)
         };
         public static Profile Find(string key){return Profiles.FirstOrDefault(p=>p.Key==key);}
         public static string LocalDirectory(string path,bool create)
@@ -61,6 +62,7 @@ namespace FFmpegForge
             if(Formats.KindFromExt(path)!=p.Kind)throw new InvalidOperationException("Input type does not match the selected preset.");
             AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);AdvancedRecovery.RequireLocalResource(Runner.FFprobe);
             directory=LocalDirectory(directory,false);
+            if(p.Key=="heic"){string target=Path.Combine(directory,Path.GetFileNameWithoutExtension(path)+" (quick heic).heic");LocalHeif.Encode(path,target,90,0,0,0,0,log,cancel);return target;}
             if(p.Kind==MediaKind.Image)return ConvertImage(path,directory,p,log,cancel);
             var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
             int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"?f.VCodec=="h264":f.VCodec==p.Codec)));
@@ -79,7 +81,7 @@ namespace FFmpegForge
         static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
             {"png","png_pipe"},{"jpg","jpeg_pipe"},{"jpeg","jpeg_pipe"},{"bmp","bmp_pipe"},{"webp","webp_pipe"}
         };
-        sealed class ImageInfo {public int Width,Height;public string Pixel,Codec;public bool Alpha;}
+        public sealed class ImageInfo {public int Width,Height;public string Pixel,Codec;public bool Alpha;}
         static ImageInfo ImageProbe(string path,string demuxer)
         {
             string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -count_frames -show_entries stream=codec_type,codec_name,width,height,pix_fmt,nb_read_frames -of json "+Fx.Q(path),30000);
@@ -129,6 +131,12 @@ namespace FFmpegForge
                     }
                 }
             }
+        }
+        public static ImageInfo ProbeOpaqueStill(string path,out string demux){
+            if(!ImageDemuxers.TryGetValue(Formats.ExtOf(path),out demux))throw new InvalidOperationException("HEIC input supports PNG, JPEG, BMP and static WebP.");
+            RejectAnimation(path,demux);var image=ImageProbe(path,demux);
+            if(image.Alpha||!new[]{"rgb24","bgr24","gray","gray8","yuv420p","yuv422p","yuv444p","yuvj420p","yuvj422p","yuvj444p","gbrp"}.Contains(image.Pixel))throw new InvalidOperationException("HEIC requires an opaque non-indexed 8-bit image.");
+            return image;
         }
         static string ConvertImage(string path,string directory,Profile p,Action<string> log,Func<bool> cancel)
         {

@@ -1,0 +1,85 @@
+name: Forge Lite 4.1 migration - HEIC still image
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/LocalHeif.cs','src/Formats.cs','src/Engine.cs','src/MainForm.cs','src/LocalWatchFolders.cs','tests/LocalHeifSmoke.cs','.github/workflows/migrate-41-heic.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-heic
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual HEVC still image and HEIF item container
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'HEIC & (tests)'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LocalHeifSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LocalHeifSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'HEIC smoke compilation failed' }
+          & dist/LocalHeifSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'HEIC smoke failed' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Independent libheif decode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check 'pillow-heif==0.22.0'
+          if ($LASTEXITCODE -ne 0) { throw 'Independent libheif decoder install failed' }
+          $root = Join-Path $env:RUNNER_TEMP 'HEIC & (tests)'
+          $code = @'
+          import sys
+          from pathlib import Path
+          from pillow_heif import open_heif
+          for name,size in [('HEIC & (input) (quick heic).heic',(160,144)),('resized.heic',(96,64))]:
+              im=open_heif(Path(sys.argv[1])/name)
+              assert len(im)==1 and im.size==size and im.mode=='RGB', (name,im.size,im.mode)
+              data=im.data
+              assert len(data)>=size[0]*size[1]*3 and max(data)>min(data)
+          print('PASS: independent libheif decoded both HEIC images at expected sizes')
+          '@
+          $p=Join-Path $env:RUNNER_TEMP verify_heic.py
+          [IO.File]::WriteAllText($p,$code)
+          python $p $root
+          if ($LASTEXITCODE -ne 0) { throw 'Independent HEIC decode failed' }

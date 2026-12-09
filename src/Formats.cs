@@ -214,6 +214,7 @@ namespace FFmpegForge
             I("webp", "WEBP — Modern web", "webp", false);
             I("webp", "WEBP — Lossless", "webpll", false);
             I("avif", "AVIF — Next-gen (AV1)", "avif", false);
+            I("heic", "HEIC — HEVC still (opaque SDR)", "heic", false);
             I("jxl",  "JXL — JPEG XL", "jxl", true);
             I("bmp",  "BMP — Bitmap Windows", "bmp", true);
             I("tiff", "TIFF — Print / pro", "tiff", true);
@@ -254,6 +255,7 @@ namespace FFmpegForge
                 case "opus": return "libopus";
                 case "vorbis": return "libvorbis";
                 case "avif": return "libaom-av1";
+                case "heic": return "libx265";
                 case "jxl": return "libjxl";
                 case "webp": case "webpll": return "libwebp";
                 case "webpanim": return "libwebp_anim";

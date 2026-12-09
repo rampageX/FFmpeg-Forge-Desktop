@@ -1403,7 +1403,7 @@ namespace FFmpegForge
             else cbAKbps.Enabled = true;
             if (f.Kind == MediaKind.Image)
             {
-                bool q = f.VCodec == "mjpeg" || f.VCodec == "webp" || f.VCodec == "avif" || f.VCodec == "jxl" || f.Dynamic;
+                bool q = f.VCodec == "mjpeg" || f.VCodec == "webp" || f.VCodec == "avif" || f.VCodec == "heic" || f.VCodec == "jxl" || f.Dynamic;
                 tbImgQ.Enabled = q;
             }
             UpdateNvCrfRow();
@@ -2317,6 +2317,7 @@ namespace FFmpegForge
             string err;var s=SourceTrim.ForJob(j,Snapshot(),out err);
             if(s!=null)s=AutoPilotProduction.ForJob(j,s,out err);
             if(s==null){Log("Impossible: "+err,Theme.Error);return;}
+            if(s.Format!=null&&s.Format.VCodec=="heic"){string he=LocalHeif.Check(j,s);Log(he==null?"HEIC: one-frame libx265 MP4 encode, followed by verified HEIF item packaging.":he,he==null?Theme.Text:Theme.Error);return;}
             if(s.SmartResume){try{Log("Resume: "+ResumeEncoding.QueueVideoArgs(j,s)+"; independent 60 s segments, verified join; no single FFmpeg command.",Theme.Text);}catch(Exception ex){Log("Impossible: "+ex.Message,Theme.Error);}return;}
             double exp;
             string exe, args;
@@ -2421,6 +2422,18 @@ namespace FFmpegForge
                 if(s!=null)s=AutoPilotProduction.ForJob(job,s,out autoError);
                 if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ Per-file settings: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
 
+                if(s.Format.VCodec=="heic"){
+                    job.Status=StConverting;job.Started=DateTime.Now;job.Progress=0;
+                    try{
+                        string check=LocalHeif.Check(job,s);if(check!=null)throw new InvalidOperationException(check);
+                        string destination=MakeOutPath(job,s,false);job.Output=destination;
+                        UI(()=>{statusLbl.Text="HEIC "+(index+1)+" / "+jobs.Count+" — "+Path.GetFileName(job.Path);RefreshRow(job);});
+                        LocalHeif.Encode(job.Path,destination,s.ImgQuality,s.ResW,s.ResH,s.ScaleMode,s.Rotate,line=>UI(()=>Log("   "+line,Theme.Muted)),()=>cancelRequested);
+                        job.Status=StDone;job.Progress=1;lastOutput=destination;ok++;UI(()=>{overall.Value=(index+1.0)/jobs.Count;Log("✓ Verified HEIC: "+Path.GetFileName(destination),Theme.Success);});
+                    }catch(OperationCanceledException){job.Status=StCancelled;}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string why=ex.Message;UI(()=>Log("✗ HEIC: "+why,Theme.Error));}
+                    UI(()=>RefreshRow(job));continue;
+                }
                 if(s.SmartResume){
                     job.Status=StConverting;job.Started=DateTime.Now;job.Progress=0;
                     try{

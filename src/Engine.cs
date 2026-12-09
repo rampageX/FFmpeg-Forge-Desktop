@@ -178,6 +178,7 @@ namespace FFmpegForge
             var pre = new List<string>();
             var post = new List<string>();
             var fmt = s.Format;
+            if(fmt.VCodec=="heic"){error="HEIC is a verified two-stage GUI route.";return null;}
             MediaKind src = job.Kind == MediaKind.Unknown ? (job.HasVideo ? MediaKind.Video : MediaKind.Audio) : job.Kind;
             bool animated = IsAnimatedImageSource(job);
             if (animated) src = MediaKind.Video;
