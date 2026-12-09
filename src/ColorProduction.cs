@@ -79,11 +79,13 @@ namespace FFmpegForge
             }
             return true;
         }
+        public static bool SupportsLut(string p){return !String.IsNullOrEmpty(p)&&new[]{".cube",".3dl",".dat",".m3d",".csp"}.Contains(Path.GetExtension(p).ToLowerInvariant());}
         static string LutCheck(string p)
         {
             if(string.IsNullOrEmpty(p))return null;
-            if(!File.Exists(p)||!Path.IsPathRooted(p))return "Grade LUT not found: "+p;
-            if(!new[]{".cube",".3dl"}.Contains(Path.GetExtension(p).ToLowerInvariant()))return "Production LUT format must be .cube or .3dl.";
+            if(!SupportsLut(p))return "Production LUT format must be .cube, .3dl, .dat, .m3d or .csp.";
+            try{AdvancedRecovery.RequireLocalResource(p);long size=new FileInfo(p).Length;if(size<1||size>64L*1024*1024)return "LUT must be nonempty and at most 64 MiB.";}
+            catch(Exception ex){return "Grade LUT is not a safe local resource: "+ex.Message;}
             // The inherited filter quoting is safe for drive colons and quoted spaces, but
             // not all graph delimiters or literal apostrophes. Reject rather than silently skip.
             if(p.IndexOfAny(new[]{'\'','"',';',',','[',']','\r','\n','\0'})>=0)return "Move the LUT to a path without FFmpeg graph delimiters or quotes.";

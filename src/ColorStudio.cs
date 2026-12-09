@@ -19,7 +19,7 @@ namespace FFmpegForge
         public string CurveM = "", CurveR = "", CurveG = "", CurveB = "";   // FFmpeg curves points "x/y x/y"
         /// HSL: [band r, y, g, c, b, m][hue °, saturation -1..1, lightness -1..1]
         public double[][] Hsl = { new double[3], new double[3], new double[3], new double[3], new double[3], new double[3] };
-        public string Lut;                 // .cube / .3dl
+        public string Lut;                 // .cube / .3dl / .dat / .m3d / .csp
         public string CmIn = "auto", CmOut = "auto";     // colour management (zscale)
         public int Aces;                   // 0 off, 1 built-in ACES (Hill fit RRT/ODT), 2 ACES through OpenColorIO
         public string OcioConfig, OcioIn, OcioOut, OcioDisplay, OcioView;   // OpenColorIO (baked into LUTs)

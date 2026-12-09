@@ -55,7 +55,8 @@ namespace FFmpegForge
             try{
                 if(p.Length<3||!Char.IsLetter(p[0])||p[1]!=':'||p[2]!='\\'||p.Substring(2).Contains(":")||Path.GetFullPath(p)!=p||
                     p.IndexOfAny(new[]{'\'','"',';',',','[',']','\r','\n','\0'})>=0||
-                    !new[]{".cube",".3dl"}.Contains(Path.GetExtension(p).ToLowerInvariant()))return "unavailable";
+                    !ColorProduction.SupportsLut(p))return "unavailable";
+                AdvancedRecovery.RequireLocalResource(p);
                 var f=new FileInfo(p);
                 if(!f.Exists||f.Length<1||f.Length>64L*1024*1024||(f.Attributes&FileAttributes.ReparsePoint)!=0)return "unavailable";
                 for(var dir=f.Directory;dir!=null;dir=dir.Parent)if((dir.Attributes&FileAttributes.ReparsePoint)!=0)return "unavailable";
