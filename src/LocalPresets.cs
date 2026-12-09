@@ -65,6 +65,72 @@ namespace FFmpegForge
             var p=new LocalPreset{Name=MiniJson.Str(d,"name"),Group=MiniJson.Str(d,"group"),Description=MiniJson.Str(d,"description"),Settings=map.ToDictionary(x=>x.Key,x=>(string)x.Value,StringComparer.Ordinal)};
             Validate(p);return p;
         }
+        public static LocalPreset ParseAny(string text){
+            Need(text!=null&&new UTF8Encoding(false,true).GetByteCount(text)<=Limit,"Preset exceeds size limit.");
+            text=text.TrimStart('\uFEFF',' ','\r','\n','\t');
+            return text.StartsWith("{",StringComparison.Ordinal)?Parse(text):ParseLegacy(text);
+        }
+        // Explicit mapping of known upstream 4.1 fields. Never copy arbitrary
+        // INI keys or silently discard unsupported settings.
+        public static LocalPreset ParseLegacy(string text){
+            Need(text!=null&&new UTF8Encoding(false,true).GetByteCount(text)<=Limit,"Preset exceeds size limit.");
+            var meta=new Dictionary<string,string>(StringComparer.Ordinal);
+            var values=new Dictionary<string,string>(StringComparer.Ordinal);
+            bool section=false;
+            foreach(string raw in text.TrimStart('\uFEFF').Replace("\r","").Split('\n')){
+                string line=raw.Trim();if(line.Length==0||line.StartsWith(";")||line.StartsWith("#"))continue;
+                if(line=="[settings]"){Need(!section,"Duplicate settings section.");section=true;continue;}
+                int i=line.IndexOf('=');Need(i>0,"Invalid upstream preset line.");
+                string key=line.Substring(0,i).Trim(),value=line.Substring(i+1).Trim();
+                var map=section?values:meta;
+                Need(!map.ContainsKey(key),"Duplicate preset field: "+key);
+                if(!section)Need(new[]{"name","group","description"}.Contains(key),"Unknown preset metadata: "+key);
+                map.Add(key,value);
+            }
+            Need(section&&meta.ContainsKey("name")&&values.Count>0,"Missing preset name or settings.");
+            var p=new LocalPreset{Name=meta["name"],Group=meta.ContainsKey("group")?meta["group"]:"Imported",Description=meta.ContainsKey("description")?meta["description"]:"Imported upstream preset"};
+            foreach(var kv in values){
+                string v=kv.Value;
+                switch(kv.Key){
+                    case "format":
+                        var fmts=Formats.All.Where(f=>!f.Dynamic&&f.Label==v).ToArray();
+                        Need(fmts.Length==1,"Unavailable upstream format: "+v);
+                        var f=fmts[0];
+                        p.Settings.Add("category",f.Kind.ToString());p.Settings.Add("format",v);
+                        p.Settings.Add("format_identity",MiniJson.Write(new[]{f.Kind.ToString(),"0",f.Label??"",f.Ext??"",f.Muxer??"",f.VCodec??"",f.ACodec??"",f.Extra??"",f.Image2?"1":"0"}));break;
+                    case "vcodec":
+                        Need(Formats.VideoCodecs.Any(c=>c.Key==v),"Unavailable upstream video codec: "+v);
+                        p.Settings.Add("video_codec",v);p.Settings.Add("video_encoder_identity","");break;
+                    case "acodec":
+                        Need(Formats.AudioCodecsForVideo.Any(c=>c.Key==v),"Unavailable upstream audio codec: "+v);
+                        p.Settings.Add("audio_codec",v);p.Settings.Add("audio_encoder_identity","");break;
+                    case "quality":
+                        p.Settings.Add("quality",LegacyIndex(v,new[]{"Maximum","Very high (recommended)","Balanced","Compact","Very compact"}));break;
+                    case "preset":
+                        p.Settings.Add("preset",LegacyIndex(v,new[]{"Ultra fast","Very fast","Fast","Medium","Slow (better)","Very slow (best)"}));break;
+                    case "akbps":
+                        Need(new[]{"Auto","64","96","128","160","192","256","320","448","640"}.Contains(v),"Unavailable upstream audio bitrate: "+v);
+                        p.Settings.Add("audio_bitrate",v);break;
+                    case "normalize":
+                        Need(v=="0"||v=="1","Invalid normalization flag.");p.Settings.Add("normalize",v);break;
+                    case "loud_target":
+                        Need(new[]{"0","1","2"}.Contains(v),"Unavailable measured loudness target.");
+                        p.Settings.Add("measured_loudness",v);break;
+                    default:throw new InvalidOperationException("Unsupported upstream preset setting: "+kv.Key);
+                }
+            }
+            if(p.Settings.ContainsKey("measured_loudness")){
+                // Upstream uses normalize=1 together with loud_target.
+                // Lite has a separate measured mode; single-pass normalization
+                // must be disabled rather than combined with measured mode.
+                p.Settings["normalize"]="0";
+            }
+            Validate(p);return p;
+        }
+        static string LegacyIndex(string value,string[] options){
+            int i;Need(Int32.TryParse(value,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out i)&&i>=0&&i<options.Length,"Invalid upstream option index: "+value);
+            return options[Int32.Parse(value,System.Globalization.CultureInfo.InvariantCulture)];
+        }
         static string LocalPath(string path,bool directory,bool create){
             Need(!String.IsNullOrWhiteSpace(path)&&path.Length>=3&&Char.IsLetter(path[0])&&path[1]==':'&&path[2]=='\\'&&path.Substring(2).IndexOf(':')<0&&Path.GetFullPath(path)==path,"Preset path must be absolute and local.");
             var drive=new DriveInfo(Path.GetPathRoot(path));Need(drive.DriveType==DriveType.Fixed||drive.DriveType==DriveType.Removable||drive.DriveType==DriveType.Ram,"Preset path must be on ordinary local storage.");
@@ -87,7 +153,7 @@ namespace FFmpegForge
                 Need(f.Length<=Limit,"Preset exceeds size limit.");
                 using(var sr=new StreamReader(f,new UTF8Encoding(false,true),false))text=sr.ReadToEnd();
             }
-            var p=Parse(text);p.Path=path;return p;
+            var p=ParseAny(text);p.Path=path;return p;
         }
         public static void Export(string path,LocalPreset preset){
             path=LocalPath(path,false,false);
