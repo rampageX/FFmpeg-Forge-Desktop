@@ -217,6 +217,37 @@ jobs:
                   var badAudio=new Pipeline();var ba=badAudio.Add("source",0,0);var bv=badAudio.Add("ffmpeg",0,0,"chain","hflip");badAudio.Link(ba,bv);var bo=Output(badAudio,bv," (bad audio)");bo.P["format"]=ao.P["format"];
                   Reject(()=>Plan(badAudio,proSrc,dir),"audio output ignoring video filter");
                   Console.WriteLine("PASS: actual conventional video/audio delivery matrix, codec/stream/duration checks, lossless audio hash and filtered audio-only output");
+                  // Independent audio inputs and explicit original-track selection.
+                  string a82wav=Path.Combine(dir,"Independent & (audio).wav");
+                  string a82multi=Path.Combine(dir,"Independent & (multi).mka");
+                  string a82err;
+                  Check(Fx.Run("-f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=44100:duration=2")+" -c:a pcm_s16le "+Fx.Q(a82wav),2,null,null,()=>false,out a82err)==0,"Standalone WAV fixture: "+a82err);
+                  Check(Fx.Run("-i "+Fx.Q(a82wav)+" -f lavfi -i "+Fx.Q("sine=frequency=880:sample_rate=48000:duration=2")+" -map 0:a:0 -map 1:a:0 -c:a flac "+Fx.Q(a82multi),2,null,null,()=>false,out a82err)==0,"Two-track fixture: "+a82err);
+                  var a82g=new Pipeline();var a82s=a82g.Add("source",0,0);
+                  var a82o=Output(a82g,a82s," (audio input FLAC)");a82o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="flac").ToString();
+                  var a82p=Plan(a82g,a82wav,dir);PipelineExec.Execute(a82p,null,Console.WriteLine,()=>false);
+                  string a82harg="-c:a pcm_s16le -f hash -hash sha256 -";
+                  string a82hash=Fx.Capture("-loglevel error -i "+Fx.Q(a82wav)+" -map 0:a:0 "+a82harg).Trim();
+                  Check(a82hash.StartsWith("SHA256=")&&a82hash==Fx.Capture("-loglevel error -i "+Fx.Q(a82p[0].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Independent WAV to FLAC sample mismatch");
+                  a82o.P["suffix"]=" (FLAC input WAV)";a82o.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="wav"&&x.ACodec=="pcm16").ToString();
+                  var a82back=Plan(a82g,a82p[0].Destination,dir);PipelineExec.Execute(a82back,null,Console.WriteLine,()=>false);
+                  Check(a82hash==Fx.Capture("-loglevel error -i "+Fx.Q(a82back[0].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Independent FLAC to WAV sample mismatch");
+                  Reject(()=>Plan(a82g,a82multi,dir),"ambiguous multi-audio input");
+                  for(int a82tr=1;a82tr<=2;a82tr++){
+                      a82s.P["atrack"]=a82tr.ToString();a82o.P["suffix"]=" (track "+a82tr+")";
+                      var a82tp=Plan(a82g,a82multi,dir);PipelineExec.Execute(a82tp,null,Console.WriteLine,()=>false);
+                      string a82th=Fx.Capture("-loglevel error -i "+Fx.Q(a82multi)+" -map 0:a:"+(a82tr-1)+" "+a82harg).Trim();
+                      Check(a82th.StartsWith("SHA256=")&&a82th==Fx.Capture("-loglevel error -i "+Fx.Q(a82tp[0].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Selected audio track sample mismatch");
+                  }
+                  a82s.P["atrack"]="3";Reject(()=>Plan(a82g,a82multi,dir),"missing selected audio track");
+                  a82s.P["atrack"]="0";Reject(()=>Plan(badAudio,a82wav,dir),"video filter on independent audio");
+                  var a82video=new Pipeline();var a82vs=a82video.Add("source",0,0);Output(a82video,a82vs," (invalid video)");
+                  Reject(()=>Plan(a82video,a82wav,dir),"video output from audio-only input");
+                  a82s.P["atrack"]="1";
+                  a82o.P["suffix"]=" (selected video track)";
+                  var a82vtrack=Plan(a82g,proSrc,dir);PipelineExec.Execute(a82vtrack,null,Console.WriteLine,()=>false);
+                  Check(pah==Fx.Capture("-loglevel error -i "+Fx.Q(a82vtrack[0].Destination)+" -map 0:a:0 "+a82harg).Trim(),"Selected audio track from video sample mismatch");
+                  Console.WriteLine("PASS: standalone WAV/FLAC, explicit multitrack audio export and decoded sample hashes");
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
                   var c=p.Nodes.Single(n=>n.Type=="condition");c.P["value"]="1000";
