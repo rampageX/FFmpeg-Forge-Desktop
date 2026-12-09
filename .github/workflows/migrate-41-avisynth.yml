@@ -76,7 +76,7 @@ jobs:
             if($unique.Count -ne 1){throw "Ambiguous distinct x64 $name variants"}
             return $matches[0]
           }
-          $dll = @(Find-X64Dll (Join-Path $root 'avs') 'AviSynth.dll')
+          $dll = @(Find-X64Dll (Join-Path $root 'avs/AviSynthPlus_3.7.6_20261025-filesonly/x64') 'AviSynth.dll')
           Copy-Item $dll[0].FullName (Join-Path $ff.DirectoryName 'AviSynth.dll') -Force
           $plugin='ffms2-5.0-msvc.7z'
           gh release download 5.0 -R FFMS/ffms2 -p $plugin -D $root
