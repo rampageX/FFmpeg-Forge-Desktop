@@ -491,7 +491,20 @@ jobs:
                       Check(Fx.Run("-i "+Fx.Q(tmsrc)+" -vf "+Fx.Q(ColorProduction.HdrManagedChain(Fx.Info(tmsrc)))+" -an -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(tmref),1,null,null,()=>false,out colerr)==0,"Tone map reference encode: "+colerr);
                       Check(colhash(tmref).StartsWith("SHA256=")&&colhash(tmref)==colhash(tmplans[0].Destination)&&colhash(tmref)!=colhash(tmsrc),"Tone map samples");
                   }
-                  Reject(()=>Plan(colg,a86meta,dir),"HDR tone mapping with unqualified static side data");
+                  string staticTmRef=Path.Combine(dir,"Static HDR tone map reference.mkv");
+                  Check(Fx.Run("-i "+Fx.Q(a86meta)+" -vf "+Fx.Q(ColorProduction.HdrManagedChain(Fx.Info(a86meta)))+" -an -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(staticTmRef),1,null,null,()=>false,out colerr)==0,"Static HDR tone map reference: "+colerr);
+                  var tmout=colg.Nodes.Single(n=>n.Type=="output");
+                  foreach(string ck in new[]{"ffv1","h265","av1"}){
+                      tmout.P["vcodec"]=Formats.VideoCodecs.FindIndex(c=>c.Key==ck).ToString();
+                      tmout.P["suffix"]=" (static tone "+ck+")";
+                      var t=Plan(colg,a86meta,dir);
+                      Check(t.Count==1&&t[0].DeepMaster==null&&t[0].DeepLight==null&&t[0].DeepNativeMaster==null&&t[0].DeepFrames==25&&t[0].DeepTransfer=="bt709","Static tone mapping output plan");
+                      PipelineExec.Execute(t,null,Console.WriteLine,()=>false);
+                      string side=Fx.Probe("-select_streams v:0 -show_streams -show_frames -show_entries stream_side_data:frame_side_data=side_data_type -of json "+Fx.Q(t[0].Destination));
+                      Check(!side.Contains("Mastering display metadata")&&!side.Contains("Content light level metadata")&&!side.Contains("HDR10+"),"Stale HDR metadata in SDR output");
+                      if(ck=="ffv1")Check(colhash(staticTmRef)==colhash(t[0].Destination)&&colhash(staticTmRef)!=colhash(a86meta),"Static tone mapped reference pixels");
+                  }
+                  Console.WriteLine("PASS: explicit static HDR10 PQ to Rec.709 tone mapping, metadata removal and lossless reference pixels in FFV1, HEVC and AV1");
                   Console.WriteLine("PASS: native 10-bit Color Studio wheels/curves, LUT strength, PQ/HLG tone mapping and reference hashes");
                   // A long low-resolution source exercises streaming rather than a giant JSON capture.
                   string a88long=Path.Combine(dir,"Long HDR frame scan.mkv"),a88le;

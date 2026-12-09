@@ -294,7 +294,7 @@ namespace FFmpegForge
                     settings.Grade.Enabled=true;
                     var error=ColorProduction.HdrManagedCheck(job,settings);
                     Require(error==null,error);
-                    r.V.Add(ColorProduction.HdrManagedChain(job));r.ToneMapped=true;return;
+                    r.V.Add(ColorProduction.HdrManagedChain(job)+",sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL");r.ToneMapped=true;return;
                 }
                 // An ordinary native-depth grade retains Rec.709. Other managed/ACES/OCIO
                 // output spaces need their own route metadata and are not silently admitted.
@@ -610,9 +610,9 @@ namespace FFmpegForge
                     if(i.Deep&&!audioOnly){
                         Require(!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||key=="nvh265"||key=="nvav1"||!i.Hdr&&key=="h264")&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&r.Cache==null&&!r.TimingChanged&&start==0&&Math.Abs(dur-i.Duration)<0.000001,"10-bit video requires full progressive source and native 10-bit MKV/MP4 encoder, without cache or timing changes.");
                         if(deep==null){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");deep=VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);}
-                        Require(!deep.Any||i.Transfer=="smpte2084"&&(key=="ffv1"||key=="h265"||key=="av1"),"Static HDR10 metadata preservation currently requires PQ FFV1, software HEVC or software AV1.");
-                        if(r.ToneMapped)Require(!deep.Any&&(key=="ffv1"||key=="h265"||key=="av1"),"HDR tone mapping currently requires a signal-only source without static/dynamic metadata and a software 10-bit encoder.");
-                        if(deep.NativeMaster!=null&&deep.Master==null&&key=="h265")St2086Master(deep.NativeMaster); // reject out-of-range conversion before encoding
+                        Require(r.ToneMapped||!deep.Any||i.Transfer=="smpte2084"&&(key=="ffv1"||key=="h265"||key=="av1"),"Static HDR10 metadata preservation currently requires PQ FFV1, software HEVC or software AV1.");
+                        if(r.ToneMapped){Require(key=="ffv1"||key=="h265"||key=="av1","HDR tone mapping currently requires a software 10-bit encoder.");if(deep.Any&&log!=null)log("HDR to SDR: use source mastering/light metadata during tone mapping; remove obsolete HDR static metadata from output.");}
+                        if(!r.ToneMapped&&deep.NativeMaster!=null&&deep.Master==null&&key=="h265")St2086Master(deep.NativeMaster); // reject out-of-range conversion before encoding
                     }
                     if(copyAll)Require(!audioOnly&&fmt.Ext=="mkv"&&!pro&&delivery==null&&VideoKeys.Contains(key)&&n.Int("akbps",0)==0&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced,"Copy all audio requires ordinary MKV video output, full source, no audio bitrate, audio filters, cache or timing changes.");
                     if(encodeAll)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&(fmt.ACodec=="aac"||fmt.ACodec=="flac")&&(!FixedAudio(fmt.ACodec)||n.Int("akbps",0)==0)&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced&&i.Field=="progressive","Encode all audio requires full progressive MKV source and ordinary MKV/MP4 output without timing changes or cache; FLAC has no bitrate setting.");
@@ -641,14 +641,14 @@ namespace FFmpegForge
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
                     string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+(allTracks?"":" -ss "+J(start)+" -t "+J(dur))+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":allTracks?" -map 0:v:0 -map 0:a -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
-                    if(i.Deep&&!audioOnly&&key=="h265"&&deep.NativeMaster!=null)r.V.Add("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA"); // x265 writes explicit converted metadata; do not let the muxer inherit stale AV1 frame side data
+                    if(i.Deep&&!audioOnly&&!r.ToneMapped&&key=="h265"&&deep.NativeMaster!=null)r.V.Add("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA"); // x265 writes explicit converted metadata; do not let the muxer inherit stale AV1 frame side data
                     if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     if(!audioOnly){
                         string va=CommandBuilder.VideoArgs(key,settings,fmt.Ext);
                         if(i.Deep){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                             va+=" -color_range "+i.Range+" -color_primaries "+(r.ToneMapped?"bt709":i.Primaries)+" -color_trc "+(r.ToneMapped?"bt709":i.Transfer)+" -colorspace "+(r.ToneMapped?"bt709":i.Matrix)+" -field_order progressive -fps_mode passthrough";
-                            if(deep.Any&&key=="h265"){
+                            if(!r.ToneMapped&&deep.Any&&key=="h265"){
                                 string master=deep.Master??(deep.NativeMaster==null?null:St2086Master(deep.NativeMaster));
                                 va+=" -x265-params "+Fx.Q("hdr10=1:repeat-headers=1"+(master==null?"":":master-display="+master)+(deep.Light==null?"":":max-cll="+deep.Light));
                                 if(log!=null&&deep.NativeMaster!=null&&deep.Master==null)log("Converting AV1-native mastering display to nearest ST 2086 integer precision.");
@@ -678,7 +678,7 @@ namespace FFmpegForge
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
                         DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null,
-                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=r.ToneMapped?"bt709":i.Matrix,DeepPrimaries=r.ToneMapped?"bt709":i.Primaries,DeepTransfer=r.ToneMapped?"bt709":i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly?(key=="h265"&&deep.Master==null&&deep.NativeMaster!=null?St2086Master(deep.NativeMaster):deep.Master):null,DeepLight=i.Deep&&!audioOnly?deep.Light:null,DeepFrames=i.Deep&&!audioOnly?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly?(key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):key=="ffv1"?deep.NativeMaster:null):null});
+                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=r.ToneMapped?"bt709":i.Matrix,DeepPrimaries=r.ToneMapped?"bt709":i.Primaries,DeepTransfer=r.ToneMapped?"bt709":i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="h265"&&deep.Master==null&&deep.NativeMaster!=null?St2086Master(deep.NativeMaster):deep.Master):null,DeepLight=i.Deep&&!audioOnly&&!r.ToneMapped?deep.Light:null,DeepFrames=i.Deep&&!audioOnly?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):key=="ffv1"?deep.NativeMaster:null):null});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
