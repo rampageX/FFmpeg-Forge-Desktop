@@ -75,9 +75,9 @@ namespace FFmpegForge
                 if(dialog.ShowDialog(this)==DialogResult.OK){Fill();Note("Current settings saved in My presets.");}
             }
         }
-        void Import(){using(var d=new OpenFileDialog{Filter="Local Forge preset (*.forgepreset)|*.forgepreset",Multiselect=false,CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){imported.Add(LocalPresets.Read(d.FileName));Fill();Note("Imported for review. Use Keep in library to save a permanent copy.");}}
+        void Import(){using(var d=new OpenFileDialog{Filter="Forge preset (*.forgepreset;*.txt)|*.forgepreset;*.txt",Multiselect=false,CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){imported.Add(LocalPresets.Import(d.FileName));Fill();Note("Imported for review. Use Keep in library to save a permanent copy.");}}
         void Keep(){var p=Selected();if(InLibrary(p)){Note("Preset is already in My presets.");return;}LocalPresets.Install(root,p);Fill();Note("Saved in My presets: "+p.Name);}
-        void Export(){var p=Selected();using(var d=new SaveFileDialog{Filter="Local Forge preset (*.forgepreset)|*.forgepreset",DefaultExt="forgepreset",AddExtension=true,FileName="Preset.forgepreset",OverwritePrompt=true})if(d.ShowDialog(this)==DialogResult.OK){LocalPresets.Export(d.FileName,p);Note("Exported: "+d.FileName);}}
+        void Export(){var p=Selected();using(var d=new SaveFileDialog{Filter="Local Forge preset (*.forgepreset)|*.forgepreset",DefaultExt="forgepreset",AddExtension=true,FileName="Preset.forgepreset",OverwritePrompt=false})if(d.ShowDialog(this)==DialogResult.OK){LocalPresets.Export(d.FileName,p);Note("Exported: "+d.FileName);}}
         void Delete(){var p=Selected();if(!InLibrary(p)){Note("Only saved library entries can be deleted.");return;}if(MessageBox.Show(this,"Permanently delete "+p.Name+" from My presets?","Delete preset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;LocalPresets.Delete(root,p);Fill();}
     }
 }
