@@ -379,6 +379,31 @@ public static class SessionRecoverySmoke
         view.Items.Clear();Restore(f,baseline);File.Delete(project);
         Console.WriteLine("PASS: per-source In/Out override and inheritance, duration and conflict gates, project/autosave isolation and changed-source refusal");
     }
+    static void TrimMedia(string root,string ffmpeg)
+    {
+        string old=Runner.FFmpeg,probe=Runner.FFprobe;
+        try{
+            Check(Runner.SetFFmpeg(ffmpeg)&&!String.IsNullOrEmpty(Runner.FFprobe),"FFmpeg fixture unavailable.");
+            string source=Path.Combine(root,"trim actual & 中文.mkv"),output=Path.Combine(root,"trim output & 中文.mkv");
+            string log;
+            int rc=Runner.Run("-hide_banner -nostdin -y -f lavfi -i testsrc2=size=160x96:rate=25 -t 4 -an -c:v ffv1 "+Fx.Q(source),4,p=>{},l=>{},()=>false,out log);
+            Check(rc==0,"Fixture generation: "+log);
+            var j=new Job{Path=source};Runner.Probe(j);
+            Check(j.Probed&&j.Kind==MediaKind.Video&&j.HasVideo&&j.Duration>=4,"Fixture probe");
+            j.TimelineTrim=SourceTrim.Create(j,0.8,2.4);
+            var settings=new ConvSettings{Format=Formats.All.First(x=>x.Kind==MediaKind.Video&&x.Ext=="mkv"&&x.VCodec=="ffv1"),VCodec="ffv1",ACodec="none"};
+            string err;double expected;
+            var effective=SourceTrim.ForJob(j,settings,out err);Check(effective!=null,"Media trim admission: "+err);
+            string args=CommandBuilder.Build(j,effective,output,out expected,out err);
+            Check(args!=null&&Math.Abs(expected-1.6)<0.00001,"Trim command: "+err);
+            rc=Runner.Run(args,expected,p=>{},l=>{},()=>false,out log);
+            Check(rc==0,"Trim encode: "+log);
+            var result=new Job{Path=output};Runner.Probe(result);
+            Check(result.Probed&&result.HasVideo&&Math.Abs(result.Duration-1.6)<0.05,"Wrong actual trimmed duration: "+result.Duration);
+            Check(settings.TrimStart==-1&&settings.TrimEnd==-1,"Shared settings changed");
+            Console.WriteLine("PASS: actual FFmpeg timeline encode, 4 s source to verified 1.6 s output");
+        }finally{Runner.FFmpeg=old;Runner.FFprobe=probe;}
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -404,6 +429,7 @@ public static class SessionRecoverySmoke
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
         using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
+        if(a.Length>1)TrimMedia(root,a[1]);
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
