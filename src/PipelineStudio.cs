@@ -346,12 +346,12 @@ namespace FFmpegForge
         }
         bool ApproveLocalCode(Pipeline graph)
         {
-            var nodes=graph.Nodes.Where(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth")).ToArray();
+            var nodes=graph.Nodes.Where(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth"||n.Type=="avisynth")).ToArray();
             if(nodes.Length==0)return true;
             using(var f=new Form{Text="Review local Pipeline scripts",StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Bg,ForeColor=Theme.Text,Font=Font,ClientSize=new Size(Theme.S(880),Theme.S(620)),MinimumSize=new Size(Theme.S(640),Theme.S(420))}){
                 var warning=new Label{Dock=DockStyle.Top,Height=Theme.S(88),Padding=new Padding(Theme.S(10)),Text="These scripts execute with your Windows user permissions and are NOT sandboxed. They can access files, launch processes or use the network. Only authorize code and runtimes you trust. Permission applies to this run only.",ForeColor=Theme.Text};
                 var text=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,WordWrap=false,ScrollBars=ScrollBars.Both,BackColor=Theme.Card,ForeColor=Theme.Text,Font=new Font("Consolas",9f),
-                    Text=String.Join("\r\n\r\n",nodes.Select(n=>n.Name+" ["+n.Type+"]\r\nRuntime: "+(String.IsNullOrWhiteSpace(n.Get("runtime"))?"existing local QTGMC (VapourSynth only)":n.Get("runtime"))+"\r\nParameters: "+n.Get("params")+"\r\n\r\n"+n.Get("code").Replace("\r\n","\n").Replace("\n","\r\n")).ToArray())};
+                    Text=String.Join("\r\n\r\n",nodes.Select(n=>n.Name+" ["+n.Type+"]\r\nRuntime: "+(n.Type=="avisynth"?"selected FFmpeg + local AviSynth+ DLL":String.IsNullOrWhiteSpace(n.Get("runtime"))?"existing local QTGMC (VapourSynth only)":n.Get("runtime"))+"\r\n"+(n.Type=="avisynth"?"Source loader: "+PipelineTypes.Get(n.Type).Params.First(p=>p.Key=="loader").Choices[n.Int("loader",0)]+"\r\nWorking folder: "+n.Get("folder"):"Parameters: "+n.Get("params"))+"\r\n\r\n"+n.Get("code").Replace("\r\n","\n").Replace("\n","\r\n")).ToArray())};
                 var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(52),Padding=new Padding(Theme.S(8)),FlowDirection=FlowDirection.RightToLeft};
                 var no=new FlatBtn("Cancel"){Width=Theme.S(100),Height=Theme.S(34)};no.Click+=(s,e)=>{f.DialogResult=DialogResult.Cancel;f.Close();};
                 var yes=new FlatBtn("Allow this run"){Width=Theme.S(150),Height=Theme.S(34)};yes.Click+=(s,e)=>{f.DialogResult=DialogResult.OK;f.Close();};
@@ -413,7 +413,7 @@ namespace FFmpegForge
 
         void WarnCode(Pipeline p)
         {
-            var code = p.Nodes.Where(n => n.Type == "python" || n.Type == "vapoursynth").ToList();
+            var code = p.Nodes.Where(n => n.Type == "python" || n.Type == "vapoursynth" || n.Type == "avisynth").ToList();
             if (code.Count > 0) Log("! This pipeline contains " + code.Count + " code node(s) (" + string.Join(", ", code.Select(n => n.Name).ToArray()) + "). Read their code before running it: you must explicitly allow the scripts for each run.");
         }
 
@@ -580,6 +580,20 @@ namespace FFmpegForge
                 var cache = new CheckBox { Text = "Cache the result (reuse within the current run)", Dock = DockStyle.Top, Height = Theme.S(28), Checked = n.Cache, ForeColor = Theme.Text };
                 cache.CheckedChanged += (s, e) => { if (!loading) { n.Cache = cache.Checked; canvas.Invalidate(); } };
                 add(cache);
+            }
+            if(n.Type=="avisynth"){
+                var loadAvs=new FlatBtn("Load local .avs…"){Dock=DockStyle.Top,Height=Theme.S(32)};
+                loadAvs.Click+=(sender,eventArgs)=>{
+                    using(var d=new OpenFileDialog{Filter="AviSynth script|*.avs"})if(d.ShowDialog(this)==DialogResult.OK){
+                        try{
+                            string path=AdvancedRecovery.RequireLocalResource(d.FileName);
+                            if(new FileInfo(path).Length>65536)throw new InvalidOperationException("AviSynth script exceeds 64 KiB.");
+                            string code=File.ReadAllText(path,new UTF8Encoding(false,true));
+                            Snapshot();n.P["code"]=code.Replace("\r\n","\n");n.P["folder"]=Path.GetDirectoryName(path);ShowNode();canvas.Invalidate();
+                        }catch(Exception error){Log("AviSynth import failed: "+error.Message);}
+                    }
+                };
+                add(loadAvs);
             }
             foreach (var p in t0.Params)
             {

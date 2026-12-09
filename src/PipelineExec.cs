@@ -33,7 +33,8 @@ namespace FFmpegForge
         public string Path, Arguments;
         public bool Persistent;
         public string QtgmcOrder,QtgmcMode;
-        public string ScriptKind,ScriptCode,ScriptParams,ScriptPython;
+        public string ScriptKind,ScriptCode,ScriptParams,ScriptPython,ScriptFolder;
+        public int ScriptLoader;
         public int ScriptRate,ScriptFrames,ScriptWidth,ScriptHeight;
         public int NodeId,QtgmcRate,QtgmcFrames;
     }
@@ -43,7 +44,7 @@ namespace FFmpegForge
     public static class PipelineExec
     {
         static readonly HashSet<string> Supported = new HashSet<string> {
-            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","python","vapoursynth","output"
+            "source","condition","join","ffmpeg","ffaudio","deint","denoise","scale","fps","sharpen","loudnorm","audiolab","restore","color","lut","cache","autocrop","qtgmc","python","vapoursynth","avisynth","output"
         };
         static readonly HashSet<string> VideoKeys = new HashSet<string> { "h264","h265","av1","nvh264","nvh265","nvav1","ffv1" };
         sealed class ProProfile
@@ -402,15 +403,16 @@ namespace FFmpegForge
                 Require(i.Channels==0||(i.AudioTimeBase=="1/1000"&&(i.AudioCodec=="pcm_s16le"||i.AudioCodec=="flac")),"Script audio requires PCM16 or FLAC with millisecond timestamps.");
                 Require(start==0&&Math.Abs(duration-i.Duration)<0.000001&&duration<=720,"Local scripts require the full source, up to 720 seconds.");
                 AdvancedRecovery.RequireLocalResource(i.Path);
-                string runtime=LocalPipelineScript.Runtime(n.Type,n.Get("runtime"));
+                string runtime=n.Type=="avisynth"?null:LocalPipelineScript.Runtime(n.Type,n.Get("runtime"));
                 string code=n.Get("code");
                 Require(!String.IsNullOrWhiteSpace(code)&&code.Length<=65536&&code.IndexOf('\0')<0,"Missing or invalid local script.");
                 string parameters=n.Type=="python"?LocalPipelineScript.Parameters(n.Get("params")):"{}";
+                if(n.Type=="avisynth")LocalAviSynth.Prepare(i.Path,code,n.Int("loader",0),n.Get("folder"));
                 Cancel(cancel);
                 int count=VideoTimes(i.Path,i.Fps).Split(',').Length;
                 Require(count>=4&&count<=36000&&Math.Abs(count/i.Fps-duration)<=0.0011,"Local scripts require an exact uninterrupted CFR timeline.");
                 r.Cache=new PipelineCache{NodeId=n.Id,Path=Path.Combine(CacheStore.TempDir("pipeline-cache"),".forge-script-"+Guid.NewGuid().ToString("N")+".mkv"),
-                    ScriptKind=n.Type,ScriptCode=code,ScriptParams=parameters,ScriptPython=runtime,ScriptRate=(int)i.Fps,ScriptFrames=count,ScriptWidth=i.W,ScriptHeight=i.H};
+                    ScriptKind=n.Type,ScriptCode=code,ScriptParams=parameters,ScriptPython=runtime,ScriptFolder=n.Get("folder"),ScriptLoader=n.Int("loader",0),ScriptRate=(int)i.Fps,ScriptFrames=count,ScriptWidth=i.W,ScriptHeight=i.H};
                 r.MotionRate=(int)i.Fps;r.MotionFrames=count;
             }
             void Motion(Route r,PNode n)
@@ -494,7 +496,7 @@ namespace FFmpegForge
                             case "loudnorm":r.A.Add("loudnorm=I="+new[]{-16,-23,-24,-14}[n.Int("target",0)]+":TP=-1.5:LRA=11");break;
                             case "cache":Cache(r,n);break;
                             case "qtgmc":QtgmcStage(r,n);break;
-                            case "python":case "vapoursynth":ScriptStage(r,n);break;
+                            case "python":case "vapoursynth":case "avisynth":ScriptStage(r,n);break;
                             case "autocrop":AutoCrop(r);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
@@ -547,7 +549,7 @@ namespace FFmpegForge
             string error; var p=Pipeline.FromJson(graph.ToJson(),out error);
             Require(p!=null,error);var issues=p.Validate();Require(issues.Count==0,string.Join("; ",issues.ToArray()));
             Require(p.Nodes.Count(n=>n.Type=="source")==1,"Exactly one source node is required.");
-            Require(trustedCode||!p.Nodes.Any(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth")),"Local script execution requires explicit trust for this run.");
+            Require(trustedCode||!p.Nodes.Any(n=>!n.Bypass&&(n.Type=="python"||n.Type=="vapoursynth"||n.Type=="avisynth")),"Local script execution requires explicit trust for this run.");
             Require(p.Nodes.All(n=>Supported.Contains(n.Type)),"Graph contains a node not enabled for execution: "+string.Join(", ",p.Nodes.Where(n=>!Supported.Contains(n.Type)).Select(n=>n.Type).Distinct().ToArray()));
             Require(!p.Nodes.Any(n=>n.Bypass&&(n.Type=="source"||n.Type=="condition"||n.Type=="join"||n.Type=="output")),"Source, logic and output nodes cannot be bypassed.");
             foreach(var n in p.Nodes) {

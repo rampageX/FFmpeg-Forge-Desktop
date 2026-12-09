@@ -32,6 +32,7 @@ namespace FFmpegForge
         }
         public static int Run(PipelineOutput p,Action<string> log,Func<bool> cancel,out string error){
             var c=p.Cache;
+            if(c.ScriptKind=="avisynth")return LocalAviSynth.Run(p,log,cancel,out error);
             string python=Runtime(c.ScriptKind,c.ScriptPython);
             string dir=Path.Combine(Path.GetDirectoryName(c.Path),"script-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);

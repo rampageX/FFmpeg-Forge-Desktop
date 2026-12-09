@@ -1,0 +1,80 @@
+name: Forge Lite 4.1 migration - local AviSynth+
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/LocalAviSynth.cs','src/LocalPipelineScript.cs','src/PipelineExec.cs','src/PipelineModel.cs','src/PipelineStudio.cs','tests/AviSynthSmoke.cs','.github/workflows/migrate-41-avisynth.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-avisynth
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual local AviSynth+ runtime (CI fixture only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'AviSynth & tests'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $archive='AviSynthPlus_3.7.6_20261025-filesonly.7z'
+          gh release download v3.7.6 -R AviSynth/AviSynthPlus -p $archive -D $root
+          if ($LASTEXITCODE -ne 0) { throw 'AviSynth fixture download failed' }
+          if ((Get-FileHash (Join-Path $root $archive) -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e7b6273563e10f59857a4085ba0ee7943a639efb73fe3b4ae1ef8c4d19878b9a') { throw 'AviSynth archive digest mismatch' }
+          7z x -y "-o$root/avs" (Join-Path $root $archive) | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'AviSynth extraction failed' }
+          $dll = @(Get-ChildItem (Join-Path $root 'avs') -Recurse -File -Filter AviSynth.dll | Where-Object { $_.FullName -match '(?i)(x64|64bit|64-bit|amd64)' -and $_.FullName -notmatch '(?i)arm64' })
+          if($dll.Count -ne 1){Get-ChildItem (Join-Path $root 'avs') -Recurse -File -Filter AviSynth.dll | Select-Object FullName;throw 'Expected one x64 AviSynth DLL'}
+          Copy-Item $dll[0].FullName (Join-Path $ff.DirectoryName 'AviSynth.dll') -Force
+          $plugin='ffms2-5.0-msvc.7z'
+          gh release download 5.0 -R FFMS/ffms2 -p $plugin -D $root
+          if($LASTEXITCODE -ne 0){throw 'FFMS2 CI fixture download failed'}
+          Write-Host "FFMS2 official release fixture digest: $((Get-FileHash (Join-Path $root $plugin) -Algorithm SHA256).Hash.ToLowerInvariant())"
+          7z x -y "-o$root/ffms" (Join-Path $root $plugin) | Select-Object -Last 4
+          if($LASTEXITCODE -ne 0){throw 'FFMS2 extraction failed'}
+          $plugins=@(Get-ChildItem (Join-Path $root 'ffms') -Recurse -File -Filter ffms2.dll | Where-Object {$_.FullName -match '(?i)(x64|64bit|64-bit|amd64)' -and $_.FullName -notmatch '(?i)arm64'})
+          if($plugins.Count -ne 1){Get-ChildItem (Join-Path $root 'ffms') -Recurse -File -Filter ffms2.dll | Select-Object FullName;throw 'Expected one x64 FFMS2 DLL'}
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/AviSynthSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\AviSynthSmoke.cs')
+          if($LASTEXITCODE -ne 0){throw 'AviSynth smoke compile failed'}
+          & dist/AviSynthSmoke.exe $ff.FullName $root $plugins[0].FullName
+          if($LASTEXITCODE -ne 0){throw 'AviSynth smoke failed'}
