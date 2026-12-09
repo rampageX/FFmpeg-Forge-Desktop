@@ -1,0 +1,80 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace FFmpegForge
+{
+    // One writer per portable/application data directory. An abandoned lock is
+    // released by Windows when the process exits; the durable snapshot remains.
+    public sealed class SessionRecovery : IDisposable
+    {
+        const int Limit=1048576;
+        readonly string path;
+        FileStream lease;
+        public sealed class Snapshot
+        {
+            public string[] Files;
+            public Dictionary<string,string> Settings;
+        }
+        static void Need(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
+        static void NoLink(string path)
+        {
+            for(var d=new DirectoryInfo(Path.GetDirectoryName(path));d!=null;d=d.Parent)
+                if(d.Exists)Need((d.Attributes&FileAttributes.ReparsePoint)==0,"Recovery directory is a reparse point.");
+            if(File.Exists(path))Need((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0,"Recovery file is a reparse point.");
+        }
+        public SessionRecovery(string root)
+        {
+            root=Path.GetFullPath(root);path=Path.Combine(root,"autosave.forgeproj");
+            string lockPath=Path.Combine(root,"session.lock");NoLink(path);NoLink(lockPath);
+            Directory.CreateDirectory(root);
+            lease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        }
+        void Alive(){Need(lease!=null,"Recovery session is closed.");}
+        static bool LocalFile(string p)
+        {
+            return !String.IsNullOrWhiteSpace(p)&&p.Length<=32767&&p.Length>=3&&Char.IsLetter(p[0])&&p[1]==':'&&p[2]=='\\'&&p.Substring(2).IndexOf(':')<0&&
+                p.IndexOfAny(new[]{'\r','\n','\0'})<0&&Path.IsPathRooted(p)&&Path.GetFullPath(p)==p;
+        }
+        static void Validate(Snapshot s)
+        {
+            Need(s!=null&&s.Files!=null&&s.Settings!=null&&s.Files.Length<=10000&&s.Settings.Count<=128,"Invalid or oversized recovery snapshot.");
+            Need(s.Files.All(LocalFile)&&s.Files.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Files.Length,"Invalid or duplicate queue paths.");
+            Need(s.Settings.All(kv=>kv.Key.Length>0&&kv.Key.Length<=80&&kv.Value!=null&&kv.Value.Length<=65536),"Invalid recovery setting.");
+        }
+        public Snapshot Load()
+        {
+            Alive();NoLink(path);if(!File.Exists(path))return null;
+            Need(new FileInfo(path).Length<=Limit,"Recovery snapshot exceeds size limit.");
+            var doc=MiniJson.Parse(File.ReadAllText(path,new UTF8Encoding(false,true))) as Dictionary<string,object>;
+            Need(doc!=null&&doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
+            object f,v;Need(doc.TryGetValue("files",out f)&&doc.TryGetValue("settings",out v),"Recovery fields missing.");
+            var files=f as List<object>;var settings=v as Dictionary<string,object>;
+            Need(files!=null&&settings!=null&&files.All(x=>x is string)&&settings.Values.All(x=>x is string),"Invalid recovery field types.");
+            var result=new Snapshot{Files=files.Cast<string>().ToArray(),Settings=settings.ToDictionary(kv=>kv.Key,kv=>(string)kv.Value)};
+            Validate(result);return result;
+        }
+        public void Save(Snapshot s)
+        {
+            Alive();Validate(s);NoLink(path);
+            var doc=new Dictionary<string,object>{{"schema","forge-session-1"},{"files",s.Files},{"settings",s.Settings}};
+            byte[] bytes=new UTF8Encoding(false).GetBytes(MiniJson.Write(doc,true)+"\n");
+            Need(bytes.Length<=Limit,"Recovery snapshot exceeds size limit.");
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}
+                if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+        public void Discard()
+        {
+            Alive();NoLink(path);if(File.Exists(path))File.Delete(path);
+        }
+        public void Dispose()
+        {
+            if(lease!=null){lease.Dispose();lease=null;}
+        }
+    }
+}

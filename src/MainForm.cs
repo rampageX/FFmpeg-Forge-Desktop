@@ -117,6 +117,9 @@ namespace FFmpegForge
         readonly List<FilterEntry> filters = new List<FilterEntry>();
         readonly Dictionary<string, string> settings = new Dictionary<string, string>();
         readonly string settingsPath = Path.Combine(AppPaths.DataDir, "settings.ini");
+        SessionRecovery sessionRecovery;
+        System.Windows.Forms.Timer sessionTimer;
+        bool sessionSaveError;
         Font fUI, fSmall, fSection, fMono;
         ToolTip tips;
 
@@ -2008,6 +2011,7 @@ namespace FFmpegForge
             }
             list.EndUpdate();
             UpdateEmpty();
+            SaveSessionQueue();
             if (newJobs.Count > 0)
             {
                 statusLbl.Text = list.Items.Count + " file(s) in the list.";
@@ -2286,6 +2290,7 @@ namespace FFmpegForge
             var targets = list.SelectedItems.Count > 1 ? list.SelectedItems.Cast<ListViewItem>() : list.Items.Cast<ListViewItem>();
             foreach (var it in targets) { var j = (Job)it.Tag; j.Status = StQueued; j.Progress = 0; j.Error = null; jobs.Add(j); }
             list.Invalidate();
+            SaveSessionQueue();
             foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null))Log("AutoPilot per-file override: "+Path.GetFileName(j.Path)+" — "+j.AutoPilotRepair.Summary,Theme.Accent1);
 
             running = true; cancelRequested = false;
@@ -3800,6 +3805,52 @@ namespace FFmpegForge
                 File.WriteAllLines(settingsPath, settings.Select(kv => kv.Key + "=" + kv.Value.Replace("\r", "").Replace("\n", "")).ToArray(), Encoding.UTF8);
             }
             catch { }
+        }
+
+        // Only the real application entry point enables recovery; isolated designer/test
+        // windows never touch the user's persistent recovery file.
+        public void EnableSessionRecovery()
+        {
+            Shown+=(s,e)=>{
+                try{
+                    sessionRecovery=new SessionRecovery(AppPaths.DataDir);
+                    var saved=sessionRecovery.Load();
+                    if(saved!=null){
+                        var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list? Encoding settings must be reviewed; no jobs start automatically.\n\nYes: restore queue. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
+                            "Recover previous session",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+                        if(choice==DialogResult.Cancel){sessionRecovery.Dispose();sessionRecovery=null;return;}
+                        if(choice==DialogResult.Yes){
+                            var files=saved.Files.Where(File.Exists).ToArray();
+                            AddPaths(files);
+                            if(files.Length!=saved.Files.Length)Log("Recovery: "+(saved.Files.Length-files.Length)+" missing source(s) not loaded.",Theme.Accent1);
+                            Log("Recovered file list only; review conversion settings before starting.",Theme.Accent1);
+                        }
+                        sessionRecovery.Discard();
+                    }
+                    sessionTimer=new System.Windows.Forms.Timer{Interval=60000};
+                    sessionTimer.Tick+=(o,a)=>SaveSessionQueue();
+                    sessionTimer.Start();SaveSessionQueue();
+                }catch(Exception ex){
+                    if(sessionRecovery!=null){sessionRecovery.Dispose();sessionRecovery=null;}
+                    Log("Session recovery unavailable; existing snapshot left untouched: "+ex.Message,Theme.Accent1);
+                }
+            };
+            FormClosed+=(s,e)=>{
+                if(sessionTimer!=null){sessionTimer.Stop();sessionTimer.Dispose();sessionTimer=null;}
+                if(sessionRecovery!=null){
+                    try{sessionRecovery.Discard();}catch(Exception ex){System.Diagnostics.Trace.WriteLine("Recovery cleanup: "+ex.Message);}
+                    finally{sessionRecovery.Dispose();sessionRecovery=null;}
+                }
+            };
+        }
+        void SaveSessionQueue()
+        {
+            if(sessionRecovery==null)return;
+            try{
+                var files=list.Items.Cast<ListViewItem>().Select(x=>Path.GetFullPath(((Job)x.Tag).Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                sessionRecovery.Save(new SessionRecovery.Snapshot{Files=files,Settings=new Dictionary<string,string>()});
+                sessionSaveError=false;
+            }catch(Exception ex){if(!sessionSaveError)Log("Autosave failed: "+ex.Message,Theme.Accent1);sessionSaveError=true;}
         }
 
         void OnClosing(object sender, FormClosingEventArgs e)

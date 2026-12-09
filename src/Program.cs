@@ -35,6 +35,7 @@ namespace FFmpegForge
                                     "Extract the whole archive first (right-click → Extract here), then start FFmpegForge.exe from the extracted folder.",
                                     "FFmpeg Forge", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 var f = new MainForm();
+                f.EnableSessionRecovery();
                 if (args.Length > 0) f.Shown += (s, e) => f.AddFromCommandLine(args);
                 Application.Run(f);
             }
