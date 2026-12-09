@@ -63,7 +63,7 @@ namespace FFmpegForge
             foot.Controls.Add(bClose);
             Controls.Add(right); Controls.Add(buttons); Controls.Add(foot); Controls.Add(top);
             Log("dovi_tool: " + (Hdr.DoviTool ?? "not found (re-extract the archive)") + "\r\nhdr10plus_tool: " + (ColorTools.Hdr10Plus ?? "not installed (optional hdr10plus_tool.exe)"));
-            Log("New files are written next to the video; the original is never changed. MKV Dolby Vision 8.1 and dedicated HDR10+ SEI removal use verified packet-preserving stream copy. Mixed HDR10+ SEI is refused. Other rewrites require raw HEVC; containers support analysis and extraction.");
+            Log("New files are written next to the video; the original is never changed. MKV Dolby Vision 8.1 and HDR10+ SEI removal use verified packet-preserving stream copy, retaining unrelated SEI messages. Unsupported or malformed layouts are refused. Other rewrites require raw HEVC; containers support analysis and extraction.");
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }

@@ -142,7 +142,11 @@ jobs:
           payload = bytes.fromhex('b5003c000104') + int(bits,2).to_bytes(len(bits)//8,'big')
           rbsp = bytes([4,len(payload)]) + payload
           if sys.argv[3] == 'mixed':
-              rbsp += bytes([5,17]) + bytes(range(1,18))
+              # Unknown registered and unregistered messages around HDR10+,
+              # including escaped 00 00 01 and a second HDR10+ message.
+              user = bytes(range(1,17)) + b'\x00\x00\x01\x00\x00\x03'
+              other = bytes([5,len(user)]) + user
+              rbsp = other + rbsp + bytes([4,8]) + bytes.fromhex('b500310002000003') + rbsp + other
           rbsp += b'\x80'
           ebsp = bytearray()
           zeros = 0
@@ -194,7 +198,7 @@ jobs:
                   Check(Fx.Probe(command+Fx.Q(mixed)).Contains("HDR10+"),"Mixed SEI fixture missing");
                   Reject(()=>VerifiedMkv.RemoveHdr10Plus(plain,output,null,()=>false));
                   Reject(()=>VerifiedMkv.RemoveHdr10Plus(src,src,null,()=>false));
-                  Reject(()=>VerifiedMkv.RemoveHdr10Plus(mixed,output,null,()=>false));
+                  string mixedOut=Path.Combine(dir,"verified-mixed.mkv");
                   Check(!File.Exists(output),"Rejected output kept");
                   try{VerifiedMkv.RemoveHdr10Plus(src,output,null,()=>true);throw new Exception("Cancellation accepted");}catch(OperationCanceledException){}
                   Check(!File.Exists(output),"Cancelled output kept");
@@ -205,8 +209,11 @@ jobs:
                   Check(Fx.Info(output).ColorTransfer=="smpte2084"&&Fx.Info(output).PixFmt=="yuv420p10le","HDR10 signal lost");
                   Check(Fx.Probe("-show_entries stream=codec_type -of csv=p=0 "+Fx.Q(output)).Split('\n').Count(x=>x.Trim()=="audio")==2,"Audio streams missing");
                   Reject(()=>VerifiedMkv.RemoveHdr10Plus(src,output,null,()=>false));
+                  Check(VerifiedMkv.RemoveHdr10Plus(mixed,mixedOut,Console.WriteLine,()=>false)==mixedOut,"Mixed SEI output missing");
+                  string mixedMeta=Fx.Probe(command+Fx.Q(mixedOut));
+                  Check(!mixedMeta.Contains("HDR10+")&&mixedMeta.Contains("Mastering display metadata")&&mixedMeta.Contains("Content light level metadata")&&mixedMeta.Contains("User Data Unregistered"),"Mixed metadata preservation failed");
                   Check(!Directory.GetFiles(dir,".forge-*.mkv").Any(),"Temporary outputs leaked");
-                  Console.WriteLine("PASS: actual ST2094-40, dedicated SEI replacement only, static HDR and decoded pixels preserved, exact packet timestamps and nonvideo hashes, mixed SEI refusal");
+                  Console.WriteLine("PASS: actual ST2094-40, dedicated and mixed SEI removal, static HDR and decoded pixels preserved, exact packet timestamps and nonvideo hashes");
               }
           }
           '@
@@ -217,6 +224,59 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke compile failed' }
           & dist/HdrPlusSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'HDR10+ smoke failed' }
+          # Independent Annex-B parser: compare each remaining SEI type/payload in
+          # decoding order, and all non-SEI NAL bytes other than filler.
+          $check = Join-Path $root verify_hdr10plus.py
+          $verify = @'
+          import sys, re
+          def inventory(path):
+              data=open(path,'rb').read()
+              marks=list(re.finditer(rb'\x00\x00(?:\x00)?\x01',data))
+              messages=[]; coded=[]; dynamic=0
+              for idx,m in enumerate(marks):
+                  nal=data[m.end():marks[idx+1].start() if idx+1<len(marks) else len(data)]
+                  nal=nal.rstrip(b'\x00')
+                  typ=(nal[0]>>1)&63
+                  if typ==38:
+                      continue
+                  if typ not in (39,40):
+                      coded.append(nal)
+                      continue
+                  rbsp=re.sub(rb'\x00\x00\x03(?=[\x00-\x03])',b'\x00\x00',nal[2:])
+                  p=0
+                  def number():
+                      nonlocal p
+                      value=0
+                      while True:
+                          b=rbsp[p]; p+=1; value+=b
+                          if b!=255: return value
+                  while p<len(rbsp) and rbsp[p:]!=b'\x80':
+                      t=number(); n=number(); payload=rbsp[p:p+n]; p+=n
+                      if len(payload)!=n: raise ValueError('Malformed payload')
+                      if t==4 and payload.startswith(bytes.fromhex('b5003c000104')):
+                          dynamic+=1
+                      else:
+                          messages.append((typ,t,payload))
+                  if rbsp[p:]!=b'\x80': raise ValueError('Bad trailing bits')
+              return messages,coded,dynamic
+          a,b=map(inventory,sys.argv[1:])
+          assert a[2]>0 and b[2]==0, 'Dynamic messages remain or fixture is missing'
+          assert a[:2]==b[:2], 'Non-HDR10+ SEI payload or compressed NAL changed'
+          print('PASS: independent non-HDR10+ SEI payload bytes and compressed NAL equality')
+          '@
+          [IO.File]::WriteAllText($check,$verify)
+          foreach ($mode in @('dedicated','mixed')) {
+            $src=Join-Path $root "$mode.mkv"
+            $out=Join-Path $root $(if($mode -eq 'mixed'){'verified-mixed.mkv'}else{'verified-hdr10plus.mkv'})
+            $a=Join-Path $root "$mode-before.hevc"
+            $b=Join-Path $root "$mode-after.hevc"
+            & $ff.FullName -v error -i $src -map 0:v:0 -c copy -bsf:v hevc_mp4toannexb -f hevc $a
+            if ($LASTEXITCODE -ne 0) { throw 'Independent source extraction failed' }
+            & $ff.FullName -v error -i $out -map 0:v:0 -c copy -bsf:v hevc_mp4toannexb -f hevc $b
+            if ($LASTEXITCODE -ne 0) { throw 'Independent output extraction failed' }
+            python $check $a $b
+            if ($LASTEXITCODE -ne 0) { throw 'Independent SEI payload verification failed' }
+          }
       - name: Actual Dolby Vision analysis, extraction and raw removal
         shell: powershell
         run: |

@@ -292,8 +292,8 @@ namespace FFmpegForge
             }
         }
         // Candidate HDR10+ path: edit only an FFmpeg-generated, CRC-disabled temporary
-        // MKV. Replacing a dedicated SEI NAL with equal-length filler avoids rebuilding
-        // EBML, changing timestamps or deleting unrelated SEI messages.
+        // MKV. Retaining non-HDR10+ SEI and adding equal-length filler avoids
+        // rebuilding EBML, changing timestamps or deleting unrelated messages.
         static int HdrVideo(object inventory){
             var vs=Arr(inventory,"streams").Where(stream=>S(stream,"codec_type")=="video").ToList();
             Need(vs.Count==1,"HDR10+ removal requires exactly one video stream.");
@@ -322,26 +322,55 @@ namespace FFmpegForge
             int value=0;
             for(;;){Need(p<rbsp.Length&&value<=rbsp.Length+255,"Malformed HEVC SEI message.");int b=rbsp[p++];value+=b;if(b!=255)return value;}
         }
-        static bool DedicatedHdrSei(byte[] packet,int start,int size){
+        // Return a same-size length-prefixed replacement. Preserve the complete
+        // encoded type/size and payload bytes of every unrelated SEI message.
+        // Re-escape retained RBSP; fill the remaining region with a filler NAL.
+        // No EBML or block length changes, and never drop an unrelated message.
+        static byte[] HdrSeiReplacement(byte[] packet,int start,int size){
             var bytes=new List<byte>(size);int zeros=0;
             for(int i=start+2;i<start+size;i++){
                 byte b=packet[i];
                 if(zeros>=2&&b==3){Need(i+1<start+size&&packet[i+1]<=3,"Malformed HEVC SEI emulation prevention.");zeros=0;continue;}
+                Need(zeros<2||b>2,"Missing HEVC SEI emulation prevention.");
                 bytes.Add(b);zeros=b==0?zeros+1:0;
             }
-            byte[] rbsp=bytes.ToArray();int p=0,messages=0,hdr=0;
+            byte[] rbsp=bytes.ToArray();int p=0,hdr=0;
+            var keep=new List<byte>();
             while(p<rbsp.Length&&!(p==rbsp.Length-1&&rbsp[p]==128)){
-                int type=SeiNumber(rbsp,ref p),n=SeiNumber(rbsp,ref p);
+                int begin=p,type=SeiNumber(rbsp,ref p),n=SeiNumber(rbsp,ref p);
                 Need(n>=0&&n<=rbsp.Length-p-1,"Malformed HEVC SEI payload length.");
-                messages++;
-                if(type==4&&n>=7&&rbsp[p]==0xb5&&rbsp[p+1]==0&&rbsp[p+2]==0x3c&&rbsp[p+3]==0&&rbsp[p+4]==1&&rbsp[p+5]==4)hdr++;
+                bool dynamic=type==4&&n>=7&&rbsp[p]==0xb5&&rbsp[p+1]==0&&rbsp[p+2]==0x3c&&rbsp[p+3]==0&&rbsp[p+4]==1&&rbsp[p+5]==4;
                 p+=n;
+                if(dynamic)hdr++;
+                else for(int k=begin;k<p;k++)keep.Add(rbsp[k]);
             }
             Need(p==rbsp.Length-1&&rbsp[p]==128,"Malformed HEVC SEI trailing bits.");
-            Need(hdr==0||hdr==messages,"HDR10+ shares a NAL with other SEI messages; selective rewrite not enabled for this input.");
-            return hdr>0;
+            if(hdr==0)return null;
+            var replacement=new byte[size+4];int offset=0;
+            if(keep.Count>0){
+                keep.Add(128);var escaped=new List<byte>(keep.Count);zeros=0;
+                foreach(byte b in keep){
+                    if(zeros>=2&&b<=3){escaped.Add(3);zeros=0;}
+                    escaped.Add(b);zeros=b==0?zeros+1:0;
+                }
+                int retained=escaped.Count+2;
+                Need(retained+4<=replacement.Length-7,"Not enough room for a verified filler NAL.");
+                PutNalLength(replacement,0,retained);
+                replacement[4]=packet[start];replacement[5]=packet[start+1];
+                escaped.CopyTo(replacement,6);offset=retained+4;
+            }
+            int filler=replacement.Length-offset-4;Need(filler>=3,"Invalid filler NAL size.");
+            PutNalLength(replacement,offset,filler);
+            replacement[offset+4]=(byte)((packet[start]&129)|(38<<1));replacement[offset+5]=packet[start+1];
+            for(int k=offset+6;k<replacement.Length-1;k++)replacement[k]=255;
+            replacement[replacement.Length-1]=128;
+            return replacement;
         }
-        sealed class HdrPatch {public long Offset;public byte Header0,Header1;public int Size;}
+        static void PutNalLength(byte[] data,int offset,int length){
+            data[offset]=(byte)(length>>24);data[offset+1]=(byte)(length>>16);
+            data[offset+2]=(byte)(length>>8);data[offset+3]=(byte)length;
+        }
+        sealed class HdrPatch {public long Offset;public byte[] Data;}
         static byte[] ReadBytes(FileStream file,int size){
             var data=new byte[size];int done=0;
             while(done<size){int n=file.Read(data,done,size-done);Need(n>0,"Truncated MKV packet.");done+=n;}
@@ -381,12 +410,12 @@ namespace FFmpegForge
                             Need(length>=2&&length<=size-i,"Invalid HEVC NAL length.");
                             int count=(int)length,type=(data[i]>>1)&63;
                             Need((data[i]&128)==0&&(data[i+1]&7)!=0,"Invalid HEVC NAL header.");
-                            if((type==39||type==40)&&DedicatedHdrSei(data,i,count)){
+                            byte[] replacement=(type==39||type==40)?HdrSeiReplacement(data,i,count):null;
+                            if(replacement!=null){
                                 Need(patch,"HDR10+ SEI remains in output.");
-                                Need(count>=3&&patches.Count<2000000,"HDR10+ patch limit reached.");
-                                byte h0=(byte)((data[i]&129)|(38<<1)),h1=data[i+1];
-                                patches.Add(new HdrPatch{Offset=offset+i,Header0=h0,Header1=h1,Size=count});
-                                data[i]=h0;for(int k=i+2;k<i+count-1;k++)data[k]=255;data[i+count-1]=128;
+                                Need(patches.Count<2000000&&replacement.Length<=1024*1024,"HDR10+ patch limit reached.");
+                                patches.Add(new HdrPatch{Offset=offset+i-4,Data=replacement});
+                                Buffer.BlockCopy(replacement,0,data,i-4,replacement.Length);
                             }
                             i+=count;
                         }
@@ -398,12 +427,11 @@ namespace FFmpegForge
                 }finally{if(!proc.HasExited){try{proc.Kill();proc.WaitForExit(5000);}catch{}}}
             }
             if(patch){
-                Need(patches.Count>0,"No dedicated HDR10+ SEI NAL found.");
+                Need(patches.Count>0,"No HDR10+ SEI message found.");
                 using(var file=new FileStream(path,FileMode.Open,FileAccess.Write,FileShare.None)){
                     foreach(var item in patches){
                         Toolkit.CheckCancel(cancel);file.Position=item.Offset;
-                        var data=new byte[item.Size];data[0]=item.Header0;data[1]=item.Header1;
-                        for(int k=2;k<data.Length-1;k++)data[k]=255;data[data.Length-1]=128;file.Write(data,0,data.Length);
+                        file.Write(item.Data,0,item.Data.Length);
                     }
                     file.Flush();
                 }
@@ -467,10 +495,11 @@ namespace FFmpegForge
                 if(stripHdr){
                     var copied=PacketHashes(temp,cancel);
                     Need(originalFull.Count==copied.Count&&originalFull.All(x=>copied.ContainsKey(x.Key)&&copied[x.Key]==x.Value),"Stream copy changed original packets; HDR10+ rewrite refused.");
-                    if(log!=null)log("Replacing dedicated HDR10+ SEI with equal-length HEVC filler…");
+                    if(log!=null)log("Removing HDR10+ SEI messages, retaining unrelated messages and packet lengths…");
                     string normalized=HdrPacketHash(temp,true,cancel);
                     Need(normalized==HdrPacketHash(temp,false,cancel),"Non-HDR10+ compressed payload changed.");
                     VerifyHdrFrames(temp,false,cancel);
+                    EqualStreams(before,Probe(temp),edits,-1);
                     Need(pixelHash==VerifyVideoHash(temp,true,cancel),"Decoded HDR10 base-layer pixels changed.");
                 }
                 if(stripDv){
