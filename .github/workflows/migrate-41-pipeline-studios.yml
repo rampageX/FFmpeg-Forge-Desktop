@@ -387,18 +387,25 @@ jobs:
                   // AV1 container metadata retains ST 2086 values; coded MDCV uses different fixed-point units.
                   var a89g=new Pipeline();var a89s=a89g.Add("source",0,0);var a89mkv=Output(a89g,a89s," (static AV1 MKV)");var a89mp4=Output(a89g,a89s," (static AV1 MP4)");
                   a89mkv.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="av1").ToString();a89mp4.P["vcodec"]=a89mkv.P["vcodec"];a89mp4.P["format"]=a87mp4.P["format"];
-                  var a89p=Plan(a89g,a86meta,dir);Check(a89p.Count==2&&a89p.All(x=>x.DeepMaster==a87master&&x.DeepLight=="1000,400"&&x.DeepFrames==25),"Static AV1 metadata and frame count plan");
+                  string a89native="G(17367,45220)B(9830,3932)R(44564,20972)WP(20493,21561)L(256000,82)";
+                  var a89p=Plan(a89g,a86meta,dir);Check(a89p.Count==2&&a89p.All(x=>x.DeepMaster==a87master&&x.DeepNativeMaster==a89native&&x.DeepLight=="1000,400"&&x.DeepFrames==25),"Static AV1 metadata and frame count plan");
                   PipelineExec.Execute(a89p,null,Console.WriteLine,()=>false);
                   foreach(var a89item in a89p){
                       string a89raw=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type,max_content,max_average -of json "+Fx.Q(a89item.Destination),30000);
                       Check(a89raw.Contains("Mastering display metadata")&&a89raw.Contains("Content light level metadata"),"AV1 decoded HDR data missing");
                       var a89reopen=new Pipeline();var a89rs=a89reopen.Add("source",0,0);var a89ro=Output(a89reopen,a89rs," (static AV1 reencode)");a89ro.P["vcodec"]=a89mkv.P["vcodec"];
-                      var a89rp=Plan(a89reopen,a89item.Destination,dir);Check(a89rp[0].DeepMaster==a87master&&a89rp[0].DeepFrames==25,"Reopened AV1 static HDR metadata");
-                      if(a89item==a89p[0])PipelineExec.Execute(a89rp,null,Console.WriteLine,()=>false);
+                      var a89rp=Plan(a89reopen,a89item.Destination,dir);Check(a89rp[0].DeepNativeMaster==a89native&&a89rp[0].DeepLight=="1000,400"&&a89rp[0].DeepFrames==25,"Reopened AV1 static HDR metadata");
+                      if(a89item==a89p[0]){
+                          PipelineExec.Execute(a89rp,null,Console.WriteLine,()=>false);
+                          var a89third=Plan(a89reopen,a89rp[0].Destination,dir);Check(a89third[0].DeepNativeMaster==a89native&&a89third[0].DeepLight=="1000,400"&&a89third[0].DeepFrames==25,"Native AV1 metadata after repeated encode");
+                      }
                   }
                   var a89badg=new Pipeline();var a89bs=a89badg.Add("source",0,0);Output(a89badg,a89bs," (incorrect frame count)");
                   var a89bad=Plan(a89badg,a86meta,dir);a89bad[0].DeepFrames--;
                   Reject(()=>PipelineExec.Execute(a89bad,null,Console.WriteLine,()=>false),"10-bit frame count mismatch before publish");Check(!File.Exists(a89bad[0].Destination),"Incorrect frame count output published");
+                  a89mkv.P["suffix"]=" (incorrect AV1 mastering)";a89mp4.P["suffix"]=" (incorrect AV1 MP4 mastering)";
+                  var a89wrong=Plan(a89g,a86meta,dir);a89wrong[0].DeepNativeMaster=a89native.Replace("44564","44563");
+                  Reject(()=>PipelineExec.Execute(a89wrong,null,Console.WriteLine,()=>false),"One-unit AV1 mastering mismatch");Check(!File.Exists(a89wrong[0].Destination),"Incorrect AV1 mastering output published");
                   Console.WriteLine("PASS: AV1 HDR10 MKV/MP4 native fixed-point metadata, reopen and reencode, verified frame counts and refusal");
                   Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG and exact HDR10 mastering/CLL preservation, FFV1 decoded sample hashes, resize and mismatch refusal");
                   var a88g=new Pipeline();var a88s=a88g.Add("source",0,0);var a88dn=a88g.Add("denoise",0,0,"str","1");a88g.Link(a88s,a88dn);
