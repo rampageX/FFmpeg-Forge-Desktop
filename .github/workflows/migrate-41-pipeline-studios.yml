@@ -338,6 +338,37 @@ jobs:
                   }
                   a85mo.P["format"]=a84mp4.P["format"];Reject(()=>Plan(a85mg,a85multi,dir),"Unverified surround AAC route");
                   Console.WriteLine("PASS: 20 standalone audio input routes, 88.2/96/176.4/192 kHz FLAC/WAV/W64, 5.1/7.1 sample hashes and mixed-rate surround MKV");
+                  foreach(string a86trc in new[]{"bt709","smpte2084","arib-std-b67"}){
+                      string a86prim=a86trc=="bt709"?"bt709":"bt2020",a86matrix=a86trc=="bt709"?"bt709":"bt2020nc";
+                      string a86src=Path.Combine(dir,"Native 10-bit "+a86trc+".mkv"),a86err;
+                      string a86vf="format=yuv420p10le,setparams=range=limited:color_primaries="+a86prim+":color_trc="+a86trc+":colorspace="+a86matrix;
+                      Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=160x144:rate=25:duration=1")+" -vf "+Fx.Q(a86vf)+" -c:v ffv1 -field_order progressive "+Fx.Q(a86src),1,null,null,()=>false,out a86err)==0,"10-bit fixture: "+a86err);
+                      var a86g=new Pipeline();var a86s=a86g.Add("source",0,0);
+                      var a86o=Output(a86g,a86s," (native FFV1)");
+                      var a86h=Output(a86g,a86s," (native HEVC)");
+                      a86h.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Video&&x.Ext=="mp4"&&x.VCodec=="h264").ToString();
+                      a86h.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h265").ToString();
+                      var a86p=Plan(a86g,a86src,dir);
+                      Check(a86p.Count==2&&a86p.All(x=>x.DeepPixel=="yuv420p10le"&&x.DeepTransfer==a86trc&&x.Arguments.Contains("-pix_fmt yuv420p10le")),"Native 10-bit planning");
+                      PipelineExec.Execute(a86p,null,Console.WriteLine,()=>false);
+                      string a86hasharg="-map 0:v:0 -c:v rawvideo -threads 1 -pix_fmt yuv420p10le -f hash -hash sha256 -";
+                      string a86hash=Fx.Capture("-loglevel error -i "+Fx.Q(a86src)+" "+a86hasharg).Trim();
+                      Check(a86hash.StartsWith("SHA256=")&&a86hash==Fx.Capture("-loglevel error -i "+Fx.Q(a86p[0].Destination)+" "+a86hasharg).Trim(),"Native FFV1 decoded 10-bit sample mismatch");
+                      a86h.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h264").ToString();
+                      if(a86trc!="bt709")Reject(()=>Plan(a86g,a86src,dir),"HDR H264 unsupported route");
+                      a86h.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h265").ToString();
+                      var a86scale=new Pipeline();var a86ss=a86scale.Add("source",0,0);var a86sc=a86scale.Add("scale",0,0,"height","96");a86scale.Link(a86ss,a86sc);Output(a86scale,a86sc," (10bit resized)");
+                      var a86sp=Plan(a86scale,a86src,dir);PipelineExec.Execute(a86sp,null,Console.WriteLine,()=>false);
+                      var a86branch=new Pipeline();var a86bs=a86branch.Add("source",0,0);var a86c=a86branch.Add("condition",0,0,"prop","5","op","4","value","1");a86branch.Link(a86bs,a86c);
+                      var a86yes=Output(a86branch,a86c," (HDR branch)");var a86no=Output(a86branch,a86c," (SDR branch)");
+                      a86branch.Links.Single(x=>x.To==a86no.Id).FromPort=1;
+                      Check(Plan(a86branch,a86src,dir).Single().NodeId==(a86trc=="bt709"?a86no.Id:a86yes.Id),"HDR condition routing");
+                  }
+                  string a86meta=Path.Combine(dir,"PQ with mastering metadata.mkv"),a86me;
+                  Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=160x144:rate=25:duration=1")+" -c:v libx265 -pix_fmt yuv420p10le -color_range tv -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -field_order progressive -x265-params "+Fx.Q("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1")+" "+Fx.Q(a86meta),1,null,null,()=>false,out a86me)==0,"PQ mastering fixture: "+a86me);
+                  var a86mg=new Pipeline();var a86ms=a86mg.Add("source",0,0);Output(a86mg,a86ms," (metadata must not disappear)");Reject(()=>Plan(a86mg,a86meta,dir),"Mastering metadata preservation not yet admitted");
+                  Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG FFV1 and HEVC, decoded lossless video hashes, resize, HDR conditions and mastering metadata refusal");
+
 
                   var plans=Plan(p,input,dir);
                   Check(plans.Count==2 && plans[0].Arguments.Contains("scale=-2:144") && !plans[1].Arguments.Contains("scale="),"Branch chain isolation");
