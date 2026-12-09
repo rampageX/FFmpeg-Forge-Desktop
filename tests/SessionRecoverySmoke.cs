@@ -404,6 +404,66 @@ public static class SessionRecoverySmoke
             Console.WriteLine("PASS: actual FFmpeg timeline encode, 4 s source to verified 1.6 s output");
         }finally{Runner.FFmpeg=old;Runner.FFprobe=probe;}
     }
+    static object TimelineField(TimelineForm f,string name){return typeof(TimelineForm).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(f);}
+    static void TimelineInvoke(TimelineForm f,string name,params object[] args){
+        try{typeof(TimelineForm).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(f,args);}
+        catch(TargetInvocationException e){throw e.InnerException;}
+    }
+    static void PumpUntil(Func<bool> condition,string why){
+        var sw=System.Diagnostics.Stopwatch.StartNew();
+        while(!condition()&&sw.ElapsedMilliseconds<20000){Application.DoEvents();System.Threading.Thread.Sleep(20);}
+        Check(condition(),why);
+    }
+    static void TimelineFrames(string root,string ffmpeg)
+    {
+        Check(TimelinePreview.Timecode("00:00:59;29",30000,1001,1)=="00:01:00;02","29.97 DF minute transition");
+        Check(TimelinePreview.Timecode("00:09:59;29",30000,1001,1)=="00:10:00;00","29.97 DF tenth minute");
+        Check(TimelinePreview.Timecode("00:00:59;59",60000,1001,1)=="00:01:00;04","59.94 DF transition");
+        Check(TimelinePreview.Timecode("23:59:59:24",25,1,1)=="00:00:00:00","24h wrap");
+        Check(TimelinePreview.Timecode("00:01:00;00",30000,1001,0)==null&&TimelinePreview.Timecode("00:00:00;00",25,1,0)==null,"Invalid DF tag admitted");
+        string old=Runner.FFmpeg,probe=Runner.FFprobe;
+        try{
+            Check(Runner.SetFFmpeg(ffmpeg),"FFmpeg fixture missing");
+            string source=Path.Combine(root,"timeline preview & 中文.mkv");
+            string log;
+            int rc=Runner.Run("-hide_banner -nostdin -y -f lavfi -i testsrc2=size=160x96:rate=25 -t 4 -an -c:v ffv1 -metadata timecode=01:02:03:04 "+Fx.Q(source),4,p=>{},l=>{},()=>false,out log);
+            Check(rc==0,"Timeline fixture generation: "+log);
+            var j=new Job{Path=source};Runner.Probe(j);
+            Check(j.Probed&&j.HasVideo&&Math.Abs(TimelinePreview.Position(j,0.83)-0.84)<1e-6&&Math.Abs(TimelinePreview.Position(j,j.Duration)-3.96)<1e-6,"Nominal frame seek/clamp");
+            Check(TimelinePreview.ReadTimecode(j,()=>false)=="01:02:03:04","Actual source timecode tag");
+            var settings=new ConvSettings{Format=Formats.All.First(x=>x.Kind==MediaKind.Video&&x.Ext=="mkv"&&x.VCodec=="ffv1"),VCodec="ffv1",ACodec="none"};
+            settings.Filters.Add(new FilterEntry{Kind='V',Enabled=true,Expr="hflip"});
+            using(var before=TimelinePreview.SourceFrame(j,0.8,()=>false))
+            using(var after=TimelinePreview.ProcessedFrame(j,settings,0.8,()=>false)){
+                Check(before.Width==160&&after.Width==160&&before.Height==96&&after.Height==96,"Frame test size");
+                long sum=0,unflipped=0;int samples=0;
+                for(int y=8;y<88;y+=4)for(int x=8;x<152;x+=4){
+                    var a=after.GetPixel(x,y);var b=before.GetPixel(159-x,y);var c=before.GetPixel(x,y);
+                    sum+=Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);
+                    unflipped+=Math.Abs(a.R-c.R)+Math.Abs(a.G-c.G)+Math.Abs(a.B-c.B);samples++;
+                }
+                Check(sum/(double)(samples*3)<12&&sum<unflipped/3,"Encoded sample did not match flipped source.");
+            }
+            var bad=settings.Clone();bad.CustomArgs="-f null";
+            Reject(()=>{using(var b=TimelinePreview.ProcessedFrame(j,bad,0.8,()=>false)){}});
+            bad=settings.Clone();bad.Filters=new List<FilterEntry>{new FilterEntry{Kind='V',Enabled=true,Expr="movie=anything"}};
+            Reject(()=>{using(var b=TimelinePreview.ProcessedFrame(j,bad,0.8,()=>false)){}});
+            try{using(var b=TimelinePreview.SourceFrame(j,0.8,()=>true)){}throw new Exception("Cancelled frame decoded");}catch(OperationCanceledException){}
+            using(var form=new TimelineForm(j,settings)){
+                form.Show();
+                var view=(FilmStripView)TimelineField(form,"view");
+                PumpUntil(()=>view.CurrentBefore!=null,"Timeline source frame UI");
+                TimelineInvoke(form,"Seek",0.8);TimelineInvoke(form,"SetIn");
+                TimelineInvoke(form,"Seek",2.36);TimelineInvoke(form,"SetOut");
+                PumpUntil(()=>view.CurrentBefore!=null,"Timeline seek UI");
+                TimelineInvoke(form,"RequestTest");
+                PumpUntil(()=>view.CurrentAfter!=null,"Timeline processed frame UI");
+                TimelineInvoke(form,"Apply");
+                Check(form.Result!=null&&Math.Abs(form.Result.In-0.8)<1e-6&&Math.Abs(form.Result.Out-2.4)<1e-6&&j.TimelineTrim==null,"Timeline staged interval/Apply contract");
+            }
+            Console.WriteLine("PASS: actual timeline source and processed frames, hflip pixel comparison, source TC, DF transitions, cancellation, staged UI In/Out");
+        }finally{Runner.FFmpeg=old;Runner.FFprobe=probe;}
+    }
     [STAThread]public static void Main(string[] a){
         string root=Path.Combine(a[0],"session");Directory.CreateDirectory(root);
         string source=Path.Combine(root,"中文 & (test) %.mkv");File.WriteAllText(source,"source");
@@ -429,7 +489,7 @@ public static class SessionRecoverySmoke
             Reject(()=>x.Save(new SessionRecovery.Snapshot{Files=new[]{"relative.mkv"},Settings=new Dictionary<string,string>()}));
         }
         using(var form=new MainForm()){Configuration(form,root);StudioConfiguration(form,root);AdvancedConfiguration(form,root);ProjectConfiguration(form,root);CatalogConfiguration(form,root);SourcePlanConfiguration(form,root);SourceTrimConfiguration(form,root);form.Show();System.Windows.Forms.Application.DoEvents();form.Close();}
-        if(a.Length>1)TrimMedia(root,a[1]);
+        if(a.Length>1){TrimMedia(root,a[1]);TimelineFrames(root,a[1]);}
         Console.WriteLine("PASS: durable recovery, Unicode paths, atomic replacement, exclusive lease, crash persistence, corruption and safe discard, STA main form");
     }
 }
