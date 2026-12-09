@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - Smart chapters and silence editing
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/SmartEditing.cs','src/ToolboxForm.cs','src/VerifiedMkv.cs','tests/SmartEditingSmoke.cs','.github/workflows/migrate-41-smart-editing.yml']
+    paths: ['src/SmartEditing.cs','src/ProfessionalSequence.cs','src/ToolboxForm.cs','src/VerifiedMkv.cs','tests/SmartEditingSmoke.cs','.github/workflows/migrate-41-smart-editing.yml']
   workflow_dispatch:
 
 permissions:

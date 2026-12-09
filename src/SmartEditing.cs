@@ -143,9 +143,8 @@ namespace FFmpegForge
                 Need(j.FpsDen>0&&j.FpsNum%j.FpsDen==0,"Integer CFR required.");p.Fps=j.FpsNum/j.FpsDen;
                 Need(new[]{24,25,30,50,60}.Contains(p.Fps),"Choose 24/25/30/50/60 fps CFR.");
                 p.Width=j.Width;p.Height=j.Height;
-                var times=ProfessionalSequence.Scan("-f matroska -i "+Fx.Q(path),p.Width,p.Height,"yuv420p",true,cancel);
-                for(int i=0;i<times.Count;i++)Need(Math.Abs(Fx.D(times[i])-i/(double)p.Fps)<=0.0015,"Nonzero, VFR or discontinuous video timestamp.");
-                p.Count=times.Count;Need(samples==p.Count*p.SamplesPerUnit,"Source video and audio durations must match exactly.");
+                p.Count=ProfessionalSequence.CountCfr("-f matroska -i "+Fx.Q(path),p.Width,p.Height,"yuv420p",p.Fps,cancel);
+                Need(samples==p.Count*p.SamplesPerUnit,"Source video and audio durations must match exactly.");
             }
             return p;
         }
@@ -167,11 +166,19 @@ namespace FFmpegForge
             }
             if(cursor<p.Count)p.Keep.Add(new KeyValuePair<long,long>(cursor,p.Count));
             Need(p.Kept>0&&p.Kept<p.Count,"No nonempty cut result (no removable silence or entire source silent).");
-            Need(p.Keep.Count<=64,"More than 64 retained intervals; increase minimum silence duration.");
+            Need(p.Keep.Count<=(p.Video?512:64),"Too many retained intervals (512 video, 64 audio-only); increase minimum silence duration.");
             return p;
         }
         static string Graph(CutPlan p){
             int n=p.Keep.Count,spf=p.SamplesPerUnit;
+            if(p.Video){
+                // Fixed-size audio blocks contain exactly one frame's samples.
+                // Both streams use the same frame-index selection, so no large
+                // fan-out/concat queue and no sample-boundary approximation.
+                string expr=String.Join("+",p.Keep.Select(k=>"between(n,"+k.Key+","+(k.Value-1)+")").ToArray());
+                return "[0:v:0]select='"+expr+"',settb=1/"+p.Fps+",setpts=N,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout];"+
+                    "[0:a:0]asetnsamples=n="+spf+":p=0,aselect='"+expr+"',asetpts=N/SR/TB[aout]";
+            }
             var b=new StringBuilder();
             foreach(bool video in p.Video?new[]{true,false}:new[]{false}){
                 string type=video?"v":"a",input="[0:"+type+":0]";
@@ -198,10 +205,12 @@ namespace FFmpegForge
                 c.Log("Keep "+p.Keep.Count+" intervals; "+Fx.F(p.Kept/(double)p.UnitsPerSecond)+" s of "+Fx.F(p.Count/(double)p.UnitsPerSecond)+" s. Lossless re-encode, no stream-copy splice.");
                 foreach(var k in p.Keep)c.Log("Keep "+Fx.F(k.Key/(double)p.UnitsPerSecond)+" – "+Fx.F(k.Value/(double)p.UnitsPerSecond));
                 string output=Fx.OutPath(path,"silence cut",p.Video?".mkv":".mka"),dir=Path.GetDirectoryName(output),temp=Path.Combine(dir,".forge-"+Guid.NewGuid().ToString("N")+(p.Video?".mkv":".mka"));
+                string graph=Path.Combine(dir,".forge-"+Guid.NewGuid().ToString("N")+".txt");
                 try{
                     long bytes=checked((p.Video?(long)p.Width*p.Height*2*p.Kept:0)+p.Kept*p.SamplesPerUnit*p.Channels*2+1048576);
                     Need(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace>bytes,"Insufficient free space for lossless result.");
-                    string args="-protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -filter_complex "+Fx.Q(Graph(p));
+                    File.WriteAllText(graph,Graph(p),new UTF8Encoding(false));
+                    string args="-protocol_whitelist file -f matroska -i "+Fx.Q(path)+" "+Fx.GraphFile(graph);
                     if(p.Video)args+=" -map \"[vout]\" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
                     args+=" -map \"[aout]\" -c:a flac -sample_fmt s16 -sn -dn -map_metadata -1 -map_chapters -1 ";
                     Need(args.Length<24000,"Cut graph exceeds Windows argument limit.");
@@ -209,7 +218,7 @@ namespace FFmpegForge
                     Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(temp),"Silence cut failed: "+err);
                     var q=Inspect(temp,c.Cancel);Need(q.Fps==p.Fps&&q.Width==p.Width&&q.Height==p.Height&&q.Channels==p.Channels&&q.Count==p.Kept,"Cut output geometry/frame/sample count mismatch.");
                     Toolkit.CheckCancel(c.Cancel);LocalQuickConvert.LocalDirectory(dir,false);File.Move(temp,output);c.Progress(1);return output;
-                }finally{try{File.Delete(temp);}catch{}}
+                }finally{try{File.Delete(temp);}catch{}try{File.Delete(graph);}catch{}}
             }
         }
     }

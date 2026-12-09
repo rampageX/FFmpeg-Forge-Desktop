@@ -23,7 +23,18 @@ namespace FFmpegForge
         static string Get(Dictionary<string,string> d,string k){string v;return d.TryGetValue(k,out v)?v:"";}
         static bool Compatible(string actual,string expected){return actual==expected||actual==""||actual=="unknown"||actual=="unspecified";}
         internal static List<string> Scan(string args,int w,int h,string pix,bool source,Func<bool> cancel){
-            var timestamps=new List<string>();decimal prev=0;
+            var timestamps=new List<string>();
+            ScanFrames(args,w,h,pix,source,MaxFrames,(time,index)=>timestamps.Add(time),cancel);
+            return timestamps;
+        }
+        // The same decoded geometry/color validation, without storing a frame
+        // timestamp array or inheriting the image-sequence export size limit.
+        internal static int CountCfr(string args,int w,int h,string pix,int fps,Func<bool> cancel){
+            Need(new[]{24,25,30,50,60}.Contains(fps),"Unsupported CFR.");
+            return ScanFrames(args,w,h,pix,true,2000000,(time,index)=>Need(Math.Abs(Fx.D(time)-index/(double)fps)<=0.0015,"Nonzero, VFR or discontinuous video timestamp."),cancel);
+        }
+        static int ScanFrames(string args,int w,int h,string pix,bool source,int maximum,Action<string,int> accept,Func<bool> cancel){
+            int count=0;decimal prev=0;
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file "+args+" -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,width,height,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer:frame_side_data=side_data_type -of compact=p=1:nk=0"){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             using(var p=Process.Start(psi)){
@@ -38,14 +49,14 @@ namespace FFmpegForge
                         Need(Get(f,"width")==w.ToString(Fx.IC)&&Get(f,"height")==h.ToString(Fx.IC)&&Get(f,"pix_fmt")==pix&&Get(f,"interlaced_frame")=="0","Frame geometry, pixel format or field order changed.");
                         if(source)Need(Compatible(Get(f,"color_range"),"tv")&&Compatible(Get(f,"color_space"),"bt709")&&Compatible(Get(f,"color_primaries"),"bt709")&&Compatible(Get(f,"color_transfer"),"bt709"),"Source frame colour tags conflict with Rec.709.");
                         string t=Get(f,"best_effort_timestamp_time");decimal seconds;
-                        Need(decimal.TryParse(t,NumberStyles.Float,Fx.IC,out seconds)&&(timestamps.Count==0||seconds>prev),"Frame timestamps missing or not increasing.");
-                        prev=seconds;timestamps.Add(t);Need(timestamps.Count<=MaxFrames,"Sequence exceeds 18000 frames. Trim the source first.");
+                        Need(decimal.TryParse(t,NumberStyles.Float,Fx.IC,out seconds)&&(count==0||seconds>prev),"Frame timestamps missing or not increasing.");
+                        prev=seconds;Need(count<maximum,"Decoded frame limit exceeded: "+maximum);accept(t,count);count++;
                     }
                     while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
-                    Need(p.ExitCode==0&&string.IsNullOrWhiteSpace(err.Result)&&timestamps.Count>0,"Frame scan failed: "+err.Result);
+                    Need(p.ExitCode==0&&string.IsNullOrWhiteSpace(err.Result)&&count>0,"Frame scan failed: "+err.Result);
                 }finally{if(!p.HasExited){try{p.Kill();p.WaitForExit(5000);}catch{}}}
             }
-            return timestamps;
+            return count;
         }
         public static string Export(TCtx c,string path){
             Toolkit.CheckCancel(c.Cancel);

@@ -48,6 +48,12 @@ class SmartEditingSmoke{
   var no=C();no.V["pad"]=5.0;Reject(()=>SmartEditing.CutSilence(no,src));
   Reject(()=>SmartEditing.Select(new SmartEditing.CutPlan{Count=48000,Channels=1},new[]{new KeyValuePair<double,double>(0,1)},0));
   var cancel=C();cancel.Cancel=()=>true;try{SmartEditing.CutSilence(cancel,src);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+  // Real longer-than-image-sequence fixture, mostly silent, so cut output
+  // remains small. 18025 frames at 25 fps = 721 s.
+  string longsrc=Path.Combine(root,"Long CFR source.mkv");
+  Run("-f lavfi -i "+Fx.Q("color=gray:size=32x32:rate=25:duration=721")+" -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=1")+" -f lavfi -i "+Fx.Q("anullsrc=r=48000:cl=mono:d=720")+" -filter_complex "+Fx.Q("[0:v]setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v];[1:a][2:a]concat=n=2:v=0:a=1[a]")+" -map \"[v]\" -map \"[a]\" -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -c:a pcm_s16le "+Fx.Q(longsrc),721);
+  string longcut=SmartEditing.CutSilence(C(),longsrc);Check(Fx.Info(longcut).Duration>=1&&Fx.Info(longcut).Duration<1.3,"Long source silence cut");
+  Console.WriteLine("PASS: actual 18025-frame source beyond image-sequence limit, streaming CFR validation and matched audio blocks");
   Check(!Directory.GetFiles(root,".forge-*").Any(),"Temporary output leak");
   Check(Toolbox.All().Any(t=>t.Name=="Smart chapters")&&Toolbox.All().Any(t=>t.Name=="Cut silent passages"),"Toolbox registration");
   Console.WriteLine("PASS: actual smart chapter scene/silence boundaries and verified MKV copy; silent video/audio cut independent decoded samples, refusal and cancellation");
