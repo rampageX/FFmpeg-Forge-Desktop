@@ -123,6 +123,8 @@ namespace FFmpegForge
         bool sessionRestoring;
         bool sessionConfigNeedsReview;
         bool sessionRawNeedsReview, sessionPreserveSnapshot;
+        bool sessionCatalogPending;
+        SessionRecovery.Snapshot sessionPendingStartup;
         Action sessionRefreshTracks, sessionRefreshCover;
         Font fUI, fSmall, fSection, fMono;
         ToolTip tips;
@@ -1547,15 +1549,17 @@ namespace FFmpegForge
             string saved; settings.TryGetValue("ffmpeg", out saved);
             if (Runner.AutoDetect(saved))
             {
+                sessionCatalogPending=true;
                 header.Right1 = "Looking for FFmpeg…"; header.Invalidate();
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     try { InitFFmpegWork(); }
-                    catch (Exception ex) { UI(() => Log("Could not read your FFmpeg build: " + ex.Message, Theme.Error)); }
+                    catch (Exception ex) { UI(() => { Log("Could not read your FFmpeg build: " + ex.Message, Theme.Error); FinishSessionCatalog(); }); }
                 });
             }
             else
             {
+                sessionCatalogPending=false;
                 header.Right1 = "▲  FFmpeg not found"; header.Right1Color = Theme.Error; header.Invalidate();
                 Log("FFmpeg not found. Click “FFmpeg location…” and select ffmpeg.exe (e.g. C:\\FFmpeg\\bin\\ffmpeg.exe).", Theme.Error);
             }
@@ -1583,7 +1587,7 @@ namespace FFmpegForge
 
         void OnFormatsLoaded()
         {
-            if (FormatCatalog.LoadError != null) { Log("Could not read the format list: " + FormatCatalog.LoadError, Theme.Error); return; }
+            if (FormatCatalog.LoadError != null) { Log("Could not read the format list: " + FormatCatalog.LoadError, Theme.Error); FinishSessionCatalog(); return; }
             // Catalog discovery runs asynchronously after startup. Do not reset a
             // restored (or manually selected) format/codec while refreshing the list.
             var previousFormat=CurrentFormat;
@@ -1591,7 +1595,7 @@ namespace FFmpegForge
             FillCodecCombos();
             SetCategory(category);
             if(previousFormat!=null){
-                int f=SessionComboIndex(cbFormat,previousFormat.Label);
+                int f=SessionFormatIndex(SessionFormatIdentity(previousFormat));
                 if(f>=0)cbFormat.SelectedIndex=f;
                 int v=SessionComboIndex(cbVCodec,previousVideo), au=SessionComboIndex(cbACodec,previousAudio);
                 if(v>=0)cbVCodec.SelectedIndex=v;
@@ -1604,6 +1608,7 @@ namespace FFmpegForge
             header.FormatCount = new[] { MediaKind.Video, MediaKind.Audio, MediaKind.Image }.Sum(k => Formats.Of(k).Count + Formats.DynamicOf(k).Count);
             header.Invalidate();
             Log("Format library: " + FormatCatalog.Dynamic.Count + " output formats (muxers + image types) and " + FormatCatalog.Encoders.Count(e => e.Type != 'S') + " encoders found in your FFmpeg build.", Theme.Muted);
+            FinishSessionCatalog();
         }
 
         void FillCodecCombos()
@@ -2291,12 +2296,13 @@ namespace FFmpegForge
         void StartConversion()
         {
             if (running) return;
+            if(sessionPendingStartup!=null){Log("Wait for FFmpeg format discovery before recovering the previous session.",Theme.Accent1);return;}
             if(sessionConfigNeedsReview){
                 if(MessageBox.Show(this,"A previous configuration could not be fully recovered or a format/codec became unavailable. Review the current settings before proceeding. Use the currently displayed settings?","Review conversion settings",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 sessionConfigNeedsReview=false;
             }
             if(sessionRawNeedsReview){
-                if(MessageBox.Show(this,"This session restored user-supplied FFmpeg filters, graph, extra inputs or command arguments. These may read or write files or open network protocols. Inspect the Filters and Destination settings and command preview before authorizing execution. Execute the currently displayed settings?","Review restored FFmpeg parameters",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,"This session restored advanced FFmpeg options (filters, graph, extra inputs, command arguments or discovered formats/encoders). Review the selected format and codecs. Custom expressions may read or write files or open network protocols. Inspect the Filters and Destination settings and command preview before authorizing execution. Execute the currently displayed settings?","Review restored FFmpeg parameters",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 sessionRawNeedsReview=false;
             }
             if (string.IsNullOrEmpty(Runner.FFmpeg)) { ChooseFFmpeg(); if (string.IsNullOrEmpty(Runner.FFmpeg)) return; }
@@ -3864,18 +3870,59 @@ namespace FFmpegForge
             for(int i=0;i<c.Items.Count;i++)if(String.Equals(SessionItemValue(c.Items[i]),value,StringComparison.Ordinal))return i;
             return -1;
         }
+        static string SessionFormatIdentity(OutFormat f)
+        {
+            if(f==null)return "";
+            return MiniJson.Write(new[]{f.Kind.ToString(),f.Dynamic?"1":"0",f.Dynamic?"":f.Label??"",f.Ext??"",f.Muxer??"",f.VCodec??"",f.ACodec??"",f.Extra??"",f.Image2?"1":"0"});
+        }
+        int SessionFormatIndex(string identity)
+        {
+            int found=-1;
+            for(int i=0;i<cbFormat.Items.Count;i++){
+                var f=cbFormat.Items[i] as OutFormat;
+                if(f==null||SessionFormatIdentity(f)!=identity)continue;
+                if(found>=0)return -1;
+                found=i;
+            }
+            return found;
+        }
+        static string SessionEncoderIdentity(string key,char type)
+        {
+            if(key==null)return null;
+            var curated=type=='V'?Formats.VideoCodecs:Formats.AudioCodecsForVideo;
+            if(curated.Any(x=>x.Key==key))return "";
+            if(!key.StartsWith("enc:",StringComparison.Ordinal)||!FormatCatalog.Loaded||FormatCatalog.LoadError!=null)return null;
+            string name=key.Substring(4);
+            if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^[A-Za-z0-9_]+$"))return null;
+            var matches=FormatCatalog.Encoders.Where(e=>e.Type==type&&e.Name==name).ToArray();
+            if(matches.Length!=1)return null;
+            var enc=matches[0];
+            return MiniJson.Write(new[]{enc.Name,enc.Codec??"",enc.Type.ToString(),enc.Experimental?"1":"0"});
+        }
+        static bool SessionDynamicFormatAvailable(OutFormat f)
+        {
+            if(f==null)return false;
+            if(!f.Dynamic)return true;
+            if(!FormatCatalog.Loaded||FormatCatalog.LoadError!=null)return false;
+            if(!System.Text.RegularExpressions.Regex.IsMatch(f.Muxer??"",@"^[A-Za-z0-9_]+$")||
+                !System.Text.RegularExpressions.Regex.IsMatch(f.Ext??"",@"^[A-Za-z0-9_]+$"))return false;
+            return Formats.DynamicOf(f.Kind).Count(x=>SessionFormatIdentity(x)==SessionFormatIdentity(f))==1;
+        }
         string SessionUnsupported()
         {
             var reasons=new List<string>();
-            if(CurrentFormat==null||CurrentFormat.Dynamic)reasons.Add("dynamic or unavailable format");
-            if(!Formats.VideoCodecs.Any(x=>x.Key==SessionComboValue(cbVCodec))||!Formats.AudioCodecsForVideo.Any(x=>x.Key==SessionComboValue(cbACodec)))reasons.Add("dynamic encoder");
+            if(!SessionDynamicFormatAvailable(CurrentFormat))reasons.Add("unavailable or ambiguous format");
+            if(SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')==null||SessionEncoderIdentity(SessionComboValue(cbACodec),'A')==null)reasons.Add("unavailable or ambiguous encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
             if(list.Items.Cast<ListViewItem>().Any(x=>((Job)x.Tag).AutoPilotRepair!=null))reasons.Add("source-bound repair");
             return String.Join("; ",reasons.ToArray());
         }
         Dictionary<string,string> CaptureSessionSettings()
         {
-            var d=new Dictionary<string,string>{{"schema","forge-conversion-3"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
+            var d=new Dictionary<string,string>{{"schema","forge-conversion-4"},{"category",category.ToString()},{"format",SessionComboValue(cbFormat)??""},{"unsupported",SessionUnsupported()},{"measured_loudness",liteLoudnessTarget.ToString(CultureInfo.InvariantCulture)}};
+            d.Add("format_identity",SessionFormatIdentity(CurrentFormat));
+            d.Add("video_encoder_identity",SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')??"unavailable");
+            d.Add("audio_encoder_identity",SessionEncoderIdentity(SessionComboValue(cbACodec),'A')??"unavailable");
             d.Add("restoration",StudioRecovery.SaveRestore(liteRestore));
             d.Add("audio_lab",StudioRecovery.SaveAudio(liteAudio));
             for(int i=0;i<4;i++)d.Add("grade_"+(char)('a'+i),StudioRecovery.SaveGrade(liteGrades[i]));
@@ -3903,8 +3950,8 @@ namespace FFmpegForge
         {
             var controls=SessionControls();
             SessionRequire(d!=null&&d.ContainsKey("schema"),"Missing conversion configuration schema.");
-            bool old=d["schema"]=="forge-conversion-1", advanced=d["schema"]=="forge-conversion-3";
-            SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
+            bool old=d["schema"]=="forge-conversion-1", catalog=d["schema"]=="forge-conversion-4", advanced=catalog||d["schema"]=="forge-conversion-3";
+            SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)+(catalog?3:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);
             SessionRequire(SessionUnsupported()=="","Current unsupported advanced settings must be cleared or reviewed before restoring this configuration.");
             if(old)SessionRequire(!liteRestore.Enabled&&!liteAudio.Enabled&&!liteGradeEnabled,"Legacy configuration does not contain studio settings; review them manually.");
@@ -3946,7 +3993,19 @@ namespace FFmpegForge
             }else SessionRequire(filters.Count==0&&txtGraph.Text.Length==0&&txtCustom.Text.Length==0&&txtExtraInputs.Text.Length==0&&extraTracks.Count==0&&cbCover.SelectedIndex!=2&&String.IsNullOrEmpty(coverPath),"Legacy snapshot has no advanced configuration; review current settings manually.");
             MediaKind kind;
             SessionRequire(Enum.TryParse<MediaKind>(d["category"],out kind)&&(kind==MediaKind.Video||kind==MediaKind.Audio||kind==MediaKind.Image)&&kind.ToString()==d["category"],"Invalid category.");
-            SessionRequire(Formats.Of(kind).Count(f=>!f.Dynamic&&f.Label==d["format"])==1,"Saved format is not available.");
+            string formatIdentity;
+            if(catalog){
+                SessionRequire(new[]{"format_identity","video_encoder_identity","audio_encoder_identity"}.All(d.ContainsKey),"Missing format/encoder identity.");
+                formatIdentity=d["format_identity"];
+            }else{
+                var legacyFormats=Formats.Of(kind).Where(f=>!f.Dynamic&&f.Label==d["format"]).ToArray();
+                SessionRequire(legacyFormats.Length==1,"Saved format is not available.");
+                formatIdentity=SessionFormatIdentity(legacyFormats[0]);
+            }
+            var matchingFormats=Formats.Of(kind).Concat(Formats.DynamicOf(kind)).Where(f=>SessionFormatIdentity(f)==formatIdentity&&SessionDynamicFormatAvailable(f)).ToArray();
+            SessionRequire(matchingFormats.Length==1,"Saved format is missing, changed or ambiguous.");
+            var savedFormat=matchingFormats[0];
+            SessionRequire(savedFormat.Dynamic||savedFormat.Label==d["format"],"Saved format label and identity disagree.");
             int loud;
             SessionRequire(Int32.TryParse(d["measured_loudness"],NumberStyles.Integer,CultureInfo.InvariantCulture,out loud)&&loud>=-1&&loud<LoudnessProduction.Names.Length,"Invalid measured loudness.");
             var apply=new List<Action>();
@@ -3958,8 +4017,11 @@ namespace FFmpegForge
                     var combo=(ComboBox)c;
                     int idx=SessionComboIndex(combo,value);
                     SessionRequire(idx>=0,"Unavailable option: "+entry.Key+" / "+value);
-                    if(combo==cbVCodec)SessionRequire(Formats.VideoCodecs.Any(x=>x.Key==value),"Dynamic video encoder not supported by this schema.");
-                    if(combo==cbACodec)SessionRequire(Formats.AudioCodecsForVideo.Any(x=>x.Key==value),"Dynamic audio encoder not supported by this schema.");
+                    if(combo==cbVCodec||combo==cbACodec){
+                        bool video=combo==cbVCodec;
+                        string identity=SessionEncoderIdentity(value,video?'V':'A');
+                        SessionRequire(identity!=null&&(catalog?identity==d[video?"video_encoder_identity":"audio_encoder_identity"]:identity==""),"Saved encoder is missing, changed or ambiguous.");
+                    }
                     if(combo==cbCover)SessionRequire(idx!=2||(advanced&&recoveredCover!=null),"External cover is missing or unavailable.");
                     // Codec indices can change during catalog discovery; resolve again on apply.
                     apply.Add(()=>{int i=SessionComboIndex(combo,value);SessionRequire(i>=0,"Option became unavailable.");combo.SelectedIndex=i;});
@@ -3982,7 +4044,7 @@ namespace FFmpegForge
             bool before=loadingSettings;loadingSettings=true;
             try{
                 SetCategory(kind);
-                int f=SessionComboIndex(cbFormat,d["format"]);SessionRequire(f>=0,"Saved format became unavailable.");
+                int f=SessionFormatIndex(formatIdentity);SessionRequire(f>=0,"Saved format became unavailable.");
                 cbFormat.SelectedIndex=f;
                 if(advanced)coverPath=recoveredCover;
                 foreach(var action in apply)action();
@@ -3998,8 +4060,8 @@ namespace FFmpegForge
                 UpdateNavSummary();
             }finally{loadingSettings=before;}
             var actual=CaptureSessionSettings();
-            SessionRequire(d.All(kv=>(!advanced&&kv.Key=="schema")||(actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value)),"Restored configuration differs from the saved values; review before using.");
-            sessionRawNeedsReview=advanced&&(filters.Count>0||txtGraph.Text.Length>0||txtCustom.Text.Length>0||txtExtraInputs.Text.Length>0);
+            SessionRequire(d.All(kv=>(!catalog&&kv.Key=="schema")||(catalog&&savedFormat.Dynamic&&kv.Key=="format")||(actual.ContainsKey(kv.Key)&&actual[kv.Key]==kv.Value)),"Restored configuration differs from the saved values; review before using.");
+            sessionRawNeedsReview=advanced&&(filters.Count>0||txtGraph.Text.Length>0||txtCustom.Text.Length>0||txtExtraInputs.Text.Length>0||savedFormat.Dynamic||SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')!=""||SessionEncoderIdentity(SessionComboValue(cbACodec),'A')!="");
         }
 
         bool SessionAutosaveEnabled{get{string v;return !settings.TryGetValue("autosave",out v)||v!="0";}}
@@ -4147,6 +4209,43 @@ namespace FFmpegForge
             return f;
         }
 
+        void FinishSessionCatalog()
+        {
+            sessionCatalogPending=false;
+            var saved=sessionPendingStartup;sessionPendingStartup=null;
+            if(saved==null)return;
+            sessionPreserveSnapshot=false;
+            try{RecoverStartupSession(saved);}
+            catch(Exception ex){sessionPreserveSnapshot=true;Log("Session recovery unavailable; original snapshot preserved: "+ex.Message,Theme.Error);}
+        }
+        void RecoverStartupSession(SessionRecovery.Snapshot saved)
+        {
+        if(saved!=null&&!SessionAutosaveEnabled)sessionPreserveSnapshot=true;
+        if(saved!=null&&SessionAutosaveEnabled){
+            var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list and supported encoding configuration? Review all settings, especially overwrite, output paths and custom FFmpeg parameters. No jobs start automatically.\n\nYes: restore. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
+                "Recover previous session",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+            if(choice==DialogResult.Cancel){sessionPreserveSnapshot=true;return;}
+            if(choice==DialogResult.Yes){
+                bool restoredConfig=false;
+                if(saved.Settings.Count>0){
+                    try{RestoreSessionSettings(saved.Settings);restoredConfig=true;}
+                    catch(Exception ex){
+                        Log("Conversion configuration not restored: "+ex.Message,Theme.Error);
+                        if(MessageBox.Show(this,"The full encoding configuration cannot be restored: "+ex.Message+"\n\nRestore only the file list and review all settings manually? No leaves the original snapshot untouched.","Incomplete session recovery",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){sessionRecovery.Dispose();sessionRecovery=null;return;}
+                        sessionConfigNeedsReview=true;
+                    }
+                }
+                var files=saved.Files.Where(File.Exists).ToArray();
+                sessionRestoring=true;
+                try{AddPaths(files);}finally{sessionRestoring=false;}
+                if(files.Length!=saved.Files.Length)Log("Recovery: "+(saved.Files.Length-files.Length)+" missing source(s) not loaded.",Theme.Accent1);
+                Log(restoredConfig?"Recovered file list and supported encoding settings; review before starting.":"Recovered file list only; review conversion settings before starting.",Theme.Accent1);
+            }
+            else sessionRecovery.Discard();
+        }
+        RestartSessionTimer();
+        }
+
         // Only the real application entry point enables recovery; isolated designer/test
         // windows never touch the user's persistent recovery file.
         public void EnableSessionRecovery()
@@ -4155,30 +4254,12 @@ namespace FFmpegForge
                 try{
                     sessionRecovery=new SessionRecovery(AppPaths.DataDir);
                     var saved=sessionRecovery.Load();
-                    if(saved!=null&&!SessionAutosaveEnabled)sessionPreserveSnapshot=true;
-                    if(saved!=null&&SessionAutosaveEnabled){
-                        var choice=MessageBox.Show(this,"A previous session left "+saved.Files.Length+" queued file(s).\n\nRestore the file list and supported encoding configuration? Review all settings, especially overwrite, output paths and custom FFmpeg parameters. No jobs start automatically.\n\nYes: restore. No: discard snapshot. Cancel: leave it untouched and disable autosave for this session.",
-                            "Recover previous session",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
-                        if(choice==DialogResult.Cancel){sessionPreserveSnapshot=true;return;}
-                        if(choice==DialogResult.Yes){
-                            bool restoredConfig=false;
-                            if(saved.Settings.Count>0){
-                                try{RestoreSessionSettings(saved.Settings);restoredConfig=true;}
-                                catch(Exception ex){
-                                    Log("Conversion configuration not restored: "+ex.Message,Theme.Error);
-                                    if(MessageBox.Show(this,"The full encoding configuration cannot be restored: "+ex.Message+"\n\nRestore only the file list and review all settings manually? No leaves the original snapshot untouched.","Incomplete session recovery",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){sessionRecovery.Dispose();sessionRecovery=null;return;}
-                                    sessionConfigNeedsReview=true;
-                                }
-                            }
-                            var files=saved.Files.Where(File.Exists).ToArray();
-                            sessionRestoring=true;
-                            try{AddPaths(files);}finally{sessionRestoring=false;}
-                            if(files.Length!=saved.Files.Length)Log("Recovery: "+(saved.Files.Length-files.Length)+" missing source(s) not loaded.",Theme.Accent1);
-                            Log(restoredConfig?"Recovered file list and supported encoding settings; review before starting.":"Recovered file list only; review conversion settings before starting.",Theme.Accent1);
-                        }
-                        else sessionRecovery.Discard();
+                    if(saved!=null&&SessionAutosaveEnabled&&sessionCatalogPending){
+                        sessionPendingStartup=saved;sessionPreserveSnapshot=true;
+                        Log("Previous session found; waiting for FFmpeg format discovery before restore.",Theme.Muted);
+                        return;
                     }
-                    RestartSessionTimer();
+                    RecoverStartupSession(saved);
                 }catch(Exception ex){
                     if(sessionRecovery!=null){sessionRecovery.Dispose();sessionRecovery=null;}
                     Log("Session recovery unavailable; existing snapshot left untouched: "+ex.Message,Theme.Accent1);
