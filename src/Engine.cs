@@ -36,6 +36,7 @@ namespace FFmpegForge
         public int AudioStreams, SubtitleStreams;
         public bool IsHdr { get { return ColorTransfer == "smpte2084" || ColorTransfer == "arib-std-b67"; } }
         public bool Is10Bit { get { return PixFmt != null && (PixFmt.Contains("10") || PixFmt.Contains("12") || PixFmt.Contains("16")); } }
+        public SourceTrim TimelineTrim;
         public AutoPilotPlan AutoPilotRepair; // in-memory, source-bound reviewed repair
         public object Advice;                // Compression.Advice, filled after the analysis
         public bool AdviceDismissed;
