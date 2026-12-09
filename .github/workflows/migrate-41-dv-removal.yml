@@ -287,10 +287,11 @@ jobs:
           $base=Join-Path $root 'vfr-bframes.mkv'
           $src=Join-Path $root 'vfr-bframes-hdr10plus.mkv'
           $dst=Join-Path $root 'vfr-bframes-clean.mkv'
-          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=3' -vf 'setpts=PTS+floor(N/5)*2,format=yuv420p10le' -fps_mode vfr -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params 'bframes=3:b-adapt=0:keyint=50:repeat-headers=1:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400' -c:a flac -write_crc32 0 $base
+          & $ff.FullName -v error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=3' -vf 'setpts=PTS+floor(N/5)*2,format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc' -fps_mode vfr -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params 'bframes=3:b-adapt=0:keyint=50:repeat-headers=1:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400' -c:a flac -write_crc32 0 $base
           if($LASTEXITCODE -ne 0){throw 'VFR B-frame source failed'}
           python (Join-Path $PWD 'tests/fixture_hdr_reordered.py') $probe $base $src (Join-Path $root 'mixed.hevc')
           if($LASTEXITCODE -ne 0){throw 'VFR HDR10+ fixture failed'}
+          & $probe -v error -select_streams v:0 -show_streams -of json $src
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           & $csc /nologo /target:exe /out:dist/HdrReorderedSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\HdrReorderedSmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'VFR HDR10+ smoke compile failed'}
