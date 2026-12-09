@@ -45,5 +45,48 @@ Set-Content -LiteralPath $fake -Encoding ascii -Value @('#EXTM3U','#EXT-X-VERSIO
 $null=Call-Cli @('info',$fake,'--ffmpeg',$FFmpeg) @(3)
 Write-Host 'PASS: real console help/info/scenes/silence/crop/report/check, UTF-8 JSON, measured output, failure exit codes and local-only media gate'
 
+$out=Join-Path $Root 'converted output'
+New-Item -ItemType Directory -Force -Path $out|Out-Null
+$src2=Join-Path $Root 'second (copy).mkv'
+Copy-Item -LiteralPath $src -Destination $src2
+$hash=(Get-FileHash -LiteralPath $src).Hash
+$c=Call-Cli @('convert',$src,$src2,'--format','mkv','--vcodec','ffv1','--out',$out,'--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+if($j.results.Count -ne 2 -or @($j.results|Where-Object status -ne 'ok').Count){throw 'Batch conversion result mismatch'}
+foreach($row in $j.results){
+    $v=(Call-Cli @('info',$row.output,'--ffmpeg',$FFmpeg) @(0)).Text|ConvertFrom-Json
+    if($v.video.codec -ne 'ffv1' -or $v.audio.codec -ne 'flac' -or [Math]::Abs($v.duration-4) -gt .05){throw 'Batch lossless output mismatch'}
+    if(-not (Test-Path -LiteralPath $row.output)){throw 'Batch output missing'}
+}
+$first=$j.results[0].output
+$firstHash=(Get-FileHash -LiteralPath $first).Hash
+$c=Call-Cli @('convert',$src,'--format','mkv','--vcodec','ffv1','--out',$out,'--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+if($j.results[0].output -eq $first -or (Get-FileHash -LiteralPath $first).Hash -ne $firstHash){throw 'Existing output overwritten'}
+$c=Call-Cli @('convert',$src,'--format','mp3','--out',$out,'--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+$v=(Call-Cli @('info',$j.results[0].output,'--ffmpeg',$FFmpeg) @(0)).Text|ConvertFrom-Json
+if($v.audio.codec -ne 'mp3' -or $v.video){throw 'Audio conversion mismatch'}
+$c=Call-Cli @('convert',$src,'--format','mp4','--vcodec','h264','--quality','2','--out',$out,'--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+$v=(Call-Cli @('info',$j.results[0].output,'--ffmpeg',$FFmpeg) @(0)).Text|ConvertFrom-Json
+if($v.video.codec -ne 'h264' -or $v.audio.codec -ne 'aac'){throw 'MP4 conversion mismatch'}
+$null=Call-Cli @('convert',$src,'--format','mp4','--vcodec','ffv1','--ffmpeg',$FFmpeg) @(2)
+$null=Call-Cli @('convert',$src,'--format','mkv','--vcodec','h264 -f null','--ffmpeg',$FFmpeg) @(2)
+$null=Call-Cli @('convert',$src,$src,'--ffmpeg',$FFmpeg) @(2)
+$null=Call-Cli @('convert',$src,'--out','\\invalid\share','--ffmpeg',$FFmpeg) @(2)
+$c=Call-Cli @('thumbs',$src,'--count','2','--width','160','--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+if($j.outputs.Count -ne 2){throw 'Thumbnail count mismatch'}
+foreach($f in $j.outputs){if(-not(Test-Path -LiteralPath $f)){throw 'Thumbnail missing'}}
+$c=Call-Cli @('sheet',$src,'--cols','2','--rows','2','--tile','160','--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+if(-not(Test-Path -LiteralPath $j.output)){throw 'Sheet missing'}
+$c=Call-Cli @('gif',$src,'--dur','1','--width','160','--fps','10','--ffmpeg',$FFmpeg) @(0)
+$j=$c.Text|ConvertFrom-Json
+$v=(Call-Cli @('info',$j.output,'--ffmpeg',$FFmpeg) @(0)).Text|ConvertFrom-Json
+if($v.video.codec -ne 'gif' -or [Math]::Abs($v.duration-1) -gt .2){throw 'Animation mismatch'}
+if((Get-FileHash -LiteralPath $src).Hash -ne $hash -or @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter '.forge-*').Count){throw 'Source changed or staging files leaked'}
+Write-Host 'PASS: CLI batch FFV1/FLAC, H264/AAC, audio MP3, collision/codec/path refusal, thumbnails, contact sheet, GIF and source integrity'
 # Every assertion passed; do not propagate the deliberately nonzero last child exit code.
 exit 0
