@@ -1,0 +1,234 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace FFmpegForge
+{
+    public sealed class LocalPlugin
+    {
+        public string Directory,Name,Category,Description,Author,Version,Type,Chain;
+        public bool Enabled;
+        public List<TParam> Parameters=new List<TParam>();
+        public LocalPreset Preset;
+    }
+    // Data-only local plugins. No arbitrary commands, executable discovery,
+    // external filter resources, network paths, script execution or installers.
+    public static class LocalPlugins
+    {
+        public static string Root{get{return Path.Combine(AppPaths.Portable?AppPaths.AppDir:AppPaths.DataDir,"Plugins");}}
+        const int Limit=65536;
+        static void Need(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
+        static string Folder(string p,bool create){
+            Need(!String.IsNullOrEmpty(p)&&p.Length>=3&&Char.IsLetter(p[0])&&p[1]==':'&&p[2]=='\\'&&p.Substring(2).IndexOf(':')<0&&Path.GetFullPath(p)==p,"Plugin folder must be local and absolute.");
+            var drive=new DriveInfo(Path.GetPathRoot(p));Need(drive.DriveType==DriveType.Fixed||drive.DriveType==DriveType.Removable||drive.DriveType==DriveType.Ram,"Plugin folder must be on ordinary local storage.");
+            var stack=new Stack<DirectoryInfo>();for(var d=new DirectoryInfo(p);d!=null;d=d.Parent)stack.Push(d);
+            foreach(var d in stack){
+                if(!d.Exists){Need(create,"Plugin folder missing.");Directory.CreateDirectory(d.FullName);d.Refresh();}
+                Need((d.Attributes&FileAttributes.ReparsePoint)==0,"Plugin folder is a reparse point.");
+            }
+            return p;
+        }
+        static string ReadText(string p){
+            AdvancedRecovery.RequireLocalResource(p);
+            using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                Need(f.Length<=Limit,"Plugin manifest exceeds size limit.");
+                using(var rd=new StreamReader(f,new UTF8Encoding(false,true),true))return rd.ReadToEnd();
+            }
+        }
+        static string Text(string s,int max,bool required){
+            Need(s!=null&&s.Length<=max&&(!required||s.Trim().Length>0)&&!s.Any(Char.IsControl),"Invalid plugin text.");
+            return s;
+        }
+        static double Number(string s,double min,double max){
+            double n;
+            Need(Double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)&&!Double.IsNaN(n)&&!Double.IsInfinity(n)&&n>=min&&n<=max,"Invalid plugin number.");
+            return n;
+        }
+        static bool Choice(string s){return new[]{"PI/8","PI/5","PI/3.5","vintage","none","t","u","t+u","0","1"}.Contains(s);}
+        static TParam Parameter(string value){
+            var a=value.Split('|');Need(a.Length>=4&&Regex.IsMatch(a[0],@"\A[a-z][a-z0-9_]{0,23}\z")&&a[0]!="tofilters","Invalid plugin parameter key.");
+            string label=Text(a[1],100,true);
+            if(a[2]=="number"){
+                Need(a.Length==6,"Numeric parameter needs min/max/default.");
+                double lo=Number(a[3],-100,100),hi=Number(a[4],lo,100),d=Number(a[5],lo,hi);
+                Need(new[]{lo,hi,d}.All(x=>Math.Abs(x-Math.Round(x,2))<1e-8),"Numeric plugin parameters use at most two decimals.");
+                return TParam.Num(a[0],label,lo,hi,d,0.01,2);
+            }
+            if(a[2]=="choice"){
+                Need(a.Length==5,"Choice parameter needs default index and choices.");
+                var values=a[4].Split(',');int index;
+                Need(values.Length>=1&&values.Length<=16&&values.All(Choice)&&Int32.TryParse(a[3],out index)&&index>=0&&index<values.Length,"Unsafe or invalid plugin choice.");
+                return TParam.Pick(a[0],label,Int32.Parse(a[3],CultureInfo.InvariantCulture),values);
+            }
+            if(a[2]=="bool"){Need(a.Length==4&&(a[3]=="0"||a[3]=="1"),"Invalid bool.");return TParam.Bool(a[0],label,a[3]=="1");}
+            throw new InvalidOperationException("Only numeric, bounded choice and boolean parameters are supported.");
+        }
+        public static LocalPlugin Parse(string text){
+            Need(text!=null&&text.Length<=Limit,"Plugin manifest too large.");
+            var fields=new Dictionary<string,string>(StringComparer.Ordinal);var parameters=new List<TParam>();
+            foreach(var raw in text.Replace("\r","").Split('\n')){
+                string line=raw.Trim();if(line.Length==0||line.StartsWith(";")||line.StartsWith("#"))continue;
+                int i=line.IndexOf('=');Need(i>0,"Invalid plugin manifest line.");
+                string key=line.Substring(0,i).Trim(),value=line.Substring(i+1).Trim();
+                if(key=="param"){Need(parameters.Count<12,"Too many parameters.");parameters.Add(Parameter(value));continue;}
+                Need(new[]{"name","type","category","description","author","version","chain","output_ext"}.Contains(key)&&!fields.ContainsKey(key),"Unknown, duplicate or executable plugin field: "+key);
+                fields.Add(key,value);
+            }
+            Func<string,string,string> get=(k,d)=>fields.ContainsKey(k)?fields[k]:d;
+            var p=new LocalPlugin{Name=Text(get("name",""),120,true),Category=Text(get("category","Looks"),80,true),Description=Text(get("description",""),1024,false),Author=Text(get("author",""),120,false),Version=Text(get("version",""),40,false),Type=get("type","filter"),Chain=get("chain",""),Parameters=parameters,Enabled=false};
+            Need(parameters.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==parameters.Count,"Duplicate plugin parameter.");
+            Need(p.Type=="filter"||p.Type=="preset","Only local data-only filter and preset plugins are admitted.");
+            if(p.Type=="filter"){
+                Need(get("output_ext",".mkv")==".mkv","Local filter plugins export MKV; other containers are not yet admitted.");
+                Need(p.Chain.Length>0&&p.Chain.Length<=2048,"Invalid filter chain.");
+                foreach(var prm in parameters)Need(p.Chain.Contains("{"+prm.Key+"}"),"Unused parameter: "+prm.Key);
+                // Validate all numeric extrema and choices, not just the default.
+                var defaults=Defaults(p);Chain(p,defaults);
+                foreach(var prm in parameters){
+                    if(prm.Kind=="num"){defaults.V[prm.Key]=prm.Min;Chain(p,defaults);defaults.V[prm.Key]=prm.Max;Chain(p,defaults);}
+                    else if(prm.Kind=="choice"){for(int i=0;i<prm.Choices.Length;i++){defaults.V[prm.Key]=i;Chain(p,defaults);}}
+                    else{defaults.V[prm.Key]=false;Chain(p,defaults);defaults.V[prm.Key]=true;Chain(p,defaults);}
+                    defaults=Defaults(p);
+                }
+            }else Need(p.Chain==""&&parameters.Count==0&&!fields.ContainsKey("output_ext"),"Preset plugin must contain data only.");
+            return p;
+        }
+        public static TCtx Defaults(LocalPlugin p){
+            var c=new TCtx();
+            foreach(var prm in p.Parameters)c.V.Add(prm.Key,prm.Kind=="num"?(object)prm.Def:prm.Kind=="choice"?(object)prm.DefI:(object)prm.DefB);
+            return c;
+        }
+        static bool Num(string s,double lo,double hi){double n;return Double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)&&!Double.IsNaN(n)&&!Double.IsInfinity(n)&&n>=lo&&n<=hi;}
+        static bool Options(string value,Dictionary<string,double[]> ranges){
+            var seen=new HashSet<string>();
+            foreach(string opt in value.Split(':')){
+                int i=opt.IndexOf('=');if(i<=0)return false;
+                string k=opt.Substring(0,i);double[] range;
+                if(!ranges.TryGetValue(k,out range)||!seen.Add(k)||!Num(opt.Substring(i+1),range[0],range[1]))return false;
+            }
+            return seen.Count>0;
+        }
+        static void ValidateChain(string chain){
+            Need(chain.Length<=2048&&Regex.IsMatch(chain,@"\A[a-zA-Z0-9_.,:=/+\-]+\z"),"Unsafe filter expression.");
+            var filters=chain.Split(',');Need(filters.Length<=12,"Too many filters.");
+            foreach(string f in filters){
+                int i=f.IndexOf('=');string name=i<0?f:f.Substring(0,i),v=i<0?"":f.Substring(i+1);
+                bool ok=false;
+                switch(name){
+                    case "hflip":case "vflip":case "negate":case "null":ok=i<0;break;
+                    case "eq":ok=Options(v,new Dictionary<string,double[]>{{"brightness",new[]{-1d,1d}},{"contrast",new[]{0d,2d}},{"saturation",new[]{0d,3d}},{"gamma",new[]{0.1,3d}}});break;
+                    case "colorbalance":ok=Options(v,new[]{"rs","gs","bs","rm","gm","bm","rh","gh","bh"}.ToDictionary(k=>k,k=>new[]{-1d,1d}));break;
+                    case "curves":ok=v=="preset=vintage";break;
+                    case "noise":
+                        var a=v.Split(':');ok=a.Length==2&&a[0].StartsWith("alls=")&&Num(a[0].Substring(5),0,30)&&new[]{"allf=t","allf=u","allf=t+u"}.Contains(a[1]);break;
+                    case "vignette":ok=new[]{"angle=PI/8","angle=PI/5","angle=PI/3.5"}.Contains(v);break;
+                }
+                Need(ok,"Unsupported or unsafe filter: "+name);
+            }
+        }
+        public static string Chain(LocalPlugin p,TCtx c){
+            Need(p.Type=="filter","Not a filter plugin.");
+            string chain=p.Chain;
+            foreach(var prm in p.Parameters){
+                object raw;Need(c.V.TryGetValue(prm.Key,out raw),"Missing parameter: "+prm.Key);
+                string v;
+                if(prm.Kind=="num"){Need(raw is double,"Invalid numeric parameter.");double n=(double)raw;Need(!Double.IsNaN(n)&&!Double.IsInfinity(n)&&n>=prm.Min&&n<=prm.Max,"Parameter out of range.");v=Fx.F(n);}
+                else if(prm.Kind=="choice"){Need(raw is int&&(int)raw>=0&&(int)raw<prm.Choices.Length,"Invalid choice.");v=prm.Choices[(int)raw];}
+                else{Need(raw is bool,"Invalid bool.");v=(bool)raw?"1":"0";}
+                chain=chain.Replace("{"+prm.Key+"}",v);
+            }
+            ValidateChain(chain);return chain;
+        }
+        public static LocalPlugin Read(string dir){
+            dir=Folder(dir,false);
+            var p=Parse(ReadText(Path.Combine(dir,"plugin.ini")));p.Directory=dir;
+            string flag=Path.Combine(dir,"enabled");
+            p.Enabled=File.Exists(flag)&&ReadText(flag)=="forge-local-plugin-1\n";
+            if(p.Type=="preset")p.Preset=LocalPresets.Read(Path.Combine(dir,"preset.forgepreset"));
+            return p;
+        }
+        public static List<LocalPlugin> Load(string root,List<string> errors){
+            var result=new List<LocalPlugin>();if(!Directory.Exists(root))return result;
+            Folder(root,false);
+            foreach(string d in Directory.EnumerateDirectories(root).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).Take(256)){
+                try{if(File.Exists(Path.Combine(d,"plugin.ini")))result.Add(Read(d));}catch(Exception ex){errors.Add(Path.GetFileName(d)+": "+ex.Message);}
+            }
+            return result;
+        }
+        static void WriteNew(string p,string text){
+            using(var f=new FileStream(p,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                byte[] b=new UTF8Encoding(false).GetBytes(text);f.Write(b,0,b.Length);f.Flush(true);
+            }
+        }
+        public static LocalPlugin Install(string root,string manifest){
+            var src=Read(Path.GetDirectoryName(AdvancedRecovery.RequireLocalResource(manifest)));
+            Need(Path.GetFileName(manifest)=="plugin.ini","Select plugin.ini.");
+            root=Folder(root,true);
+            string dest=Path.Combine(root,Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dest);
+            try{
+                WriteNew(Path.Combine(dest,"plugin.ini"),ReadText(manifest));
+                if(src.Type=="preset")LocalPresets.Export(Path.Combine(dest,"preset.forgepreset"),src.Preset);
+                return Read(dest);
+            }catch{foreach(string f in new[]{"plugin.ini","preset.forgepreset"})try{File.Delete(Path.Combine(dest,f));}catch{}try{Directory.Delete(dest);}catch{}throw;}
+        }
+        public static void Enable(string root,LocalPlugin p,bool enabled){
+            root=Folder(root,false);string dir=Folder(p.Directory,false);
+            Need(String.Equals(Path.GetDirectoryName(dir),root,StringComparison.OrdinalIgnoreCase),"Plugin is not in this library.");
+            Read(dir);string flag=Path.Combine(dir,"enabled");
+            if(enabled){
+                if(File.Exists(flag)){Need(ReadText(flag)=="forge-local-plugin-1\n","Unrecognized enable marker.");return;}
+                WriteNew(flag,"forge-local-plugin-1\n");
+            }else if(File.Exists(flag)){Need(ReadText(flag)=="forge-local-plugin-1\n","Unrecognized enable marker.");File.Delete(flag);}
+        }
+        public const string Example="name = Vintage film look\ntype = filter\ncategory = Looks\nauthor = FFmpeg Forge\nversion = 1.0\ndescription = Warm faded colours, soft vignette and fine grain.\nparam = warmth|Warmth|number|0|0.4|0.15\nparam = grain|Grain|number|0|30|10\nparam = vignette|Vignette angle|choice|1|PI/8,PI/5,PI/3.5\nchain = colorbalance=rs={warmth}:bs=-{warmth},curves=preset=vintage,noise=alls={grain}:allf=t,vignette=angle={vignette}\n";
+        public static LocalPlugin CreateExample(string root){
+            root=Folder(root,true);string dir=Path.Combine(root,"vintage-look");
+            if(Directory.Exists(dir))return Read(dir);
+            Directory.CreateDirectory(dir);WriteNew(Path.Combine(dir,"plugin.ini"),Example);return Read(dir);
+        }
+        public static IEnumerable<LocalPreset> PresetEntries(string root,List<string> errors){
+            foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="preset"))yield return p.Preset;
+        }
+        public static string Export(LocalPlugin p,TCtx c,string source){
+            // Reload before use: disabled or changed manifests are never run
+            // using stale toolbox controls.
+            var current=Read(p.Directory);
+            Need(current.Enabled&&current.Type=="filter"&&current.Chain==p.Chain&&current.Name==p.Name&&SameParameters(current,p),"Plugin changed or disabled; reopen Toolbox.");
+            string chain=Chain(current,c);source=AdvancedRecovery.RequireLocalResource(source);
+            Need(Path.GetExtension(source).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Filter plugin input must be local MKV.");
+            // Force the input demuxer during the actual encode; refuse playlists.
+            string raw=Fx.Probe("-protocol_whitelist file -f matroska -show_format -show_streams -show_chapters -of json "+Fx.Q(source));
+            var inventory=MiniJson.Parse(raw) as Dictionary<string,object>;Need(inventory!=null,"Invalid local MKV.");
+            object streams,chapters;
+            Need(inventory.TryGetValue("streams",out streams)&&streams is List<object>&&inventory.TryGetValue("chapters",out chapters)&&chapters is List<object>,"Invalid source inventory.");
+            var ss=(List<object>)streams;
+            Need(ss.Count(x=>MiniJson.Str(x,"codec_type")=="video")==1&&ss.All(x=>new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))&&((List<object>)chapters).Count==0,"Only one video, optional audio and no other streams/chapters are admitted.");
+            var j=Fx.Info(source);Need(j.Probed&&j.HasVideo&&!j.IsHdr&&!j.Is10Bit&&!j.IsInterlaced&&j.PixFmt=="yuv420p"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.Duration>0,"Tagged limited-range progressive Rec.709 SDR 8-bit MKV required.");
+            string dir=Folder(Path.GetDirectoryName(source),false);
+            string output=Fx.OutPath(source,"plugin",".mkv",dir),tmp=Path.Combine(dir,".forge-plugin-"+Guid.NewGuid().ToString("N")+".mkv");
+            bool owned=false;var stamp=new FileInfo(source);long size=stamp.Length;DateTime write=stamp.LastWriteTimeUtc;
+            try{
+                Toolkit.CheckCancel(c.Cancel);Need(!File.Exists(tmp),"Staging path exists.");owned=true;
+                string err;int code=c.Ff("-protocol_whitelist file -f matroska -i "+Fx.Q(source)+" -map 0:v:0 -map 0:a? -vf "+Fx.Q(chain+",format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -c:v ffv1 -c:a copy -sn -dn -map_chapters -1 -f matroska "+Fx.Q(tmp),j.Duration,out err);
+                Toolkit.CheckCancel(c.Cancel);Need(code==0,"Plugin encode failed: "+err);
+                var o=Fx.Info(tmp);Need(o.Probed&&o.VideoCodec=="ffv1"&&o.Width==j.Width&&o.Height==j.Height&&o.AudioStreams==j.AudioStreams&&Math.Abs(o.Duration-j.Duration)<0.1,"Plugin output differs in stream count, size or duration.");
+                stamp.Refresh();Need(stamp.Exists&&stamp.Length==size&&stamp.LastWriteTimeUtc==write,"Source changed.");
+                Folder(dir,false);File.Move(tmp,output);return output;
+            }finally{if(owned)try{File.Delete(tmp);}catch{}}
+        }
+        static bool SameParameters(LocalPlugin a,LocalPlugin b){
+            return a.Parameters.Count==b.Parameters.Count&&a.Parameters.Zip(b.Parameters,(x,y)=>x.Key==y.Key&&x.Kind==y.Kind&&x.Min==y.Min&&x.Max==y.Max&&x.Def==y.Def&&x.DefI==y.DefI&&x.DefB==y.DefB&&(x.Choices??new string[0]).SequenceEqual(y.Choices??new string[0])).All(x=>x);
+        }
+        public static IEnumerable<TTool> Tools(string root,List<string> errors){
+            foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="filter")){
+                var captured=p;var tool=new TTool{Cat="Plugins · "+p.Category,Name=p.Name,Desc=p.Description+" (local SDR MKV to FFV1, copied audio).",Run=(c,f)=>Export(captured,c,f)};
+                tool.P.AddRange(p.Parameters);yield return tool;
+            }
+        }
+    }
+}
