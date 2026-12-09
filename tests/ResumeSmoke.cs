@@ -140,6 +140,15 @@ public static class ResumeSmoke
         string metadataOut=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,white_point_x,white_point_y,min_luminance,max_luminance,max_content,max_average -of compact=p=0:nk=0 "+Fx.Q(staticOut));
         Check(metadataOut.Contains("max_content=1000")&&metadataOut.Contains("max_average=400")&&metadataOut.Contains("Mastering display metadata"),"Missing expected HDR10 output values");
         Console.WriteLine("PASS: actual static HDR10 mastering and light metadata preserved through x265 resume");
+        // Non-aligned seek points inside a long GOP, with B-frame reordering.
+        string longGop=Path.Combine(dir,"long-gop.mkv"),longGopOut=Path.Combine(dir,"long-gop-out.mkv");
+        Fx.Capture("-f lavfi -i testsrc2=s=160x96:r=25:d=7.4 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v libx264 -preset fast -crf 18 -g 97 -keyint_min 97 -sc_threshold 0 -bf 3 -pix_fmt yuv420p "+Fx.Q(longGop));
+        var seekLog=new System.Collections.Generic.List<string>();var seekCtx=C();seekCtx.Log=l=>{seekLog.Add(l);Console.WriteLine(l);};
+        ResumeEncoding.Encode(seekCtx,longGop,longGopOut,root,0,2);
+        Check(Hash(longGop)==Hash(longGopOut)&&seekLog.Count(l=>l.Contains("Verified source-frame seek at"))==4,"Seek lost or shifted frames inside long GOP");
+        Check(seekLog.Any(l=>l.Contains("at 6.000 seconds")),"Last partial segment seek missing");
+        Check(!Directory.GetFiles(root,"*.frames",SearchOption.AllDirectories).Any(),"Seek proof files leaked");
+        Console.WriteLine("PASS: non-keyframe seeking, B-frame input, exact FFV1 pixels and tail segment");
         var big=Path.Combine(dir,"120s.mkv");
         Fx.Capture("-f lavfi -i testsrc2=s=64x64:r=25:d=121 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 "+Fx.Q(big));
         cfg.VCodec="ffv1";var longJob=Fx.Info(big);string full=Path.Combine(dir,"120s-out.mkv");

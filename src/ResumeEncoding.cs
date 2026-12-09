@@ -259,6 +259,11 @@ namespace FFmpegForge
                 if(signal.Hdr)profile+="|hdr-signal-v1:"+signal.Transfer;
                 if(signal.StaticHdr)profile+="|static-hdr-v1:"+signal.Mastering+":"+signal.Light;
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
+                // Decode once to establish the complete frame identity in presentation order.
+                // A seek is only trusted if the exact samples fed to the encoder match this reference.
+                var sourceFrames=FrameHashes(input,signal,c.Cancel);
+                Need(sourceFrames.Count==total,"Source decoded hash count mismatch.");
+                profile+="|seek-proof-v1";
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
                 string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile+(audioCount>0?"|copyaudio":""),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
                 key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);
@@ -282,27 +287,35 @@ namespace FFmpegForge
                         }else{
                             // Orphaned uncommitted segments are never reused.
                             if(File.Exists(seg))File.Delete(seg);
-                            string partial=seg+".partial.mkv";Local(partial);if(File.Exists(partial))File.Delete(partial);
+                            string partial=seg+".partial.mkv",proof=partial+".frames";Local(partial);Local(proof);if(File.Exists(partial))File.Delete(partial);if(File.Exists(proof))File.Delete(proof);
                             try{
-                                string vf="trim=start_frame="+first.ToString(Fx.IC)+":end_frame="+(first+n).ToString(Fx.IC)+",setpts=PTS-STARTPTS";
+                                string vf="trim=end_frame="+n.ToString(Fx.IC)+",setpts=PTS-STARTPTS";
+                                string encodeBranch="null";
                                 string device="",va=videoArgs;
                                 if(qsv){
                                     // Explicit hardware implementation, D3D11 child device and hardware upload.
                                     // The QSV encoder receives hardware frames, not a software MFX session.
                                     device="-init_hw_device qsv=forge:hw,child_device_type=d3d11va -filter_hw_device forge ";
-                                    vf+=",format=nv12,hwupload=extra_hw_frames=64";
+                                    encodeBranch="format=nv12,hwupload=extra_hw_frames=64";
                                     va=Regex.Replace(va,@"(?:^|\s)-pix_fmt\s+\S+","");
                                     va+=" -pix_fmt qsv";
                                 }else if(!va.Contains(" -pix_fmt "))va+=" -pix_fmt "+signal.Pix;
-                                string args=device+"-protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough"+signal.Tags+
-                                    va+IndependentGop(encoder,step,signal)+" "+Fx.Q(partial);
+                                string seek=(first/(double)fps).ToString("0.000",Fx.IC);
+                                string graph="[0:v:0]"+vf+",split=2[encode][proof];[encode]"+encodeBranch+"[vout]";
+                                string args=device+"-protocol_whitelist file -f matroska -ss "+seek+" -accurate_seek -i "+Fx.Q(input)+
+                                    " -filter_complex "+Fx.Q(graph)+" -map \"[vout]\" -an -sn -dn -map_metadata -1 -map_chapters -1 -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough"+signal.Tags+
+                                    va+IndependentGop(encoder,step,signal)+" "+Fx.Q(partial)+
+                                    " -map \"[proof]\" -an -sn -dn -c:v rawvideo -pix_fmt "+signal.Pix+" -fps_mode passthrough -frames:v "+n.ToString(Fx.IC)+" -f framehash -hash sha256 "+Fx.Q(proof);
                                 Run(args,n/(double)fps,c,p=>{});
+                                Need(ReadProof(proof,c.Cancel).SequenceEqual(sourceFrames.Skip(first).Take(n)),
+                                    "Seek returned different decoded frames at "+seek+" seconds; segment not committed.");
+                                c.Log("Verified source-frame seek at "+seek+" seconds ("+n+" frames).");
                                 VerifyCodec(partial,codec);
                                 Need(Frames(partial,fps,signal,c.Cancel)==n,"Segment frame count mismatch.");
                                 string hash=HashFile(partial,c.Cancel);
                                 Toolkit.CheckCancel(c.Cancel);File.Move(partial,seg);AtomicText(mark,hash+"\n");
                                 c.Log("Committed segment "+(i+1)+"/"+count);
-                            }finally{if(File.Exists(partial))File.Delete(partial);}
+                            }finally{if(File.Exists(partial))File.Delete(partial);if(File.Exists(proof))File.Delete(proof);}
                         }
                         list.Append("file '").Append(Path.GetFileName(seg)).Append("'\n");
                         list.Append("duration ").Append((n/(double)fps).ToString("0.000",Fx.IC)).Append('\n');
@@ -378,7 +391,7 @@ namespace FFmpegForge
         static bool IsKey(string key){return key!=null&&Regex.IsMatch(key,@"\A[0-9a-f]{64}\z");}
         static bool KnownStateFile(string name)
         {
-            return Regex.IsMatch(name,@"\A(?:identity\.txt(?:\.[0-9a-f]{32}\.tmp)?|seg[0-9]{6}\.mkv(?:\.partial\.mkv|\.sha256(?:\.[0-9a-f]{32}\.tmp)?)?|concat-[0-9a-f]{32}\.txt(?:\.[0-9a-f]{32}\.tmp)?)\z");
+            return Regex.IsMatch(name,@"\A(?:identity\.txt(?:\.[0-9a-f]{32}\.tmp)?|seg[0-9]{6}\.mkv(?:\.partial\.mkv(?:\.frames)?|\.sha256(?:\.[0-9a-f]{32}\.tmp)?)?|concat-[0-9a-f]{32}\.txt(?:\.[0-9a-f]{32}\.tmp)?)\z");
         }
         static FileStream StateLease(string root,string key)
         {
@@ -448,6 +461,19 @@ namespace FFmpegForge
             }
         }
 
+        static List<string> ReadProof(string path,Func<bool> cancel)
+        {
+            var hashes=new List<string>();
+            foreach(string line in File.ReadLines(path)){
+                Toolkit.CheckCancel(cancel);
+                if(String.IsNullOrWhiteSpace(line)||line.StartsWith("#"))continue;
+                var m=Regex.Match(line,@",\s*([0-9a-fA-F]{64})\s*$");
+                Need(m.Success,"Invalid source proof hash.");
+                hashes.Add(m.Groups[1].Value.ToLowerInvariant());
+                Need(hashes.Count<=3000,"Source proof exceeds segment frame limit.");
+            }
+            return hashes;
+        }
         static List<string> FrameHashes(string path,Signal signal,Func<bool> cancel)
         {
             var psi=new ProcessStartInfo(Runner.FFmpeg,"-hide_banner -nostdin -v error -xerror -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:v:0 -an -c:v rawvideo -pix_fmt "+signal.Pix+" -fps_mode passthrough -f framehash -hash sha256 -"){
