@@ -50,7 +50,9 @@ namespace FFmpegForge
             Need(new FileInfo(path).Length<=Limit,"Recovery snapshot exceeds size limit.");
             var doc=MiniJson.Parse(File.ReadAllText(path,new UTF8Encoding(false,true))) as Dictionary<string,object>;
             Need(doc!=null&&doc.Count==3&&MiniJson.Str(doc,"schema")=="forge-session-1","Invalid or unsupported recovery snapshot.");
-            object f,v;Need(doc.TryGetValue("files",out f)&&doc.TryGetValue("settings",out v),"Recovery fields missing.");
+            object f,v;
+            Need(doc.TryGetValue("files",out f),"Recovery files field missing.");
+            Need(doc.TryGetValue("settings",out v),"Recovery settings field missing.");
             var files=f as List<object>;var settings=v as Dictionary<string,object>;
             Need(files!=null&&settings!=null&&files.All(x=>x is string)&&settings.Values.All(x=>x is string),"Invalid recovery field types.");
             var result=new Snapshot{Files=files.Cast<string>().ToArray(),Settings=settings.ToDictionary(kv=>kv.Key,kv=>(string)kv.Value)};
