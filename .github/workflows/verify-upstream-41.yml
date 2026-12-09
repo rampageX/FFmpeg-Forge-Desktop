@@ -65,6 +65,21 @@ jobs:
             $matches = @(Select-String -LiteralPath $f.FullName -Pattern '^\s*(?:public|internal)\s+.*\(' | Select-Object -First 40)
             foreach ($hit in $matches) { Write-Output ("METHOD {0}:{1}: {2}" -f $f.Name,$hit.LineNumber,$hit.Line.Trim()) }
           }
+      - name: Audit upstream recovery and cache behavior
+        shell: pwsh
+        run: |
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $src = Join-Path $root 'src'
+          foreach ($name in @('MainForm.cs','MainFormTools.cs','ProTools.cs')) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $src $name))
+            $hits = @(Select-String -LiteralPath (Join-Path $src $name) -Pattern '(?i)(autosave|recover|projectsettings|saveproject|loadproject|cachemanager|snapshotsettings)')
+            $indices = [Collections.Generic.SortedSet[int]]::new()
+            foreach ($hit in $hits) {
+              for ($i=[Math]::Max(1,$hit.LineNumber-3);$i -le [Math]::Min($lines.Count,$hit.LineNumber+7);$i++) { [void]$indices.Add($i) }
+            }
+            if ($name -eq 'ProTools.cs') { for ($i=439;$i -le 577;$i++) { [void]$indices.Add($i) } }
+            foreach ($i in $indices) { Write-Output ("AUDIT {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
+          }
       - name: Upload verification manifest only
         uses: actions/upload-artifact@v4
         with:
