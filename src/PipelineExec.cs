@@ -552,7 +552,7 @@ namespace FFmpegForge
                         Require(!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||key=="nvh265"||key=="nvav1"||!i.Hdr&&key=="h264")&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&r.Cache==null&&!r.TimingChanged&&start==0&&Math.Abs(dur-i.Duration)<0.000001,"10-bit video requires full progressive source and native 10-bit MKV/MP4 encoder, without cache or timing changes.");
                         if(deep==null){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");deep=VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);}
                         Require(!deep.Any||i.Transfer=="smpte2084"&&(key=="ffv1"||key=="h265"||key=="av1"),"Static HDR10 metadata preservation currently requires PQ FFV1, software HEVC or software AV1.");
-                        Require(deep.NativeMaster==null||deep.Master!=null||key=="av1","AV1-native mastering values require AV1 output; conversion to ST 2086 precision is not yet admitted.");
+                        if(deep.NativeMaster!=null&&deep.Master==null&&key=="h265")St2086Master(deep.NativeMaster); // reject out-of-range conversion before encoding
                     }
                     if(copyAll)Require(!audioOnly&&fmt.Ext=="mkv"&&!pro&&delivery==null&&VideoKeys.Contains(key)&&n.Int("akbps",0)==0&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.A.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced,"Copy all audio requires ordinary MKV video output, full source, no audio bitrate, audio filters, cache or timing changes.");
                     if(encodeAll)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&(fmt.ACodec=="aac"||fmt.ACodec=="flac")&&(!FixedAudio(fmt.ACodec)||n.Int("akbps",0)==0)&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced&&i.Field=="progressive","Encode all audio requires full progressive MKV source and ordinary MKV/MP4 output without timing changes or cache; FLAC has no bitrate setting.");
@@ -587,7 +587,11 @@ namespace FFmpegForge
                         string va=CommandBuilder.VideoArgs(key,settings,fmt.Ext);
                         if(i.Deep){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                             va+=" -color_range "+i.Range+" -color_primaries "+i.Primaries+" -color_trc "+i.Transfer+" -colorspace "+i.Matrix+" -field_order progressive -fps_mode passthrough";
-                            if(deep.Any&&key=="h265")va+=" -x265-params "+Fx.Q("hdr10=1:repeat-headers=1"+(deep.Master==null?"":":master-display="+deep.Master)+(deep.Light==null?"":":max-cll="+deep.Light));
+                            if(deep.Any&&key=="h265"){
+                                string master=deep.Master??(deep.NativeMaster==null?null:St2086Master(deep.NativeMaster));
+                                va+=" -x265-params "+Fx.Q("hdr10=1:repeat-headers=1"+(master==null?"":":master-display="+master)+(deep.Light==null?"":":max-cll="+deep.Light));
+                                if(log!=null&&deep.NativeMaster!=null&&deep.Master==null)log("Converting AV1-native mastering display to nearest ST 2086 integer precision.");
+                            }
                         }
                         args+=" "+va;
                     }
@@ -613,7 +617,7 @@ namespace FFmpegForge
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
                         DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null,
-                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=i.Matrix,DeepPrimaries=i.Primaries,DeepTransfer=i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly?deep.Master:null,DeepLight=i.Deep&&!audioOnly?deep.Light:null,DeepFrames=i.Deep&&!audioOnly?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly&&key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):null});
+                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=i.Matrix,DeepPrimaries=i.Primaries,DeepTransfer=i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly?(key=="h265"&&deep.Master==null&&deep.NativeMaster!=null?St2086Master(deep.NativeMaster):deep.Master):null,DeepLight=i.Deep&&!audioOnly?deep.Light:null,DeepFrames=i.Deep&&!audioOnly?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly?(key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):key=="ffv1"?deep.NativeMaster:null):null});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -722,7 +726,19 @@ namespace FFmpegForge
             });
             Require(k==10,"Invalid canonical mastering display.");return value;
         }
-        static void ReadStaticHdr(object stream,StaticHdr hdr,bool av1Frame=false)
+        static string St2086Master(string master)
+        {
+            int k=0;long maxL=0,minL=0;
+            string value=Regex.Replace(master,@"\d+",m=>{
+                long n=long.Parse(m.Value,Fx.IC),from=k<8?65536:k==8?256:16384,to=k<8?50000:10000;
+                long q=(n*to+from/2)/from;
+                Require(q<=(k<8?50000L:uint.MaxValue),"AV1 mastering display cannot be represented by ST 2086.");
+                if(k==8)maxL=q;if(k==9)minL=q;
+                k++;return q.ToString(Fx.IC);
+            });
+            Require(k==10&&maxL>minL,"AV1 mastering luminance range cannot be represented by ST 2086.");return value;
+        }
+        static void ReadStaticHdr(object stream,StaticHdr hdr,bool av1Frame=false,bool ffv1=false)
         {
             var data=ArrayAt(stream,"side_data_list");
             if(data==null)return;
@@ -739,9 +755,18 @@ namespace FFmpegForge
                         if(hdr.NativeMaster==null)hdr.Master=exact;
                         hdr.NativeMaster=native;
                     }else{
-                        string m=HdrMaster(x,false);
-                        Require(hdr.Master==null||hdr.Master==m,"Mastering display metadata changes within source/output.");
-                        hdr.Master=m;
+                        string m=null;
+                        if(ffv1){try{m=HdrMaster(x,false);}catch(InvalidOperationException){}}
+                        else m=HdrMaster(x,false);
+                        if(m!=null){
+                            Require(hdr.NativeMaster==null&&(hdr.Master==null||hdr.Master==m),"Mastering display metadata changes within source/output.");
+                            hdr.Master=m;
+                        }else{
+                            // FFV1 in Matroska can retain the decoded AV1 rational values exactly.
+                            string native=HdrMaster(x,true);
+                            Require(hdr.Master==null&&(hdr.NativeMaster==null||hdr.NativeMaster==native),"FFV1 native mastering display changes within source/output.");
+                            hdr.NativeMaster=native;
+                        }
                     }
                 }else if(type=="Content light level metadata"){
                     long cll=HdrUnits(x,"max_content",1,65535),fall=HdrUnits(x,"max_average",1,65535);
@@ -763,8 +788,9 @@ namespace FFmpegForge
             string[] expected={pix,matrix,prim,transfer,range};
             for(int k=0;k<keys.Length;k++)Require(S(streams[0],keys[k])==expected[k],"10-bit stream "+keys[k]+" mismatch.");
             if(codec!=null)Require(S(streams[0],"codec_name")==codec,"10-bit encoder codec mismatch.");
-            var containerHdr=new StaticHdr();ReadStaticHdr(streams[0],containerHdr,S(streams[0],"codec_name")=="av1");
-            return ScanDeepFrames(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data="+fields+" -of xml "+Fx.Q(path),keys,expected,containerHdr,S(streams[0],"codec_name")=="av1",cancel);
+            string actualCodec=S(streams[0],"codec_name");
+            var containerHdr=new StaticHdr();ReadStaticHdr(streams[0],containerHdr,actualCodec=="av1",actualCodec=="ffv1");
+            return ScanDeepFrames(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data="+fields+" -of xml "+Fx.Q(path),keys,expected,containerHdr,actualCodec=="av1",actualCodec=="ffv1",cancel);
         }
         static Dictionary<string,object> XmlAttributes(XmlReader r)
         {
@@ -793,7 +819,7 @@ namespace FFmpegForge
             }
             frame.Add("side_data_list",data);return frame;
         }
-        static StaticHdr ScanDeepFrames(string args,string[] keys,string[] expected,StaticHdr containerHdr,bool av1,Func<bool> cancel)
+        static StaticHdr ScanDeepFrames(string args,string[] keys,string[] expected,StaticHdr containerHdr,bool av1,bool ffv1,Func<bool> cancel)
         {
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error "+args){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
@@ -813,7 +839,7 @@ namespace FFmpegForge
                                 var frame=ReadDeepFrame(r);
                                 for(int k=0;k<keys.Length;k++)Require(S(frame,keys[k])==expected[k],"Decoded 10-bit frame "+keys[k]+" mismatch.");
                                 Require(N(frame,"interlaced_frame")==0,"Interlaced 10-bit frames not yet verified.");
-                                var effective=containerHdr.Copy();ReadStaticHdr(frame,effective,av1);
+                                var effective=containerHdr.Copy();ReadStaticHdr(frame,effective,av1,ffv1);
                                 if(first==null)first=effective;
                                 else Require(first.Same(effective),"Static HDR metadata is missing or changes across decoded frames.");
                                 count++;
@@ -1009,7 +1035,7 @@ namespace FFmpegForge
                         VerifiedMkv.VerifyResumeAudioMetadata(p.Source,temp,p.CopiedAudioCount);
                         if(log!=null)log("Verified copied audio packets, timing and metadata: "+p.CopiedAudioCount+" track(s).");
                     }
-                    if(p.DeepPixel!=null){var actual=VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);bool masterMatches=p.DeepCodec=="av1"?actual.NativeMaster==p.DeepNativeMaster&&(actual.Master==null||p.DeepMaster==null||actual.Master==p.DeepMaster):actual.Master==p.DeepMaster;
+                    if(p.DeepPixel!=null){var actual=VerifyDeep(temp,p.DeepMuxer,p.DeepPixel,p.DeepMatrix,p.DeepPrimaries,p.DeepTransfer,p.DeepRange,p.DeepCodec,cancel);bool masterMatches=p.DeepCodec=="av1"?actual.NativeMaster==p.DeepNativeMaster&&(actual.Master==null||p.DeepMaster==null||actual.Master==p.DeepMaster):p.DeepCodec=="ffv1"&&p.DeepNativeMaster!=null?actual.NativeMaster==p.DeepNativeMaster||actual.NativeMaster==null&&actual.Master!=null&&(p.DeepMaster==null||p.DeepMaster==actual.Master)&&Av1Master(actual.Master)==p.DeepNativeMaster:actual.Master==p.DeepMaster&&actual.NativeMaster==null;
                         Require(masterMatches&&actual.Light==p.DeepLight,"Static HDR mastering or content light metadata changed or disappeared.");Require(actual.Frames==p.DeepFrames,"10-bit output decoded frame count changed.");
                         if(log!=null&&p.DeepCodec=="av1"&&p.DeepNativeMaster!=null)log("AV1 mastering display verified at exact native fixed-point precision; container representation may be quantized.");if(log!=null)log("Verified native 10-bit stream, decoded frame color tags and static HDR metadata.");}
                     VerifyAllAudio(p,temp,cancel);
