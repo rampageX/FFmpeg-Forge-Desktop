@@ -13,7 +13,7 @@ namespace FFmpegForge
         public int NodeId;
         public int MotionRate,MotionFrames;
         public string ProfessionalProfile,ProfessionalPixel,ProfessionalCodec,ProfessionalMuxer;
-        public string DeliveryMuxer,DeliveryVideo,DeliveryAudio;
+        public string DeliveryMuxer,DeliveryVideo,DeliveryAudio,DeliveryLayout;
         public int DeliveryChannels,DeliveryRate,CopiedAudioCount;
         public string AllAudioCodec,AllAudioMuxer;
         public int ProfessionalWidth,ProfessionalHeight,ProfessionalChannels,ProfessionalAudioRate;
@@ -94,10 +94,13 @@ namespace FFmpegForge
             }
             return new Delivery(mux,video,audio);
         }
+        static bool SupportedLayout(int channels,string layout){return channels==1||channels==2||channels==6&&layout=="5.1"||channels==8&&layout=="7.1";}
+        static bool LosslessNativeRate(int rate){return new[]{44100,48000,88200,96000,176400,192000}.Contains(rate);}
+        static bool NativePcm24(OutFormat fmt){return fmt.Kind==MediaKind.Audio&&(fmt.Ext=="flac"&&fmt.ACodec=="flac"||fmt.Ext=="wav"&&fmt.ACodec=="pcm24"||fmt.Ext=="w64"&&fmt.ACodec=="pcm24");}
         static bool FixedAudio(string key){return new[]{"flac","pcm16","pcm24","pcm16be","alac","wavpack","tta"}.Contains(key);}
         static readonly Dictionary<string,string> Demuxers = new Dictionary<string,string> {
             {"mkv","matroska"},{"mp4","mov"},{"m4v","mov"},{"mov","mov"},{"avi","avi"},{"webm","matroska"},{"mpg","mpeg"},{"ts","mpegts"},{"m2ts","mpegts"},
-            {"wav","wav"},{"flac","flac"},{"mka","matroska"}
+            {"wav","wav"},{"flac","flac"},{"mka","matroska"},{"mp3","mp3"},{"m4a","mov"},{"aac","aac"},{"ogg","ogg"},{"opus","ogg"},{"wma","asf"},{"aiff","aiff"},{"aif","aiff"},{"ac3","ac3"},{"eac3","eac3"},{"mp2","mp3"},{"wv","wv"},{"tta","tta"},{"au","au"},{"w64","w64"},{"oga","ogg"}
         };
         // Only filter-specific numeric options from this small allowlist are executable.
         // A general FFmpeg expression can read files, start streams or use command filters.
@@ -156,7 +159,7 @@ namespace FFmpegForge
             public string Path, Demuxer, Field, Codec, Matrix, Primaries, Transfer, Range, TimeBase, AudioTimeBase, AudioCodec;
             public int W,H,Channels,Rate,AudioIndex,AudioCount;
             public bool AudioOnly,ExplicitAudio,CopyAllAudio,EncodeAllAudio;
-            public string Sar;
+            public string Sar,AudioLayout;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
         }
@@ -165,7 +168,7 @@ namespace FFmpegForge
             p=LocalFile(p); string demuxer;
             Require(Demuxers.TryGetValue(Formats.ExtOf(p),out demuxer),"Input container not enabled: "+p);
             var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demuxer+
-                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,sample_aspect_ratio,avg_frame_rate,time_base,channels,sample_rate:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
+                " -show_entries stream=codec_type,codec_name,pix_fmt,width,height,field_order,color_space,color_primaries,color_transfer,color_range,sample_aspect_ratio,avg_frame_rate,time_base,channels,sample_rate,channel_layout:stream_disposition=attached_pic:format=duration,bit_rate -show_chapters -of json "+Fx.Q(p),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Could not probe source.");
             var chapters=ArrayAt(root,"chapters");
@@ -179,9 +182,9 @@ namespace FFmpegForge
             int ai=track>0?track-1:0;
             var selected=a.Count==0?null:a[ai];
             var info=new Info {Path=p,Demuxer=demuxer,Duration=N(format,"duration"),Bitrate=N(format,"bit_rate"),AudioIndex=ai,AudioCount=a.Count,ExplicitAudio=track>0,CopyAllAudio=copyAllAudio,EncodeAllAudio=encodeAllAudio,
-                Channels=selected==null?0:(int)N(selected,"channels"),Rate=selected==null?0:(int)N(selected,"sample_rate"),AudioTimeBase=selected==null?"":S(selected,"time_base"),AudioCodec=selected==null?"":S(selected,"codec_name")};
+                Channels=selected==null?0:(int)N(selected,"channels"),Rate=selected==null?0:(int)N(selected,"sample_rate"),AudioTimeBase=selected==null?"":S(selected,"time_base"),AudioCodec=selected==null?"":S(selected,"codec_name"),AudioLayout=selected==null?"":S(selected,"channel_layout")};
             Require(info.Duration>0&&!double.IsInfinity(info.Duration),"Invalid source duration.");
-            Require(copyAllAudio||encodeAllAudio||selected==null||info.Channels>=1&&info.Channels<=2&&info.Rate>=8000&&info.Rate<=192000,"Only mono/stereo audio is enabled.");
+            Require(copyAllAudio||encodeAllAudio||selected==null||SupportedLayout(info.Channels,info.AudioLayout)&&info.Rate>=8000&&info.Rate<=192000,"Audio requires mono/stereo or explicitly tagged 5.1/7.1 channels and a supported rate.");
             if(v.Count==0){info.AudioOnly=true;info.Fps=double.NaN;return info;}
             var video=v[0];
             var disp=((Dictionary<string,object>)video).ContainsKey("disposition")?((Dictionary<string,object>)video)["disposition"]:null;
@@ -455,6 +458,7 @@ namespace FFmpegForge
                                 Grade(r,grade);break;
                             case "lut":Lut(r,n);break;
                             case "audiolab":
+                                Require(i.Channels<=2,"Audio Lab multichannel processing is not yet verified.");
                                 var settings=new AudioLabSettings {Enabled=true,Denoise=n.Int("dn",1),Strength=n.Int("str",1),Declip=n.Bool("declip",false),Declick=n.Bool("declick",false),Vinyl=n.Bool("vinyl",false),Mbc=n.Int("mbc",0)};
                                 Require(settings.Mbc==0||i.Rate>=48000,"Multiband compressor requires at least 48 kHz in this slice.");
                                 string error;var pre=AudioLab.PreChain(settings,out error);Require(error==null,error);
@@ -537,8 +541,9 @@ namespace FFmpegForge
                     if(encodeAll)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&VideoKeys.Contains(key)&&(fmt.ACodec=="aac"||fmt.ACodec=="flac")&&(!FixedAudio(fmt.ACodec)||n.Int("akbps",0)==0)&&start==0&&Math.Abs(dur-i.Duration)<0.000001&&r.Cache==null&&!r.TimingChanged&&!r.Deinterlaced&&i.Field=="progressive","Encode all audio requires full progressive MKV source and ordinary MKV/MP4 output without timing changes or cache; FLAC has no bitrate setting.");
                     Require(audioOnly||!i.Interlaced||r.Deinterlaced,"Interlaced source requires a deinterlacing node before video output.");
                     if(audioOnly)Require(i.Channels>0&&r.V.Count==0&&r.Cache==null&&!r.TimingChanged&&!r.GeometryChanged,"Audio-only output requires an audio track and no upstream video processing.");
+                    if(!allTracks&&i.Channels>2)Require(audioOnly&&NativePcm24(fmt),"Multichannel single-track output currently requires native FLAC or PCM24 WAV/W64.");
                     if(delivery!=null){
-                        Require(i.Rate==0||i.Rate==48000||i.Rate==44100,"Conventional delivery currently requires 44.1/48 kHz audio.");
+                        Require(i.Rate==0||i.Rate==48000||i.Rate==44100||NativePcm24(fmt)&&LosslessNativeRate(i.Rate),"This output requires 44.1/48 kHz or an admitted high-resolution lossless rate.");
                         if(fmt.ACodec=="opus"||fmt.ACodec=="ac3"||fmt.ACodec=="eac3"||fmt.Ext=="m2ts")Require(i.Channels==0||i.Rate==48000,"This output requires 48 kHz audio.");
                         Require(r.MotionRate==0,"Exact motion/QTGMC output is not yet verified for this container.");
                         if(!audioOnly)Require(!r.GeometryChanged&&!r.TimingChanged&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0,"Conventional delivery requires progressive even dimensions with unchanged geometry/timing.");
@@ -575,6 +580,7 @@ namespace FFmpegForge
                         if(fmt.ACodec=="flac") { r.A.Add("aresample="+i.Rate); r.A.Add("asetnsamples=n=4096:p=0"); }
                         if(r.A.Count>0)args+=" -af "+Fx.Q(string.Join(",",r.A.ToArray()));
                         args+=" "+CommandBuilder.AudioArgs(fmt.ACodec,n.Int("akbps",0))+" -ar "+i.Rate;
+                        if(i.Channels>2)args+=" -ac "+i.Channels+" -channel_layout "+i.AudioLayout;
                     } else args+=" -an";
                     args+=" -map_metadata 0 -map_chapters -1"+(fmt.Ext=="mp4"?" -movflags +faststart":"");
                     if(pro)args+=" -f "+(fmt.Ext=="mov"?"mov":fmt.Ext=="mxf"?"mxf":"matroska");
@@ -582,7 +588,7 @@ namespace FFmpegForge
                     inputInfo.Refresh();Require(inputInfo.Exists&&inputInfo.Length==originalSize&&inputInfo.LastWriteTimeUtc==originalWrite,"Source changed during preflight: "+path);
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
-                        DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null});
+                        DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);
@@ -626,12 +632,13 @@ namespace FFmpegForge
             int defaults=0;
             for(int k=0;k<count;k++){
                 var a=tracks[k];int rate=(int)N(a,"sample_rate"),channels=(int)N(a,"channels");
-                Require((S(a,"codec_name")=="pcm_s16le"||S(a,"codec_name")=="flac")&&(rate==44100||rate==48000)&&(channels==1||channels==2),"All-track encoding requires PCM16/FLAC mono/stereo at 44.1/48 kHz.");
+                Require((S(a,"codec_name")=="pcm_s16le"||S(a,"codec_name")=="pcm_s24le"||S(a,"codec_name")=="flac")&&(codec=="flac"?LosslessNativeRate(rate)&&SupportedLayout(channels,S(a,"channel_layout")):(rate==44100||rate==48000)&&(channels==1||channels==2)),"All-track encoding requires PCM16/24 or FLAC; high-rate and 5.1/7.1 routes require FLAC output.");
                 Require(Math.Abs(N(a,"start_time"))<=0.001&&Math.Abs(TrackDuration(a)-duration)<=0.002,"All-track encoding requires complete zero-based audio tracks of source duration.");
                 var chain=new List<string>(filters);
                 if(codec=="flac"){chain.Add("aresample="+rate);chain.Add("asetnsamples=n=4096:p=0");}
                 if(chain.Count>0)args+=" -filter:a:"+k+" "+Fx.Q(string.Join(",",chain.ToArray()));
                 args+=" -ar:a:"+k+" "+rate+" -ac:a:"+k+" "+channels;
+                if(channels>2)args+=" -channel_layout:a:"+k+" "+S(a,"channel_layout");
                 if(mux=="mp4"){
                     var flags=Child(a,"disposition") as Dictionary<string,object>;
                     Require(flags!=null&&flags.All(x=>x.Key=="default"||Convert.ToString(x.Value,Fx.IC)=="0"),"MP4 route currently preserves only default audio disposition.");
@@ -654,6 +661,7 @@ namespace FFmpegForge
             bool mp4=p.AllAudioMuxer=="mp4";
             for(int k=0;k<a.Length;k++){
                 Require(S(b[k],"codec_name")==p.AllAudioCodec&&N(a[k],"sample_rate")==N(b[k],"sample_rate")&&N(a[k],"channels")==N(b[k],"channels"),"Encoded audio codec/rate/channels mismatch: track "+(k+1));
+                if(N(a[k],"channels")>2)Require(S(a[k],"channel_layout")==S(b[k],"channel_layout"),"Encoded audio channel layout changed: track "+(k+1));
                 Require(Math.Abs(N(b[k],"start_time"))<=(p.AllAudioCodec=="aac"?0.05:0.002)&&Math.Abs(TrackDuration(a[k])-TrackDuration(b[k]))<=(p.AllAudioCodec=="aac"?0.06:0.002),"Encoded audio timing mismatch: track "+(k+1));
                 string language=Tag(a[k],"language"),actualLanguage=Tag(b[k],"language");
                 Require(language==actualLanguage||mp4&&language==""&&actualLanguage=="und","Audio language changed.");
@@ -729,13 +737,14 @@ namespace FFmpegForge
             Cancel(cancel);
             string mux=p.DeliveryMuxer;
             string demux=mux=="ipod"||mux=="3gp"||mux=="3g2"?"mov":mux=="webm"?"matroska":mux=="adts"?"aac":mux=="vob"?"mpeg":mux=="opus"?"ogg":mux=="mp2"?"mp3":mux=="w64"?"w64":mux;
-            var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demux+" -show_entries stream=codec_type,codec_name,channels,sample_rate:format=duration -of json "+Fx.Q(output),30000));
+            var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+demux+" -show_entries stream=codec_type,codec_name,channels,sample_rate,channel_layout:format=duration -of json "+Fx.Q(output),30000));
             var streams=ArrayAt(root,"streams");
             Require(streams!=null,"Cannot probe delivery output.");
             var v=streams.Where(x=>S(x,"codec_type")=="video").ToArray();var a=streams.Where(x=>S(x,"codec_type")=="audio").ToArray();
             Require(v.Length==(p.DeliveryVideo==null?0:1)&&a.Length==(p.DeliveryChannels>0?1:0)&&streams.Count==v.Length+a.Length,"Delivery stream inventory mismatch.");
             if(v.Length>0)Require(S(v[0],"codec_name")==p.DeliveryVideo,"Delivery video codec mismatch.");
             if(a.Length>0)Require(S(a[0],"codec_name")==p.DeliveryAudio&&N(a[0],"channels")==p.DeliveryChannels&&N(a[0],"sample_rate")==p.DeliveryRate,"Delivery audio codec, rate or channels mismatch.");
+            if(p.DeliveryLayout!=null)Require(a.Length==1&&S(a[0],"channel_layout")==p.DeliveryLayout,"Delivery audio channel layout changed.");
             object format=((Dictionary<string,object>)root)["format"];
             double duration=N(format,"duration");
             Require(!double.IsNaN(duration)&&Math.Abs(duration-p.Duration)<=Math.Max(0.15,p.Duration*0.01),"Delivery duration mismatch: "+J(duration)+" / "+J(p.Duration));
