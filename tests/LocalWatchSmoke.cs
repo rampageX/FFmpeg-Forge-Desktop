@@ -24,6 +24,14 @@ class LocalWatchSmoke
         string hash=Fx.Capture("-loglevel error -i "+Fx.Q(fresh)+" "+ha).Trim();
         Check(hash.StartsWith("SHA256=")&&hash==Fx.Capture("-loglevel error -i "+Fx.Q(dst)+" "+ha).Trim(),"Lossless quick pixels");
         try{LocalQuickConvert.ConvertFile(fresh,output,"mkv",null,()=>false);throw new Exception("Overwrite accepted");}catch(InvalidOperationException){}
+        foreach(string key in new[]{"mov","prores"}){
+            string movie=LocalQuickConvert.ConvertFile(fresh,output,key,Console.WriteLine,()=>false);
+            var mi=Fx.Info(movie);Check(mi.Probed&&mi.VideoCodec==(key=="mov"?"h264":"prores")&&mi.Width==160&&mi.Height==144&&Math.Abs(mi.Duration-1)<0.08,"Quick MOV route "+key);
+        }
+        string gif=LocalQuickConvert.ConvertFile(fresh,output,"gif",Console.WriteLine,()=>false);
+        var gi=Fx.Info(gif);Check(gi.Probed&&gi.VideoCodec=="gif"&&!gi.HasAudio&&gi.Width==160&&gi.Height==144&&Math.Abs(gi.Duration-1)<0.11,"Quick GIF route");
+        try{LocalQuickConvert.ConvertFile(fresh,output,"gif",null,()=>false);throw new Exception("GIF overwrite accepted");}catch(InvalidOperationException){}
+        Console.WriteLine("PASS: actual QuickConvert MOV H.264, MOV ProRes HQ and full short GIF preset");
         string wav=Path.Combine(root,"audio.wav");
         Check(Fx.Run("-f lavfi -i sine=frequency=880:sample_rate=48000:duration=1 -c:a pcm_s24le "+Fx.Q(wav),1,null,null,()=>false,out err)==0,"Audio fixture");
         string flac=LocalQuickConvert.ConvertFile(wav,output,"flac",Console.WriteLine,()=>false);

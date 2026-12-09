@@ -27,6 +27,9 @@ namespace FFmpegForge
             new Profile("hevc","MP4 / HEVC CPU",MediaKind.Video,"mp4","h265","aac"),
             new Profile("mkv","MKV / FFV1 + FLAC lossless",MediaKind.Video,"mkv","ffv1","flac"),
             new Profile("webm","WebM / VP9 + Opus",MediaKind.Video,"webm","vp9","opus"),
+            new Profile("mov","MOV / H.264 + AAC",MediaKind.Video,"mov","h264","aac"),
+            new Profile("prores","MOV / ProRes 422 HQ + PCM24",MediaKind.Video,"mov","prores","pcm24"),
+            new Profile("gif","Video to GIF (15 fps, ≤480px, no audio)",MediaKind.Video,"gif","gif",null),
             new Profile("v-mp3","Video to MP3",MediaKind.Video,"mp3",null,"mp3"),
             new Profile("v-m4a","Video to AAC M4A",MediaKind.Video,"m4a",null,"aac"),
             new Profile("mp3","Audio to MP3",MediaKind.Audio,"mp3",null,"mp3"),
@@ -64,6 +67,7 @@ namespace FFmpegForge
             directory=LocalDirectory(directory,false);
             if(p.Key=="heic"){string target=Path.Combine(directory,Path.GetFileNameWithoutExtension(path)+" (quick heic).heic");LocalHeif.Encode(path,target,90,0,0,0,0,log,cancel);return target;}
             if(p.Kind==MediaKind.Image)return ConvertImage(path,directory,p,log,cancel);
+            if(p.Key=="gif")return ConvertGif(path,directory,log,cancel);
             var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
             int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"?f.VCodec=="h264":f.VCodec==p.Codec)));
             if(index<0)throw new InvalidOperationException("Quick preset format unavailable.");
@@ -76,6 +80,44 @@ namespace FFmpegForge
             if(plans.Count!=1)throw new InvalidOperationException("Expected one quick conversion output.");
             PipelineExec.Execute(plans,null,log,cancel);
             return plans[0].Destination;
+        }
+
+        static string ConvertGif(string path,string directory,Action<string> log,Func<bool> cancel){
+            // Explicit short local GIF preset: bounded palette graph, not a
+            // silent clip truncation or audio/container conversion.
+            Toolkit.CheckCancel(cancel);VerifiedMkv.CheckPath(path);
+            using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                var j=Fx.Info(path);
+                if(ColorProduction.SdrSpace(j)!="709"||j.PixFmt!="yuv420p"||j.Duration<0.2||j.Duration>30||j.Width<2||j.Height<2||j.Width%2!=0||j.Height%2!=0||(long)j.Width*j.Height>33554432)
+                    throw new InvalidOperationException("GIF quick preset requires 0.2–30 seconds of tagged progressive Rec.709 8-bit MKV.");
+                var inv=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f matroska -show_streams -show_chapters -of json "+Fx.Q(path))) as Dictionary<string,object>;
+                object raw;var streams=inv!=null&&inv.TryGetValue("streams",out raw)?raw as List<object>:null;
+                if(streams==null||streams.Count(x=>MiniJson.Str(x,"codec_type")=="video")!=1||streams.Any(x=>!new[]{"video","audio"}.Contains(MiniJson.Str(x,"codec_type")))||
+                    streams.Any(x=>Math.Abs(MiniJson.Num(x,"start_time",double.NaN))>0.001)||!inv.TryGetValue("chapters",out raw)||((List<object>)raw).Count>0)
+                    throw new InvalidOperationException("GIF quick preset requires zero-based video/audio only, no chapters or extra streams.");
+                if(j.FpsDen<=0||j.FpsNum%j.FpsDen!=0)throw new InvalidOperationException("GIF quick preset requires integer CFR.");
+                int fps=j.FpsNum/j.FpsDen;
+                int n=ProfessionalSequence.CountCfr("-f matroska -i "+Fx.Q(path),j.Width,j.Height,j.PixFmt,fps,cancel);
+                double duration=n/(double)fps;
+                if(Math.Abs(j.Duration-duration)>0.002)throw new InvalidOperationException("GIF video duration differs from container duration.");
+                int width=Math.Min(480,j.Width),height=(int)Math.Round(j.Height*(double)width/j.Width/2)*2;
+                if(height<2||height>4096)throw new InvalidOperationException("GIF output geometry outside supported range.");
+                string dest=Path.Combine(directory,Path.GetFileNameWithoutExtension(path)+" (quick gif).gif");
+                if(File.Exists(dest)||Directory.Exists(dest))throw new InvalidOperationException("Quick GIF output already exists.");
+                string tmp=Path.Combine(directory,".forge-"+Guid.NewGuid().ToString("N")+".gif");
+                try{
+                    string a=ToolkitMedia.AnimArgs("gif",15,width,height,256,"sierra2_4a",75,true,"");
+                    if(log!=null)log("Quick GIF: full short clip, 15 fps, no audio, palette conversion.");
+                    string err;int rc=Fx.Run("-protocol_whitelist file -f matroska -i "+Fx.Q(path)+" "+a+" -sn -dn -map_chapters -1 -f gif "+Fx.Q(tmp),duration,null,log,cancel,out err);
+                    Toolkit.CheckCancel(cancel);if(rc!=0||!File.Exists(tmp))throw new InvalidOperationException("GIF encode failed: "+err);
+                    var o=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f gif -ignore_loop 1 -count_frames -show_entries stream=codec_type,codec_name,width,height,nb_read_frames:format=duration -of json "+Fx.Q(tmp))) as Dictionary<string,object>;
+                    var list=o!=null&&o.TryGetValue("streams",out raw)?raw as List<object>:null;
+                    object fmt;double od=o!=null&&o.TryGetValue("format",out fmt)?MiniJson.Num(fmt,"duration",0):0;
+                    if(list==null||list.Count!=1||MiniJson.Str(list[0],"codec_name")!="gif"||MiniJson.Num(list[0],"width",0)!=width||MiniJson.Num(list[0],"height",0)!=height||Math.Abs(MiniJson.Num(list[0],"nb_read_frames",0)-Math.Round(duration*15))>1||Math.Abs(od-duration)>0.11)
+                        throw new InvalidOperationException("GIF output dimensions, decoded frame count or timing differ.");
+                    Toolkit.CheckCancel(cancel);LocalDirectory(directory,false);File.Move(tmp,dest);return dest;
+                }finally{try{File.Delete(tmp);}catch{}}
+            }
         }
 
         static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
