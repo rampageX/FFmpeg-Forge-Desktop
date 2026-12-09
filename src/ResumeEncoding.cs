@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace FFmpegForge
+{
+    // Upstream 4.1 segmented recovery, with content-bound checkpoints.
+    // First admitted route: local zero-based 25/50 CFR video-only MKV, SDR 8-bit.
+    public static class ResumeEncoding
+    {
+        public static string Root { get { return Path.Combine(AppPaths.DataDir,"resume-v1"); } }
+        static void Need(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+        static string Hex(byte[] data){return BitConverter.ToString(data).Replace("-","").ToLowerInvariant();}
+        static string Hash(Stream stream,Func<bool> cancel)
+        {
+            using(var sha=SHA256.Create()){
+                byte[] b=new byte[1024*1024];int n;stream.Position=0;
+                while((n=stream.Read(b,0,b.Length))>0){Toolkit.CheckCancel(cancel);sha.TransformBlock(b,0,n,b,0);}
+                sha.TransformFinalBlock(b,0,0);return Hex(sha.Hash);
+            }
+        }
+        static string HashFile(string path,Func<bool> cancel)
+        {
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))return Hash(f,cancel);
+        }
+        static string HashText(string s){using(var sha=SHA256.Create())return Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(s)));}
+        static string S(object o,string k){return MiniJson.Str(o,k)??"";}
+        static List<object> Items(object o,string k){
+            var d=o as Dictionary<string,object>;object x;
+            return d!=null&&d.TryGetValue(k,out x)?x as List<object>??new List<object>():new List<object>();
+        }
+        static void NoLink(string path)
+        {
+            for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)
+                if(d.Exists)Need((d.Attributes&FileAttributes.ReparsePoint)==0,"Resume directories cannot be reparse points.");
+        }
+        static void Local(string path){
+            Need(Path.IsPathRooted(path)&&!path.StartsWith(@"\\",StringComparison.Ordinal),"Only local absolute paths are supported.");
+            Need(path.IndexOf('\r')<0&&path.IndexOf('\n')<0,"Invalid path.");
+            NoLink(Path.GetDirectoryName(path));
+            if(File.Exists(path))Need((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0,"File is a reparse point.");
+        }
+        static void AtomicText(string path,string text)
+        {
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    byte[] b=new UTF8Encoding(false).GetBytes(text);f.Write(b,0,b.Length);f.Flush(true);
+                }
+                File.Move(tmp,path);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+        static int Frames(string path,int fps,Func<bool> cancel)
+        {
+            // Read actual decoded presentation timestamps, not container duration.
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time,pix_fmt,interlaced_frame,color_range,color_space,color_primaries,color_transfer -of compact=p=0:nk=0 "+Fx.Q(path)){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            int count=0;
+            using(var p=Process.Start(psi)){
+                var e=p.StandardError.ReadToEndAsync();
+                try{
+                    for(;;){
+                        var t=p.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);
+                        Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;
+                        var m=Regex.Match(line,@"(?:^|\|)best_effort_timestamp_time=([^|]+)");
+                        if(!m.Success){if(String.IsNullOrWhiteSpace(line)||line.StartsWith("side_data"))continue;throw new InvalidOperationException("Missing decoded PTS.");}
+                        Need(Math.Abs(Fx.D(m.Groups[1].Value)-count/(double)fps)<=0.0015,"Nonzero start, VFR or discontinuous timestamps.");
+                        Need(line.Contains("pix_fmt=yuv420p")&&line.Contains("interlaced_frame=0")&&line.Contains("color_range=tv")&&line.Contains("color_space=bt709")&&line.Contains("color_primaries=bt709")&&line.Contains("color_transfer=bt709"),"Decoded signal differs from tagged progressive Rec.709 8-bit.");
+                        count++;Need(count<=2000000,"Frame limit exceeded.");
+                    }
+                    while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(e.Wait(5000)&&p.ExitCode==0&&String.IsNullOrWhiteSpace(e.Result)&&count>0,"Frame verification failed: "+e.Result);
+                    return count;
+                }finally{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}
+            }
+        }
+        static int Admit(string path,out int fps,Func<bool> cancel)
+        {
+            Need(Path.GetExtension(path).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Only MKV sources supported in this stage.");
+            var inventory=MiniJson.Parse(Toolkit.Inventory(path));
+            var streams=Items(inventory,"streams");Need(streams.Count==1&&S(streams[0],"codec_type")=="video"&&Items(inventory,"chapters").Count==0,"Requires one video stream, no audio, subtitles, attachments or chapters.");
+            var v=streams[0];string rate=S(v,"avg_frame_rate");
+            fps=rate=="25/1"?25:rate=="50/1"?50:0;
+            Need(fps>0&&S(v,"sample_aspect_ratio")=="1:1","Only square-pixel 25/50 fps sources supported.");
+            Need(Items(v,"side_data_list").Count==0,"Stream side data not supported.");
+            return Frames(path,fps,cancel);
+        }
+        static void Run(string args,double expected,TCtx c,Action<double> progress)
+        {
+            Toolkit.CheckCancel(c.Cancel);
+            string err;int ec=Fx.Run("-xerror "+args,expected,progress,c.Log,c.Cancel,out err);
+            Toolkit.CheckCancel(c.Cancel);Need(ec==0,"FFmpeg failed: "+err);
+        }
+        static string Segment(string dir,int i){return Path.Combine(dir,"seg"+i.ToString("D6")+".mkv");}
+        public static string Export(TCtx c,string source)
+        {
+            string input=Path.GetFullPath(source);
+            string output=Path.Combine(Path.GetDirectoryName(input),Path.GetFileNameWithoutExtension(input)+" (resumable).mkv");
+            return Encode(c,input,output,Root,c.I("enc"),60);
+        }
+        // Explicit fixed encoder choices; no user-supplied command strings. Smaller segment
+        // durations are exposed to the fixture harness, not the production UI.
+        public static string Encode(TCtx c,string input,string output,string root,int encoder,int segmentSeconds)
+        {
+            Need(encoder==0||encoder==1,"Unknown resume encoder.");
+            Need(segmentSeconds>=1&&segmentSeconds<=60,"Invalid segment length.");
+            input=Path.GetFullPath(input);output=Path.GetFullPath(output);root=Path.GetFullPath(root);
+            Local(input);Local(output);NoLink(root);
+            Need(File.Exists(input)&&!File.Exists(output)&&!Directory.Exists(output),"Missing source or output already exists.");
+            Need(!String.Equals(input,output,StringComparison.OrdinalIgnoreCase)&&Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Invalid output.");
+            Directory.CreateDirectory(root);
+            string key=null,dir=null,final=null;
+            using(var sourceLock=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                string sourceHash=Hash(sourceLock,c.Cancel);
+                int fps;int total=Admit(input,out fps,c.Cancel);
+                Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
+                string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
+                string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,encoder.ToString(Fx.IC),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
+                key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);Directory.CreateDirectory(dir);
+                string lockPath=Path.Combine(root,key+".lock");Local(lockPath);
+                using(var lease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+                {
+                    string state=Path.Combine(dir,"identity.txt");Local(state);
+                    if(File.Exists(state))Need(File.ReadAllText(state)==identity,"Resume identity mismatch.");
+                    else {Need(!Directory.EnumerateFileSystemEntries(dir).Any(),"Unrecognized checkpoint directory.");AtomicText(state,identity);}
+                    int step=segmentSeconds*fps,count=(total+step-1)/step;
+                    var list=new StringBuilder();
+                    for(int i=0;i<count;i++){
+                        Toolkit.CheckCancel(c.Cancel);
+                        int first=i*step,n=Math.Min(step,total-first);
+                        string seg=Segment(dir,i),mark=seg+".sha256";Local(seg);Local(mark);
+                        if(File.Exists(mark)){
+                            Need(File.Exists(seg)&&File.ReadAllText(mark)==HashFile(seg,c.Cancel)+"\n"&&Frames(seg,fps,c.Cancel)==n,"Checkpoint damaged: "+Path.GetFileName(seg)+". Delete this state explicitly before restarting.");
+                            c.Log("Reused verified segment "+(i+1)+"/"+count);
+                        }else{
+                            // Orphaned uncommitted segments are never reused.
+                            if(File.Exists(seg))File.Delete(seg);
+                            string partial=seg+".partial.mkv";Local(partial);if(File.Exists(partial))File.Delete(partial);
+                            try{
+                                string vf="trim=start_frame="+first.ToString(Fx.IC)+":end_frame="+(first+n).ToString(Fx.IC)+",setpts=PTS-STARTPTS";
+                                string args="-i "+Fx.Q(input)+" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -vf "+Fx.Q(vf)+" -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough -pix_fmt yuv420p -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+
+                                    (encoder==0?"-c:v ffv1 -level 3":"-c:v libx264 -preset medium -crf 23 -g "+step.ToString(Fx.IC)+" -bf 0")+" "+Fx.Q(partial);
+                                Run(args,n/(double)fps,c,p=>{});
+                                Need(Frames(partial,fps,c.Cancel)==n,"Segment frame count mismatch.");
+                                string hash=HashFile(partial,c.Cancel);
+                                Toolkit.CheckCancel(c.Cancel);File.Move(partial,seg);AtomicText(mark,hash+"\n");
+                                c.Log("Committed segment "+(i+1)+"/"+count);
+                            }finally{if(File.Exists(partial))File.Delete(partial);}
+                        }
+                        list.Append("file '").Append(Path.GetFileName(seg)).Append("'\n");
+                        list.Append("duration ").Append((n/(double)fps).ToString("0.000",Fx.IC)).Append('\n');
+                        c.Progress(0.9*(i+1)/count);
+                    }
+                    Toolkit.CheckCancel(c.Cancel);
+                    string concat=Path.Combine(dir,"concat-"+Guid.NewGuid().ToString("N")+".txt");
+                    final=Path.Combine(Path.GetDirectoryName(output),".forge-resume-"+Guid.NewGuid().ToString("N")+".mkv");
+                    try{
+                        AtomicText(concat,list.ToString());
+                        Run("-f concat -safe 1 -i "+Fx.Q(concat)+" -map 0:v:0 -c copy -map_metadata -1 -map_chapters -1 "+Fx.Q(final),total/(double)fps,c,p=>{});
+                        Need(Frames(final,fps,c.Cancel)==total,"Joined frame count or timestamps mismatch.");
+                        // Compare decoded content, in order, without holding entire raw videos.
+                        var expected=new List<string>();
+                        for(int i=0;i<count;i++)expected.AddRange(FrameHashes(Segment(dir,i),c.Cancel));
+                        Need(expected.SequenceEqual(FrameHashes(final,c.Cancel)),"Joined decoded content differs from checkpoints.");
+                        Toolkit.CheckCancel(c.Cancel);File.Move(final,output);
+                    }finally{if(File.Exists(concat))File.Delete(concat);if(File.Exists(final))File.Delete(final);}
+                    // Delete only known checkpoint files, not arbitrary content under the state path.
+                    for(int i=0;i<count;i++){File.Delete(Segment(dir,i)+".sha256");File.Delete(Segment(dir,i));}
+                    File.Delete(state);if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+                    c.Progress(1);return output;
+                }
+            }
+        }
+        static List<string> FrameHashes(string path,Func<bool> cancel)
+        {
+            var psi=new ProcessStartInfo(Runner.FFmpeg,"-hide_banner -nostdin -v error -xerror -i "+Fx.Q(path)+" -map 0:v:0 -an -c:v rawvideo -pix_fmt yuv420p -fps_mode passthrough -f framehash -hash sha256 -"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            var hashes=new List<string>();
+            using(var p=Process.Start(psi)){
+                var err=p.StandardError.ReadToEndAsync();
+                try{
+                    for(;;){
+                        var t=p.StandardOutput.ReadLineAsync();while(!t.Wait(200))Toolkit.CheckCancel(cancel);
+                        Toolkit.CheckCancel(cancel);string line=t.Result;if(line==null)break;
+                        if(line.StartsWith("#")||String.IsNullOrWhiteSpace(line))continue;
+                        var m=Regex.Match(line,@",\s*([0-9a-fA-F]{64})\s*$");Need(m.Success,"Invalid frame hash.");
+                        hashes.Add(m.Groups[1].Value.ToLowerInvariant());Need(hashes.Count<=2000000,"Frame hash limit.");
+                    }
+                    while(!p.WaitForExit(200))Toolkit.CheckCancel(cancel);
+                    Need(err.Wait(5000)&&p.ExitCode==0&&String.IsNullOrWhiteSpace(err.Result)&&hashes.Count>0,"Frame hash failed.");
+                    return hashes;
+                }finally{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}
+            }
+        }
+    }
+}

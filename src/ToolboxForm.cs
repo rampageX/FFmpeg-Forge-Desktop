@@ -373,6 +373,7 @@ namespace FFmpegForge
                 .Add(TParam.Pick("profile","Delivery preset",0,ToolkitQc.Profiles.Select(x=>x.Name).ToArray())));
             l.Add(new TTool {Cat="Quality control",No="49",Name="Technical inventory (JSON)",Desc="Complete FFprobe stream, format and chapter metadata. No decode, loudness or compliance assessment in this tool.",Input="media",Run=(c,f)=>Save(c,f,"inventory",".json",Toolkit.Inventory(f))});
             l.Add(new TTool {Cat="Performance",No="39",Name="CPU / GPU benchmark",Desc="18 fixed upstream encoder, scaling and decoder tests; 1080p or 4K generated video. Explicit hardware routes, verified frame counts, cancellable, saved history.",Input="none",Open=(w,h,f)=>{using(var d=new BenchmarkForm())d.ShowDialog(w);}});
+            l.Add(new TTool {Cat="Performance",No="40",Name="Resumable encoding",Desc="Encode in verified 60-second segments. Cancel and rerun the same source/settings to resume. Stage 52: video-only tagged Rec.709 8-bit 25/50 CFR MKV, FFV1 or x264 CRF23; no audio, HDR or main queue integration yet.",Run=ResumeEncoding.Export}.Add(TParam.Pick("enc","Encoder",0,"FFV1 lossless","x264 CRF23"))); 
             return l;
         }
     }
