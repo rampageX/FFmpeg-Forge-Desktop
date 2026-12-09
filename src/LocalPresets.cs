@@ -93,7 +93,7 @@ namespace FFmpegForge
                 string v=kv.Value;
                 switch(kv.Key){
                     case "format":
-                        var fmts=Formats.All.Where(f=>!f.Dynamic&&f.Label==v).ToArray();
+                        var fmts=Formats.All.Where(candidate=>!candidate.Dynamic&&candidate.Label==v).ToArray();
                         Need(fmts.Length==1,"Unavailable upstream format: "+v);
                         var f=fmts[0];
                         p.Settings.Add("category",f.Kind.ToString());p.Settings.Add("format",v);
