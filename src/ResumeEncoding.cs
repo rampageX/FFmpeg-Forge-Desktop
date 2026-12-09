@@ -122,10 +122,11 @@ namespace FFmpegForge
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
                 string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,encoder.ToString(Fx.IC),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
-                key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);Directory.CreateDirectory(dir);
+                key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);
                 string lockPath=Path.Combine(root,key+".lock");Local(lockPath);
                 using(var lease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
                 {
+                    NoLink(dir);Directory.CreateDirectory(dir);
                     string state=Path.Combine(dir,"identity.txt");Local(state);
                     if(File.Exists(state))Need(File.ReadAllText(state)==identity,"Resume identity mismatch.");
                     else {Need(!Directory.EnumerateFileSystemEntries(dir).Any(),"Unrecognized checkpoint directory.");AtomicText(state,identity);}
@@ -177,6 +178,88 @@ namespace FFmpegForge
                 }
             }
         }
+
+        public sealed class SavedState
+        {
+            public string Key, Source, Output, Status;
+            public int Segments;
+            public long Bytes;
+            public DateTime LastWrite;
+            public bool Active;
+        }
+        static bool IsKey(string key){return key!=null&&Regex.IsMatch(key,@"\A[0-9a-f]{64}\z");}
+        static bool KnownStateFile(string name)
+        {
+            return Regex.IsMatch(name,@"\A(?:identity\.txt(?:\.[0-9a-f]{32}\.tmp)?|seg[0-9]{6}\.mkv(?:\.partial\.mkv|\.sha256(?:\.[0-9a-f]{32}\.tmp)?)?|concat-[0-9a-f]{32}\.txt(?:\.[0-9a-f]{32}\.tmp)?)\z");
+        }
+        static FileStream StateLease(string root,string key)
+        {
+            Need(IsKey(key),"Invalid checkpoint key.");
+            string path=Path.Combine(root,key+".lock");Local(path);
+            return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        }
+        static FileInfo[] StateFiles(string dir)
+        {
+            NoLink(dir);
+            var files=new DirectoryInfo(dir).GetFileSystemInfos();
+            Need(files.All(f=>f is FileInfo&&(f.Attributes&FileAttributes.ReparsePoint)==0&&KnownStateFile(f.Name)),
+                "Unexpected checkpoint contents; no files deleted.");
+            return files.Cast<FileInfo>().ToArray();
+        }
+        public static List<SavedState> States(string root)
+        {
+            root=Path.GetFullPath(root);NoLink(root);
+            var result=new List<SavedState>();
+            if(!Directory.Exists(root))return result;
+            foreach(var folder in new DirectoryInfo(root).EnumerateDirectories().OrderBy(d=>d.Name,StringComparer.Ordinal))
+            {
+                if(!IsKey(folder.Name))continue;
+                var x=new SavedState{Key=folder.Name,Source="",Output="",Status="",LastWrite=folder.LastWriteTime};
+                result.Add(x);
+                if((folder.Attributes&FileAttributes.ReparsePoint)!=0){x.Status="Unsafe directory";continue;}
+                FileStream lease;
+                try{lease=StateLease(root,x.Key);}
+                catch(IOException){x.Active=true;x.Status="Active / locked";continue;}
+                catch(Exception ex){x.Status=ex.Message;continue;}
+                using(lease){
+                    try{
+                        if(!Directory.Exists(folder.FullName)){x.Status="Already removed";continue;}
+                        var files=StateFiles(folder.FullName);
+                        x.Bytes=files.Sum(f=>f.Length);
+                        if(files.Length>0)x.LastWrite=files.Max(f=>f.LastWriteTime);
+                        x.Segments=files.Count(f=>f.Name.EndsWith(".mkv.sha256",StringComparison.Ordinal)&&
+                            files.Any(g=>g.Name==f.Name.Substring(0,f.Name.Length-7)));
+                        var identity=files.FirstOrDefault(f=>f.Name=="identity.txt");
+                        x.Status="Incomplete / unverified";
+                        if(identity!=null&&identity.Length<=65536){
+                            string data=File.ReadAllText(identity.FullName);
+                            string[] lines=data.Split('\n');
+                            if(lines.Length==11&&lines[0]=="forge-resume-1"&&HashText(data)==x.Key){
+                                x.Source=lines[1];x.Output=lines[2];x.Status="Saved; verified on resume";
+                            }else x.Status="Invalid identity";
+                        }
+                    }catch(Exception ex){x.Status=ex.Message;}
+                }
+            }
+            return result;
+        }
+        // Deletion is explicit, limited to one known state and protected by the same
+        // exclusive file lease as the encoder. Leave the tiny lease file in place:
+        // removing it after releasing the lease would race another process.
+        public static void DeleteState(string root,string key)
+        {
+            Need(IsKey(key),"Invalid checkpoint key.");
+            root=Path.GetFullPath(root);NoLink(root);
+            Need(Directory.Exists(root),"Checkpoint root missing.");
+            string dir=Path.Combine(root,key);NoLink(dir);
+            using(var lease=StateLease(root,key)){
+                Need(Directory.Exists(dir),"Checkpoint state missing.");
+                var files=StateFiles(dir);
+                foreach(var f in files)f.Delete();
+                Directory.Delete(dir,false);
+            }
+        }
+
         static List<string> FrameHashes(string path,Func<bool> cancel)
         {
             var psi=new ProcessStartInfo(Runner.FFmpeg,"-hide_banner -nostdin -v error -xerror -i "+Fx.Q(path)+" -map 0:v:0 -an -c:v rawvideo -pix_fmt yuv420p -fps_mode passthrough -f framehash -hash sha256 -"){

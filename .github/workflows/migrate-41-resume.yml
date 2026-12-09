@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - resume core
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/ResumeEncoding.cs','src/ToolboxForm.cs','tests/ResumeSmoke.cs','.github/workflows/migrate-41-resume.yml']
+    paths: ['src/ResumeEncoding.cs','src/ResumeStateForm.cs','src/ToolboxForm.cs','tests/ResumeSmoke.cs','.github/workflows/migrate-41-resume.yml']
   workflow_dispatch:
 
 permissions:
@@ -47,7 +47,7 @@ jobs:
             if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
             if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
           } finally { $p.Dispose() }
-      - name: Actual resumable encoding, checkpoints and joined media
+      - name: Actual resumable encoding, state management and joined media
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
