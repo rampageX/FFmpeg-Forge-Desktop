@@ -211,6 +211,7 @@ namespace FFmpegForge
             public string DecArgs, HelperArgs, EncArgs; public double Expected; public int W, H, OW, OH;
             public string Helper, HelperName = "ForgeRTX";      // helper exe (null = ForgeRTX.exe)
             public bool NoHelper;                                // decoder → encoder directly (no middle process)
+            public bool BinaryY4m; // strict no-BOM stdin for the local QTGMC engine
             public string DecExe, DecName = "ffmpeg";            // decoder exe (null = ffmpeg)
             public Dictionary<string, string> DecEnv;            // extra environment for the decoder
             public string Text()
@@ -435,7 +436,17 @@ namespace FFmpegForge
                     else if (l == "progress=end") onProgress(1.0);
                 };
                 enc.ErrorDataReceived += (o, e) => addErr("", e.Data);
-                enc.Start();
+                if(plan.BinaryY4m){
+                    // .NET Framework's redirected StandardInput StreamWriter
+                    // uses Console.InputEncoding and AutoFlush emits its preamble.
+                    // Never allow a BOM before the binary YUV4MPEG2 header.
+                    var previous=Console.InputEncoding;
+                    onLog("QTGMC stdin encoding preamble: "+BitConverter.ToString(previous.GetPreamble()));
+                    try{
+                        Console.InputEncoding=new UTF8Encoding(false);
+                        enc.Start();
+                    }finally{Console.InputEncoding=previous;}
+                }else enc.Start();
                 enc.BeginOutputReadLine();
                 enc.BeginErrorReadLine();
 
@@ -456,7 +467,19 @@ namespace FFmpegForge
                 var d1 = dec; var r1 = rtx; var e1 = enc;
                 if (plan.NoHelper)
                 {
-                    var t0 = new System.Threading.Thread(() => Pump(d1.StandardOutput.BaseStream, e1.StandardInput.BaseStream, ex => { })) { IsBackground = true };
+                    var t0 = new System.Threading.Thread(() => {
+                        if(plan.BinaryY4m){
+                            try{
+                                var input=d1.StandardOutput.BaseStream;var output=e1.StandardInput.BaseStream;
+                                byte[] magic=new byte[9];int read=0;
+                                while(read<magic.Length){int n=input.Read(magic,read,magic.Length-read);if(n==0)break;read+=n;}
+                                if(read!=9||Encoding.ASCII.GetString(magic)!="YUV4MPEG2")throw new InvalidDataException("QTGMC invalid Y4M header bytes: "+BitConverter.ToString(magic,0,read));
+                                onLog("QTGMC binary header verified.");
+                                output.Write(magic,0,magic.Length);
+                                Pump(input,output,ex=>addErr("[QTGMC pipe] ",ex.Message));
+                            }catch(Exception ex){addErr("[QTGMC pipe] ",ex.Message);try{e1.StandardInput.Close();}catch{}}
+                        }else Pump(d1.StandardOutput.BaseStream,e1.StandardInput.BaseStream,ex=>{});
+                    }) { IsBackground = true };
                     t0.Start();
                     rtx = dec;   // the "middle" process is the decoder itself for the exit checks below
                 }
