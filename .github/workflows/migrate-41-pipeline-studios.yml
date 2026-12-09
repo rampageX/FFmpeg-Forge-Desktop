@@ -357,16 +357,17 @@ jobs:
                       a86h.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h264").ToString();
                       if(a86trc!="bt709")Reject(()=>Plan(a86g,a86src,dir),"HDR H264 unsupported route");
                       a86h.P["vcodec"]=Formats.VideoCodecs.ToList().FindIndex(x=>x.Key=="h265").ToString();
-                      var a86scale=new Pipeline();var a86ss=a86scale.Add("source",0,0);var a86sc=a86scale.Add("scale",0,0,"height","96");a86scale.Link(a86ss,a86sc);Output(a86scale,a86sc," (10bit resized)");
+                      var a86scale=new Pipeline();var a86ss=a86scale.Add("source",0,0);var a86sc=a86scale.Add("scale",0,0,"height","288");a86scale.Link(a86ss,a86sc);Output(a86scale,a86sc," (10bit resized)");
                       var a86sp=Plan(a86scale,a86src,dir);PipelineExec.Execute(a86sp,null,Console.WriteLine,()=>false);
+                      Check(Fx.Probe("-select_streams v:0 -show_entries stream=height -of csv=p=0 "+Fx.Q(a86sp[0].Destination),30000).Trim()=="288","10-bit resize height mismatch");
                       var a86branch=new Pipeline();var a86bs=a86branch.Add("source",0,0);var a86c=a86branch.Add("condition",0,0,"prop","5","op","4","value","1");a86branch.Link(a86bs,a86c);
                       var a86yes=Output(a86branch,a86c," (HDR branch)");var a86no=Output(a86branch,a86c," (SDR branch)");
                       a86branch.Links.Single(x=>x.To==a86no.Id).FromPort=1;
                       Check(Plan(a86branch,a86src,dir).Single().NodeId==(a86trc=="bt709"?a86no.Id:a86yes.Id),"HDR condition routing");
                   }
                   string a86meta=Path.Combine(dir,"PQ with mastering metadata.mkv"),a86me;
-                  Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=160x144:rate=25:duration=1")+" -c:v libx265 -pix_fmt yuv420p10le -color_range tv -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -field_order progressive -x265-params "+Fx.Q("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1")+" "+Fx.Q(a86meta),1,null,null,()=>false,out a86me)==0,"PQ mastering fixture: "+a86me);
-                  var a86mg=new Pipeline();var a86ms=a86mg.Add("source",0,0);Output(a86mg,a86ms," (metadata must not disappear)");Reject(()=>Plan(a86mg,a86meta,dir),"Mastering metadata preservation not yet admitted");
+                  Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=160x144:rate=25:duration=1")+" -vf "+Fx.Q("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")+" -c:v libx265 -pix_fmt yuv420p10le -color_range tv -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -field_order progressive -x265-params "+Fx.Q("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1")+" "+Fx.Q(a86meta),1,null,null,()=>false,out a86me)==0,"PQ mastering fixture: "+a86me);
+                  var a86mg=new Pipeline();var a86ms=a86mg.Add("source",0,0);Output(a86mg,a86ms," (metadata must not disappear)");try{Plan(a86mg,a86meta,dir);throw new Exception("Mastering metadata route was not rejected");}catch(InvalidOperationException ex){Check(ex.Message.Contains("side data requires"),"Unexpected mastering rejection: "+ex.Message);}
                   Console.WriteLine("PASS: native 10-bit SDR/PQ/HLG FFV1 and HEVC, decoded lossless video hashes, resize, HDR conditions and mastering metadata refusal");
 
 
