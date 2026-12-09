@@ -32,6 +32,7 @@ namespace FFmpegForge
             }
             return p;
         }
+        public static string OpenFolder(string root){return Folder(root,true);}
         static string ReadText(string p){
             AdvancedRecovery.RequireLocalResource(p);
             using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read)){
@@ -155,7 +156,7 @@ namespace FFmpegForge
             var result=new List<LocalPlugin>();if(!Directory.Exists(root))return result;
             Folder(root,false);
             foreach(string d in Directory.EnumerateDirectories(root).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).Take(256)){
-                try{if(File.Exists(Path.Combine(d,"plugin.ini")))result.Add(Read(d));}catch(Exception ex){errors.Add(Path.GetFileName(d)+": "+ex.Message);}
+                try{Folder(d,false);if(File.Exists(Path.Combine(d,"plugin.ini")))result.Add(Read(d));}catch(Exception ex){errors.Add(Path.GetFileName(d)+": "+ex.Message);}
             }
             return result;
         }
@@ -165,7 +166,8 @@ namespace FFmpegForge
             }
         }
         public static LocalPlugin Install(string root,string manifest){
-            var src=Read(Path.GetDirectoryName(AdvancedRecovery.RequireLocalResource(manifest)));
+            AdvancedRecovery.RequireLocalResource(manifest);
+            var src=Read(Path.GetDirectoryName(manifest));
             Need(Path.GetFileName(manifest)=="plugin.ini","Select plugin.ini.");
             root=Folder(root,true);
             string dest=Path.Combine(root,Guid.NewGuid().ToString("N"));
