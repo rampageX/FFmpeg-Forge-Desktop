@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace FFmpegForge
 {
-    public partial class MainForm : Form
+    public partial class MainForm : Form, IToolHost
     {
         // ---- controls ----
         TopHeader header;
@@ -1101,7 +1101,7 @@ namespace FFmpegForge
             m.Items.Add("Forge Toolbox…", null, (s, e) =>
             {
                 if (!ReadyForLiteTool()) return;
-                using (var f = new ToolboxForm(null, null))
+                using (var f = new ToolboxForm(this, null))
                 {
                     var j = SelectedJob();
                     if (j != null) f.AddFile(j.Path);
@@ -1406,6 +1406,23 @@ namespace FFmpegForge
         // =====================================================================
         //  Filters
         // =====================================================================
+        void IToolHost.AddFiles(IEnumerable<string> paths){
+            if(InvokeRequired){Invoke((Action)(()=>((IToolHost)this).AddFiles(paths)));return;}
+            if(running)throw new InvalidOperationException("Conversion is running.");
+            AddPaths(paths);
+        }
+        List<string> IToolHost.QueueFiles(){
+            var selected=SelectedJob();
+            return list.Items.Cast<ListViewItem>().Select(x=>(Job)x.Tag).OrderByDescending(j=>j==selected).Select(j=>j.Path).ToList();
+        }
+        void IToolHost.AddVideoFilter(string expression){
+            if(InvokeRequired){Invoke((Action)(()=>((IToolHost)this).AddVideoFilter(expression)));return;}
+            if(running)throw new InvalidOperationException("Conversion is running.");
+            LocalPlugins.ValidateFilter(expression);
+            filters.Add(new FilterEntry{Kind='V',Expr=expression,Enabled=true});
+            RefreshFilterList(filters.Count-1);sessionRawNeedsReview=true;SaveSessionQueue();
+            Log("Local plugin filter added. Review before conversion.",Theme.Text);
+        }
         void RefreshFilterList(int select)
         {
             filterList.BeginUpdate();
