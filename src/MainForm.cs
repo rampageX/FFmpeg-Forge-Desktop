@@ -1110,6 +1110,7 @@ namespace FFmpegForge
             });
             m.Items.Add("Timeline / In-Out points…", null, (s,e)=>OpenSourceTimeline());
             m.Items.Add("Clear selected file In/Out", null, (s,e)=>{var j=SelectedJob();if(!running&&j!=null){j.TimelineTrim=null;RefreshRow(j);SaveSessionQueue();}});
+            m.Items.Add("Cache management…", null, (s,e)=>{if(!running)using(var f=new CacheForm(CachePolicy.Read(settings),SaveCachePolicy))f.ShowDialog(this);});
             m.Items.Add("Projects / automatic saving…", null, (s, e) => { if(!running)using(var f=CreateProjectsDialog())f.ShowDialog(this); });
             m.Items.Add("Pipeline Studio…", null, (s, e) =>
             {
@@ -4341,9 +4342,31 @@ namespace FFmpegForge
 
         // Only the real application entry point enables recovery; isolated designer/test
         // windows never touch the user's persistent recovery file.
+        void SaveCachePolicy(CachePolicy policy)
+        {
+            var keys=new[]{"cache_auto","cache_days","cache_mb"};
+            var before=settings.Where(x=>keys.Contains(x.Key)).ToDictionary(x=>x.Key,x=>x.Value);
+            policy.Write(settings);
+            try{SaveSettingsCore(true);}
+            catch{foreach(var k in keys)settings.Remove(k);foreach(var kv in before)settings[kv.Key]=kv.Value;throw;}
+        }
+        void RunStartupCacheCleanup()
+        {
+            var policy=CachePolicy.Read(settings);
+            if(!policy.Automatic)return;
+            new Thread(()=>{
+                try{
+                    var result=CacheStore.Clean(CacheStore.Root,null,policy.Days,policy.MiB,false,true);
+                    if(result.Removed>0||result.Errors.Count>0)
+                        UI(()=>Log("Startup cache: "+result.Removed+" abandoned session(s), "+FmtSize(result.Freed)+" freed. "+String.Join("; ",result.Errors.ToArray()),result.Errors.Count>0?Theme.Accent1:Theme.Muted));
+                }catch(Exception ex){UI(()=>Log("Startup cache cleanup skipped: "+ex.Message,Theme.Accent1));}
+            }){IsBackground=true,Priority=ThreadPriority.BelowNormal}.Start();
+        }
+
         public void EnableSessionRecovery()
         {
             Shown+=(s,e)=>{
+                RunStartupCacheCleanup();
                 try{
                     sessionRecovery=new SessionRecovery(AppPaths.DataDir);
                     var saved=sessionRecovery.Load();
