@@ -375,6 +375,9 @@ namespace FFmpegForge
             l.Add(new TTool {Cat="Performance",No="39",Name="CPU / GPU benchmark",Desc="18 fixed upstream encoder, scaling and decoder tests; 1080p or 4K generated video. Explicit hardware routes, verified frame counts, cancellable, saved history.",Input="none",Open=(w,h,f)=>{using(var d=new BenchmarkForm())d.ShowDialog(w);}});
             l.Add(new TTool {Cat="Performance",No="40",Name="Resumable encoding",Desc="Encode in verified 60-second segments. Cancel and rerun the same source/settings to resume. Tagged Rec.709 8-bit or BT.2020 PQ/HLG 10-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1, or NVENC/QSV/AMF H.264/HEVC/AV1; optional verified audio stream copy. HDR only FFV1/x265/SVT-AV1 or HEVC/AV1 NVENC; Static HDR10 metadata: x265 only; dynamic HDR side data refused. No hardware fallback.",Run=ResumeEncoding.Export}.Add(TParam.Pick("enc","Encoder",0,"FFV1 lossless","x264 CRF23","x265","SVT-AV1","NVENC H.264","NVENC HEVC","NVENC AV1","QSV H.264","QSV HEVC","QSV AV1","AMF H.264","AMF HEVC","AMF AV1")).Add(TParam.Bool("copyaudio","Copy all existing audio tracks without encoding",false))); 
             l.Add(new TTool {Cat="Performance",No="40b",Name="Manage interrupted encodes",Desc="List saved resume states, segment counts and sizes. Delete selected or all inactive checkpoints with explicit confirmation. Active encodes, source and final output files are protected.",Input="none",Open=(w,h,f)=>{using(var d=new ResumeStateForm())d.ShowDialog(w);}});
+            var pluginErrors=new List<string>();
+            try{l.AddRange(LocalPlugins.Tools(LocalPlugins.Root,pluginErrors));}catch(Exception ex){pluginErrors.Add(ex.Message);}
+            if(pluginErrors.Count>0){string note=String.Join("; ",pluginErrors.ToArray());l.Add(new TTool{Cat="Plugins",Name="Plugin library warnings",Desc=note,Input="none",Open=(w,h,f)=>{using(var d=new LocalPluginForm(LocalPlugins.Root))d.ShowDialog(w);}});}
             return l;
         }
     }
