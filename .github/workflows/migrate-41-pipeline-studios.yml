@@ -185,8 +185,8 @@ jobs:
                   // Exercise the actual curated format routes in separate bounded graphs.
                   var deliveryFormats=Formats.All.Where(x=>x.Kind==MediaKind.Video||x.Kind==MediaKind.Audio).ToList();
                   var videoFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Video&&new[]{"webm","avi","wmv","flv","m4v","ts","m2ts","mpg","vob","3gp","3g2","ogv","asf","nut"}.Contains(x.Ext)||x.Kind==MediaKind.Video&&x.Ext=="mov"&&x.VCodec=="h264").ToList();
-                  var audioFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Audio&&new[]{"mp3","m4a","aac","wav","flac","ogg","opus","wma","aiff","ac3","eac3","mp2","mka","wv","tta","caf","au","w64","oga"}.Contains(x.Ext)).ToList();
-                  Check(videoFormats.Count==15&&audioFormats.Count==21,"Unexpected conventional format catalog");
+                  var audioFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Audio&&new[]{"mp3","m4a","aac","wav","flac","ogg","opus","wma","aiff","ac3","eac3","mp2","mka","wv","tta","au","w64","oga"}.Contains(x.Ext)).ToList();
+                  Check(videoFormats.Count==15&&audioFormats.Count==20,"Unexpected conventional format catalog");
                   foreach(var batch in new[]{videoFormats,audioFormats.Take(12).ToList(),audioFormats.Skip(12).ToList()}){
                       var dg=new Pipeline();var ds=dg.Add("source",0,0);
                       foreach(var df in batch){
@@ -211,6 +211,9 @@ jobs:
                   string filteredHash=Fx.Capture("-loglevel error -i "+Fx.Q(apAudio[0].Destination)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -").Trim();
                   Check(filteredHash.StartsWith("SHA256=")&&filteredHash!=pah,"Audio filter not applied");
                   ao.P["vcodec"]="1";Reject(()=>Plan(ad,proSrc,dir),"audio output explicit video codec");ao.P["vcodec"]="0";
+                  ao.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="caf").ToString();
+                  Reject(()=>Plan(ad,proSrc,dir),"CAF ALAC sample preservation gate");
+                  ao.P["format"]=deliveryFormats.FindIndex(x=>x.Kind==MediaKind.Audio&&x.Ext=="wav"&&x.ACodec=="pcm16").ToString();
                   var badAudio=new Pipeline();var ba=badAudio.Add("source",0,0);var bv=badAudio.Add("ffmpeg",0,0,"chain","hflip");badAudio.Link(ba,bv);var bo=Output(badAudio,bv," (bad audio)");bo.P["format"]=ao.P["format"];
                   Reject(()=>Plan(badAudio,proSrc,dir),"audio output ignoring video filter");
                   Console.WriteLine("PASS: actual conventional video/audio delivery matrix, codec/stream/duration checks, lossless audio hash and filtered audio-only output");
