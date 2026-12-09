@@ -71,7 +71,30 @@ public static class ResumeSmoke
         Check(ResumeEncoding.States(root).Count==2,"Changed quality reused old checkpoint");
         cfg.QualityIdx=0;bool queueReuse=false;var qc=C();qc.Log=s=>{if(s.Contains("Reused verified segment"))queueReuse=true;};
         ResumeEncoding.EncodeQueue(qc,job,cfg,queue,root,1);Check(queueReuse&&File.Exists(queue),"Queue resume failed");
-        var refusal=cfg.Clone();refusal.VCodec="nvh264";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        var refusal=cfg.Clone();refusal.VCodec="copy";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
+        var expanded=cfg.Clone();expanded.PresetIdx=0;expanded.QualityIdx=2;
+        foreach(string key in new[]{"h265","av1"}){
+            expanded.VCodec=key;string dest=Path.Combine(dir,"resume-"+key+".mkv");
+            bool interrupted=false;var cx=C();cx.Cancel=()=>interrupted;cx.Progress=p=>{if(p>0)interrupted=true;};
+            try{ResumeEncoding.EncodeQueue(cx,job,expanded,dest,root,1);throw new Exception("Cancel ignored for "+key);}catch(OperationCanceledException){}
+            bool reusedCodec=false;var resumedCodec=C();resumedCodec.Log=l=>{Console.WriteLine(l);if(l.Contains("Reused verified segment"))reusedCodec=true;};
+            ResumeEncoding.EncodeQueue(resumedCodec,job,expanded,dest,root,1);
+            Check(reusedCodec&&Fx.Info(dest).VideoCodec==(key=="h265"?"hevc":"av1"),"Expanded CPU encoder failed: "+key);
+            Console.WriteLine("PASS: actual "+key+" resume and join");
+        }
+        foreach(string key in new[]{"nvh264","nvh265","nvav1"}){
+            expanded.VCodec=key;string dest=Path.Combine(dir,"resume-"+key+".mkv"),hwRoot=Path.Combine(dir,"hw-"+key);
+            Check(ResumeEncoding.QueueVideoArgs(job,expanded).Contains("_nvenc"),"Hardware route changed to CPU");
+            bool hardwareAvailable=true;
+            try{ResumeEncoding.EncodeQueue(C(),job,expanded,dest,hwRoot,1);}
+            catch(InvalidOperationException ex){
+                hardwareAvailable=false;
+                Check(ex.Message.Contains("FFmpeg failed:")&&!File.Exists(dest),"Unexpected hardware failure: "+ex.Message);
+                Check(!Directory.GetFiles(hwRoot,"*.sha256",SearchOption.AllDirectories).Any(),"Failed hardware segment committed");
+                Console.WriteLine("GPU unavailable; no fallback: "+key+" "+ex.Message);
+            }
+            if(hardwareAvailable)Check(File.Exists(dest)&&Fx.Info(dest).VideoCodec==(key=="nvh264"?"h264":key=="nvh265"?"hevc":"av1"),"Wrong hardware output codec");
+        }
         refusal=cfg.Clone();refusal.CustomArgs="-vf null";Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
         refusal=cfg.Clone();refusal.Overwrite=true;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));
         refusal=cfg.Clone();refusal.SeqExport=1;Reject(()=>ResumeEncoding.QueueVideoArgs(job,refusal));

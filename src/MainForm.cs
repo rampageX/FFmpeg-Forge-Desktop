@@ -398,7 +398,7 @@ namespace FFmpegForge
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
             AddRow(secVideo,null,chkResumable);
-            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR MKV, CPU x264/FFV1, optional explicit audio stream copy, no additional processing. No live preview; unsupported options fail explicitly. Segmented x264 uses independent GOPs and no B-frames. Global metadata is not retained.");
+            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1 or NVIDIA NVENC, optional explicit audio stream copy, no additional processing. No live preview; unsupported options fail explicitly. Segmented encoding uses independent GOPs; H.264/HEVC disable B-frames. Global metadata is not retained.");
             stack.Controls.Add(secVideo);
 
             // Scale (Échelle)
@@ -2296,7 +2296,7 @@ namespace FFmpegForge
             Log("━━━  Converting " + jobs.Count + " file(s) to " + s.Format.Label + (nf > 0 ? "  ·  " + nf + " filter(s)" : "") + "  ━━━", Theme.Accent1);
 
             usePreview = !s.SmartResume && chkPreview.Checked && s.Format.Kind == MediaKind.Video && PreviewFrames.Supported;
-            if(s.SmartResume)Log("Resumable encoding selected: no live preview; independent GOPs; no B-frames for x264; global metadata not retained.",Theme.Muted);
+            if(s.SmartResume)Log("Resumable encoding selected: no live preview; independent GOPs; no B-frames for H.264/HEVC; global metadata not retained.",Theme.Muted);
             if (usePreview) PreviewFrames.Reset();
             var t = new Thread(() => Worker(jobs, s)) { IsBackground = true };
             t.Start();
