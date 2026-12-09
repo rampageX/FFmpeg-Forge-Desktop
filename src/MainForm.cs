@@ -161,7 +161,7 @@ namespace FFmpegForge
 
             DragEnter += OnDragEnter; DragDrop += OnDragDrop; DragLeave += (s, e) => { dropHint.Highlight = false; dropHint.Invalidate(); };
             FormClosing += OnClosing;
-            Shown += (s, e) => {InitFFmpeg();localWatch=new LocalWatchFolders(Path.Combine(AppPaths.DataDir,"watchfolders-lite.tsv"),()=>!running,x=>UI(()=>Log(x,Theme.Muted)));};
+            Shown += (s, e) => {InitFFmpeg();localWatch=new LocalWatchFolders(Path.Combine(AppPaths.DataDir,"watchfolders-lite.tsv"),()=>!running,x=>UI(()=>Log(x,Theme.Muted)),()=>!Application.OpenForms.Cast<Form>().Any(f=>f.Modal));};
             FormClosed += (s,e)=>{if(localWatch!=null)localWatch.Dispose();};
         }
 
@@ -1986,6 +1986,7 @@ namespace FFmpegForge
 
         void ChooseFFmpeg()
         {
+            if(localWatch!=null&&localWatch.Busy){Log("Cannot change FFmpeg during local quick conversion.",Theme.Accent1);return;}
             using (var d = new OpenFileDialog { Title = "Select ffmpeg.exe", Filter = "ffmpeg.exe|ffmpeg.exe|Programs (*.exe)|*.exe", InitialDirectory = Directory.Exists(@"C:\FFmpeg\bin") ? @"C:\FFmpeg\bin" : "" })
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
@@ -1998,6 +1999,7 @@ namespace FFmpegForge
         // =====================================================================
         void OpenRip()
         {
+            if(localWatch!=null&&localWatch.Busy){Log("A local quick conversion is running.",Theme.Accent1);return;}
             using (var f = new RipForm(paths => { AddPaths(paths); }, settings))
                 f.ShowDialog(this);
             SaveSettings();

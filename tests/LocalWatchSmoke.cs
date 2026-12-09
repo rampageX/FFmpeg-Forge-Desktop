@@ -71,6 +71,26 @@ class LocalWatchSmoke
         using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))
         using(var second=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine))
             Check(service.CanEditRules&&!second.CanEditRules,"Watch rule lease did not exclude another instance");
+        string autoIn=Path.Combine(root,"Automatic input"),autoOut=Path.Combine(root,"Automatic output");
+        Directory.CreateDirectory(autoIn);Directory.CreateDirectory(autoOut);
+        string autoFile=Path.Combine(autoIn,"Auto & (drop).mkv"),expected=Path.Combine(autoOut,"Auto & (drop) (quick mkv).mkv");
+        bool allowAuto=false;
+        var autoLogs=new System.Collections.Generic.List<string>();
+        using(var service=new LocalWatchFolders(Path.Combine(root,"automatic.tsv"),()=>true,x=>{lock(autoLogs)autoLogs.Add(x);Console.WriteLine(x);},()=>allowAuto)){
+            service.Configure(new[]{new LocalWatchRule{Folder=autoIn,Destination=autoOut,Preset="mkv",Enabled=true}});
+            File.Copy(src,autoFile);
+            var sw=System.Diagnostics.Stopwatch.StartNew();
+            while(sw.ElapsedMilliseconds<1500){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(30);}
+            Check(!service.Busy&&!File.Exists(expected),"Automatic processing ignored pause gate");
+            allowAuto=true;sw.Restart();
+            while(sw.ElapsedMilliseconds<30000&&(!File.Exists(expected)||service.Busy)){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(30);}
+            Check(File.Exists(expected)&&!service.Busy,"Actual GUI timer did not dispatch watch conversion");
+            sw.Restart();
+            while(sw.ElapsedMilliseconds<1500){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(30);}
+            lock(autoLogs)Check(autoLogs.Count(x=>x.StartsWith("Local quick conversion:"))==1,"Automatic task duplicated");
+        }
+        Check(hash==Fx.Capture("-loglevel error -i "+Fx.Q(expected)+" "+ha).Trim(),"Automatic watch pixels changed");
+        Console.WriteLine("PASS: actual GUI timer watch dispatch, pause gate and no duplicate output");
         Console.WriteLine("PASS: per-user Explorer menu registration, GUI activation, ownership and watch lease");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }

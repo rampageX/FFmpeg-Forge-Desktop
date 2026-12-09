@@ -216,7 +216,7 @@ namespace FFmpegForge
     {
         readonly string config;
         readonly Action<string> log;
-        readonly Func<bool> allowed;
+        readonly Func<bool> allowed,autoAllowed;
         readonly System.Windows.Forms.Timer timer;
         readonly List<KeyValuePair<LocalWatchRule,LocalWatchScan>> scans=new List<KeyValuePair<LocalWatchRule,LocalWatchScan>>();
         readonly List<LocalWatchRule> rules=new List<LocalWatchRule>();
@@ -228,9 +228,9 @@ namespace FFmpegForge
         public bool Busy{get{return busy;}}
         public LocalWatchRule[] Rules{get{return rules.Select(Clone).ToArray();}}
         static LocalWatchRule Clone(LocalWatchRule r){return new LocalWatchRule{Folder=r.Folder,Destination=r.Destination,Preset=r.Preset,Enabled=r.Enabled};}
-        public LocalWatchFolders(string path,Func<bool> allowed,Action<string> log)
+        public LocalWatchFolders(string path,Func<bool> allowed,Action<string> log,Func<bool> autoAllowed=null)
         {
-            config=path;this.allowed=allowed;this.log=log;
+            config=path;this.allowed=allowed;this.log=log;this.autoAllowed=autoAllowed??(()=>true);
             timer=new System.Windows.Forms.Timer{Interval=1000};timer.Tick+=(s,e)=>Tick();
             try{
                 LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(config),true);
@@ -281,7 +281,7 @@ namespace FFmpegForge
         }
         void Tick()
         {
-            if(stop||busy||!allowed()||!File.Exists(Runner.FFmpeg)||!File.Exists(Runner.FFprobe))return;
+            if(stop||busy||!allowed()||!autoAllowed()||!File.Exists(Runner.FFmpeg)||!File.Exists(Runner.FFprobe))return;
             foreach(var entry in scans.ToArray()){
                 try{
                     var file=entry.Value.Scan().FirstOrDefault();
