@@ -287,8 +287,12 @@ jobs:
                   a84flac.P["akbps"]="128";Reject(()=>Plan(a84g,a83src,dir),"FLAC bitrate on all-track encode");a84flac.P["akbps"]="0";
                   PipelineExec.Execute(a84p,null,Console.WriteLine,()=>false);
                   for(int a84k=0;a84k<2;a84k++){
-                      string a84ref=Fx.Capture("-loglevel error -i "+Fx.Q(a83src)+" -map 0:a:"+a84k+" -af volume=0.5 "+a82harg).Trim();
-                      string a84actual=Fx.Capture("-loglevel error -i "+Fx.Q(a84p[0].Destination)+" -map 0:a:"+a84k+" "+a82harg).Trim();
+                      // Volume promotes the samples to float; FLAC retains 24-bit precision.
+                      // Compare against a PCM24 reference, not an independently rounded PCM16 conversion.
+                      string a84hasharg="-c:a pcm_s24le -f hash -hash sha256 -";
+                      string a84rate=a84k==0?"48000":"44100";
+                      string a84ref=Fx.Capture("-loglevel error -i "+Fx.Q(a83src)+" -map 0:a:"+a84k+" -af volume=0.5,aresample="+a84rate+",asetnsamples=n=4096:p=0 "+a84hasharg).Trim();
+                      string a84actual=Fx.Capture("-loglevel error -i "+Fx.Q(a84p[0].Destination)+" -map 0:a:"+a84k+" "+a84hasharg).Trim();
                       Check(a84ref.StartsWith("SHA256=")&&a84ref==a84actual,"Filtered lossless audio hash mismatch");
                   }
                   Console.WriteLine("PASS: all-track MKV FLAC, MKV AAC and MP4 AAC; native rates/channels, timing, language/title/disposition, independent lossless filter hashes");
