@@ -8,6 +8,14 @@ namespace FFmpegForge
     public static class LocalAviSynth
     {
         public const string Placeholder="%SOURCE%";
+        public static string ReadScript(string path){
+            path=AdvancedRecovery.RequireLocalResource(path);
+            if(!Path.GetExtension(path).Equals(".avs",StringComparison.OrdinalIgnoreCase)||new FileInfo(path).Length>65536)
+                throw new InvalidOperationException("Select a local .avs script up to 64 KiB.");
+            string code=File.ReadAllText(path,new UTF8Encoding(false,true)).Replace("\r\n","\n").Replace('\r','\n');
+            if(String.IsNullOrWhiteSpace(code)||code.Length>65536||code.IndexOf('\0')>=0)throw new InvalidOperationException("Empty or invalid AviSynth script.");
+            return code;
+        }
         // No implicit source plugin fallback. A missing selected plugin must fail.
         public static string Prepare(string source,string code,int loader,string folder){
             source=AdvancedRecovery.RequireLocalResource(source);

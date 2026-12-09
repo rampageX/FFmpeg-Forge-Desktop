@@ -1131,7 +1131,17 @@ namespace FFmpegForge
             {
                 if (running) return;
                 if (!ReadyForLiteTool()) return;
-                using (var f = new PipelineStudioForm(null,liteGrades)) f.ShowDialog(this);
+                using (var f = new PipelineStudioForm(this,liteGrades)) f.ShowDialog(this);
+            });
+            m.Items.Add("AviSynth+ batch script…", null, (sender,eventArgs)=>{
+                if(!ReadyForLiteTool())return;
+                var sourceItems=list.SelectedItems.Count>1?list.SelectedItems.Cast<ListViewItem>():list.Items.Cast<ListViewItem>();
+                var sources=sourceItems.Select(item=>(Job)item.Tag).Where(j=>j.Kind==MediaKind.Video).Select(j=>j.Path).ToArray();
+                if(sources.Length==0){Log("Add video files to the main queue first.",Theme.Accent1);return;}
+                using(var d=new OpenFileDialog{Filter="AviSynth script|*.avs"})if(d.ShowDialog(this)==DialogResult.OK){
+                    try{using(var f=new PipelineStudioForm(null,liteGrades)){f.LoadAviSynthBatch(d.FileName,sources);f.ShowDialog(this);}}
+                    catch(Exception ex){Log("AviSynth batch: "+ex.Message,Theme.Error);}
+                }
             });
             m.Items.Add("Forge AutoPilot (diagnostics / source repair)…", null, (s, e) =>
             {

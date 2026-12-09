@@ -297,7 +297,7 @@ namespace FFmpegForge
             fbtn("From the queue", () => { if (host != null) foreach (var f in host.QueueFiles()) if (!files.Items.Contains(f)) files.Items.Add(f); });
             fbtn("Remove", () => { foreach (var i in files.SelectedIndices.Cast<int>().OrderByDescending(x => x).ToList()) files.Items.RemoveAt(i); });
             fp.Controls.Add(files); fp.Controls.Add(fb);
-            fp.Controls.Add(new Label { Text = "Input files (local SDR video)", Dock = DockStyle.Top, Height = Theme.S(20), ForeColor = Theme.Muted });
+            fp.Controls.Add(new Label { Text = "Local input files (verified video / audio routes)", Dock = DockStyle.Top, Height = Theme.S(20), ForeColor = Theme.Muted });
             logBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             bar = new GradientBar { Dock = DockStyle.Bottom, Height = Theme.S(8) };
             var runRow = new FlowLayoutPanel {Dock=DockStyle.Top, Height=Theme.S(38),WrapContents=false};
@@ -309,9 +309,9 @@ namespace FFmpegForge
             var logs = new Panel {Dock=DockStyle.Fill};logs.Controls.Add(logBox);logs.Controls.Add(runRow);
             bottom.Controls.Add(logs); bottom.Controls.Add(bar); bottom.Controls.Add(fp);
             Controls.Add(canvas); Controls.Add(inspector); Controls.Add(bottom); Controls.Add(bar1);
-            if (host != null) foreach (var f in host.QueueFiles().Take(20)) files.Items.Add(f);
+            if (host != null) foreach (var f in host.QueueFiles().Distinct(StringComparer.OrdinalIgnoreCase)) files.Items.Add(f);
             SetPipeline(PipelineTemplates.Templates()[0], null);
-            Log("Pipeline Studio — bounded local SDR execution. Unsupported routes are rejected.");
+            Log("Pipeline Studio — verified local video/audio, SDR and selected HDR routes. Unsupported routes are rejected.");
             Log("Local video/audio processing with explicit supported format, track and filter combinations. No overwrite or silent fallback. Each output has its own FFmpeg pass.");
         }
 
@@ -395,6 +395,21 @@ namespace FFmpegForge
             P = p; path = file; canvas.P = p; canvas.Sel.Clear(); canvas.SelLink = null; canvas.SelGroup = null; canvas.RunState.Clear();
             Text = "FFmpeg Forge Lite" + " — Forge Pipeline Studio — " + p.Name;
             undo.Clear(); ShowNode(); canvas.FitAll();
+        }
+
+        // Main-window batch entry shares the same graph editor and per-run
+        // code review. Loading a script never probes or executes that script.
+        public void LoadAviSynthBatch(string script,IEnumerable<string> inputs)
+        {
+            string local=AdvancedRecovery.RequireLocalResource(script);
+            string code=LocalAviSynth.ReadScript(local);
+            var selected=inputs.Select(AdvancedRecovery.RequireLocalResource).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if(selected.Length==0||selected.Length>100)throw new InvalidOperationException("Select 1–100 local source files for AviSynth.");
+            SetPipeline(PipelineTemplates.AviSynthBatch(code,Path.GetDirectoryName(local)),null);
+            files.Items.Clear();foreach(string input in selected)files.Items.Add(input);
+            canvas.Sel.Add(P.Nodes.Single(n=>n.Type=="avisynth").Id);ShowNode();canvas.Invalidate();
+            Log("AviSynth batch loaded from the main file queue; review source loader, script and Pipeline output settings. Main conversion settings are not used.");
+            WarnCode(P);
         }
 
         public void LoadFile(string f)
@@ -587,8 +602,7 @@ namespace FFmpegForge
                     using(var d=new OpenFileDialog{Filter="AviSynth script|*.avs"})if(d.ShowDialog(this)==DialogResult.OK){
                         try{
                             string path=AdvancedRecovery.RequireLocalResource(d.FileName);
-                            if(new FileInfo(path).Length>65536)throw new InvalidOperationException("AviSynth script exceeds 64 KiB.");
-                            string code=File.ReadAllText(path,new UTF8Encoding(false,true));
+                            string code=LocalAviSynth.ReadScript(path);
                             Snapshot();n.P["code"]=code.Replace("\r\n","\n");n.P["folder"]=Path.GetDirectoryName(path);ShowNode();canvas.Invalidate();
                         }catch(Exception error){Log("AviSynth import failed: "+error.Message);}
                     }

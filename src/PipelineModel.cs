@@ -285,6 +285,14 @@ namespace FFmpegForge
 
     public static class PipelineTemplates
     {
+        public static Pipeline AviSynthBatch(string code,string folder){
+            var p=new Pipeline{Name="AviSynth+ batch",Description="Run one explicitly reviewed local script on each input. Select an installed source loader if the script does not contain %SOURCE%. Independent Pipeline output settings, not the main conversion settings."};
+            var a=p.Add("source",60,60);
+            var b=p.Add("avisynth",60,180,"code",code??"FFVideoSource(\"%SOURCE%\", cache=false)\n","folder",folder??"","loader","0");
+            var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
+            var o=p.Add("output",60,300,"format",formats.FindIndex(f=>f.Ext=="mkv"&&f.VCodec=="ffv1").ToString(),"suffix"," (AviSynth)");
+            p.Link(a,b);p.Link(b,o);return p;
+        }
         public static List<Pipeline> Templates()
         {
             var r=new List<Pipeline>();
@@ -295,6 +303,7 @@ namespace FFmpegForge
             a=p.Add("source",160,60); b=p.Add("condition",160,170,"prop","4","op","4","value","1");
             c=p.Add("deint",40,280); d=p.Add("join",160,390); var e=p.Add("output",160,500);
             p.Link(a,b);p.Link(b,c,0);p.Link(c,d,0,0);p.Link(b,d,1,1);p.Link(d,e);r.Add(p);
+            r.Add(AviSynthBatch(null,null));
             return r;
         }
     }

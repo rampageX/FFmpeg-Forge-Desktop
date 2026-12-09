@@ -13,7 +13,7 @@ class AviSynthSmoke
         var o=p.Add("output",0,0,"format",fmts.FindIndex(f=>f.Ext=="mkv"&&f.VCodec=="ffv1").ToString(),"suffix",suffix);p.Link(s,o);return p;
     }
     static string Hash(string path,string args){return Fx.Capture("-loglevel error -i "+Fx.Q(path)+" "+args+" -f hash -hash sha256 -").Trim();}
-    static void Main(string[] args){
+    [STAThread] static void Main(string[] args){
         Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
         string root=args[1],src=Path.Combine(root,"Source & (avs).mkv"),err,refv=Path.Combine(root,"Reference.mkv");
         Directory.CreateDirectory(root);
@@ -35,6 +35,30 @@ class AviSynthSmoke
         var bp=PipelineExec.Plan(bad,new[]{src},root,Console.WriteLine,()=>false,null,true);
         Reject(()=>PipelineExec.Execute(bp,null,Console.WriteLine,()=>false));
         Check(!File.Exists(bp[0].Destination)&&!File.Exists(bp[0].Cache.Path)&&!File.Exists(plan[0].Cache.Path)&&!Directory.GetFiles(root,"*.ffindex").Any(),"Script temporary output or source index leak");
+        string script=Path.Combine(root,"Batch & (review).avs"),src2=Path.Combine(root,"Source 2.mkv");
+        File.WriteAllText(script,code,new System.Text.UTF8Encoding(false));File.Copy(src,src2);
+        string loaded=LocalAviSynth.ReadScript(script);Check(loaded==code,"Imported script changed");
+        var batch=PipelineTemplates.AviSynthBatch(loaded,root);
+        string json=batch.ToJson(),parseError;batch=Pipeline.FromJson(json,out parseError);
+        Check(batch!=null&&parseError==null&&batch.Nodes.Single(n=>n.Type=="avisynth").Get("code")==code,"Batch graph snapshot");
+        Reject(()=>PipelineExec.Plan(batch,new[]{src,src2},root,null,()=>false));
+        var multi=PipelineExec.Plan(batch,new[]{src,src2},root,Console.WriteLine,()=>false,null,true);
+        Check(multi.Count==2&&multi[0].Cache.Path!=multi[1].Cache.Path,"Batch plan must produce independent intermediate files");
+        PipelineExec.Execute(multi,null,Console.WriteLine,()=>false);
+        foreach(var item in multi)Check(Hash(item.Destination,v)==Hash(refv,v)&&Hash(item.Destination,a)==Hash(src,a)&&!File.Exists(item.Cache.Path),"Batch execution");
+        // Actual form construction and import. No code authorization/run occurs here.
+        System.Windows.Forms.Application.EnableVisualStyles();
+        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+        using(var form=new PipelineStudioForm(null)){
+            form.LoadAviSynthBatch(script,new[]{src,src2});form.Show();System.Windows.Forms.Application.DoEvents();
+            var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var files=(System.Windows.Forms.ListBox)form.GetType().GetField("files",flags).GetValue(form);
+            var graph=(Pipeline)form.GetType().GetField("P",flags).GetValue(form);
+            Check(files.Items.Count==2&&graph.Nodes.Single(n=>n.Type=="avisynth").Get("code")==code,"Actual batch form state");
+            form.Close();
+        }
+        Check(!Directory.GetFiles(root,"*.ffindex").Any(),"Batch source index leaked");
+        Console.WriteLine("PASS: actual main-entry batch form import, immutable script, two sources, independent temporary outputs and per-run trust");
         Console.WriteLine("PASS: actual AviSynth+ FFMS2 source, pixel-identical horizontal flip, original audio, trust and changed frame count refusal");
     }
 }

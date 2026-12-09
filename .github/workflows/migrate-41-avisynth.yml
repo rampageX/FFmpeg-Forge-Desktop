@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - local AviSynth+
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/LocalAviSynth.cs','src/LocalPipelineScript.cs','src/PipelineExec.cs','src/PipelineModel.cs','src/PipelineStudio.cs','tests/AviSynthSmoke.cs','.github/workflows/migrate-41-avisynth.yml']
+    paths: ['src/LocalAviSynth.cs','src/LocalPipelineScript.cs','src/PipelineExec.cs','src/PipelineModel.cs','src/PipelineStudio.cs','src/MainForm.cs','tests/AviSynthSmoke.cs','.github/workflows/migrate-41-avisynth.yml']
   workflow_dispatch:
 
 permissions:
@@ -86,7 +86,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'FFMS2 extraction failed'}
           $plugins=@(Find-X64Dll (Join-Path $root 'ffms') 'ffms2.dll')
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:exe /out:dist/AviSynthSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\AviSynthSmoke.cs')
+          & $csc /nologo /target:exe /out:dist/AviSynthSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\AviSynthSmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'AviSynth smoke compile failed'}
           & dist/AviSynthSmoke.exe $ff.FullName $root $plugins[0].FullName
           if($LASTEXITCODE -ne 0){throw 'AviSynth smoke failed'}
