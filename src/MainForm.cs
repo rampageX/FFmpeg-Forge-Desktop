@@ -120,6 +120,7 @@ namespace FFmpegForge
         SessionRecovery sessionRecovery;
         System.Windows.Forms.Timer sessionTimer;
         bool sessionSaveError;
+        bool sessionRestoring;
         Font fUI, fSmall, fSection, fMono;
         ToolTip tips;
 
@@ -2059,6 +2060,7 @@ namespace FFmpegForge
             if (running) return;
             foreach (ListViewItem it in list.SelectedItems) list.Items.Remove(it);
             UpdateEmpty();
+            SaveSessionQueue();
         }
 
         void ClearAll()
@@ -2068,6 +2070,7 @@ namespace FFmpegForge
             overall.Value = 0;
             statusLbl.Text = "Ready.";
             UpdateEmpty();
+            SaveSessionQueue();
         }
 
         void UpdateEmpty() { dropHint.Visible = list.Items.Count == 0; FitColumns(); UpdateNavSummary(); UpdateAdvisor(); }
@@ -3821,11 +3824,12 @@ namespace FFmpegForge
                         if(choice==DialogResult.Cancel){sessionRecovery.Dispose();sessionRecovery=null;return;}
                         if(choice==DialogResult.Yes){
                             var files=saved.Files.Where(File.Exists).ToArray();
-                            AddPaths(files);
+                            sessionRestoring=true;
+                            try{AddPaths(files);}finally{sessionRestoring=false;}
                             if(files.Length!=saved.Files.Length)Log("Recovery: "+(saved.Files.Length-files.Length)+" missing source(s) not loaded.",Theme.Accent1);
                             Log("Recovered file list only; review conversion settings before starting.",Theme.Accent1);
                         }
-                        sessionRecovery.Discard();
+                        else sessionRecovery.Discard();
                     }
                     sessionTimer=new System.Windows.Forms.Timer{Interval=60000};
                     sessionTimer.Tick+=(o,a)=>SaveSessionQueue();
@@ -3845,7 +3849,7 @@ namespace FFmpegForge
         }
         void SaveSessionQueue()
         {
-            if(sessionRecovery==null)return;
+            if(sessionRecovery==null||sessionRestoring)return;
             try{
                 var files=list.Items.Cast<ListViewItem>().Select(x=>Path.GetFullPath(((Job)x.Tag).Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 sessionRecovery.Save(new SessionRecovery.Snapshot{Files=files,Settings=new Dictionary<string,string>()});
