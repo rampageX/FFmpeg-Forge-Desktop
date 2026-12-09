@@ -57,7 +57,7 @@ jobs:
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           & $csc /nologo /target:exe /out:dist/SessionRecoverySmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\SessionRecoverySmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'Resume smoke compile failed'}
-          & dist/SessionRecoverySmoke.exe $root
+          & dist/SessionRecoverySmoke.exe $root $ff.FullName
           if($LASTEXITCODE -ne 0){throw 'Resume smoke failed'}
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
