@@ -167,9 +167,7 @@ namespace FFmpegForge
         static string LocalFile(string p)
         {
             Require(!string.IsNullOrWhiteSpace(p) && Path.IsPathRooted(p),"Use an absolute local file path.");
-            p=Path.GetFullPath(p);
-            Require(File.Exists(p) && p.Length>=3 && char.IsLetter(p[0]) && p[1]==':' && p[2]=='\\' && p.Substring(2).IndexOf(':')<0,"Only ordinary local drive files are supported.");
-            return p;
+            return AdvancedRecovery.RequireLocalResource(p);
         }
         sealed class Info
         {
@@ -177,7 +175,7 @@ namespace FFmpegForge
             public int W,H,Channels,Rate,AudioIndex,AudioCount;
             public bool AudioOnly,ExplicitAudio,CopyAllAudio,EncodeAllAudio;
             public string Sar,AudioLayout,Pixel;
-            public bool Deep,Hdr;
+            public bool Deep,Hdr,Sdr2020;
             public double Duration,Fps,Bitrate;
             public bool Interlaced { get { return Field=="tt"||Field=="bb"||Field=="tb"||Field=="bt"; } }
         }
@@ -208,11 +206,12 @@ namespace FFmpegForge
             var disp=((Dictionary<string,object>)video).ContainsKey("disposition")?((Dictionary<string,object>)video)["disposition"]:null;
             Require(MiniJson.Num(disp,"attached_pic",0)==0,"Attached artwork is not a video source.");
             string pix=S(video,"pix_fmt"),trc=S(video,"color_transfer"),prim=S(video,"color_primaries"),matrix=S(video,"color_space");
-            bool sdr8=pix=="yuv420p"&&(trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28")&&!prim.StartsWith("bt2020")&&!matrix.StartsWith("bt2020");
+            bool sdr2020=trc=="bt709"&&prim=="bt2020"&&matrix=="bt2020nc"&&S(video,"color_range")=="tv";
+            bool sdr8=pix=="yuv420p"&&(trc=="unknown"||trc==""||trc=="bt709"||trc=="smpte170m"||trc=="bt470bg"||trc=="gamma22"||trc=="gamma28")&&(!prim.StartsWith("bt2020")&&!matrix.StartsWith("bt2020")||sdr2020);
             bool hdr=(trc=="smpte2084"||trc=="arib-std-b67")&&prim=="bt2020"&&matrix=="bt2020nc";
-            bool deep=pix=="yuv420p10le"&&S(video,"color_range")=="tv"&&(hdr||trc=="bt709"&&prim=="bt709"&&matrix=="bt709");
+            bool deep=pix=="yuv420p10le"&&S(video,"color_range")=="tv"&&(hdr||sdr2020||trc=="bt709"&&prim=="bt709"&&matrix=="bt709");
             Require(sdr8||deep&&allowAudio,"Only SDR 8-bit or explicitly tagged limited-range SDR/PQ/HLG 10-bit yuv420p is enabled.");
-            info.Pixel=pix;info.Deep=deep;info.Hdr=hdr;
+            info.Pixel=pix;info.Deep=deep;info.Hdr=hdr;info.Sdr2020=sdr2020;
             info.W=(int)N(video,"width");info.H=(int)N(video,"height");info.Field=S(video,"field_order");info.Codec=S(video,"codec_name");
             info.Matrix=matrix;info.Primaries=prim;info.Transfer=trc;info.Range=S(video,"color_range");info.Sar=S(video,"sample_aspect_ratio");info.TimeBase=S(video,"time_base");
             Require(info.W>0&&info.H>0,"Invalid source dimensions.");
@@ -225,9 +224,10 @@ namespace FFmpegForge
         {
             public List<string> V=new List<string>(), A=new List<string>();
             public bool Deinterlaced, TimingChanged, GeometryChanged, ToneMapped;
+            public string ManagedSdr;
             public int MotionRate,MotionFrames;
             public PipelineCache Cache;
-            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,ToneMapped=ToneMapped,MotionRate=MotionRate,MotionFrames=MotionFrames,Cache=Cache}; }
+            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,ToneMapped=ToneMapped,ManagedSdr=ManagedSdr,MotionRate=MotionRate,MotionFrames=MotionFrames,Cache=Cache}; }
         }
         sealed class Evaluator
         {
@@ -297,9 +297,15 @@ namespace FFmpegForge
                     Require(error==null,error);
                     r.V.Add(ColorProduction.HdrManagedChain(job));r.ToneMapped=true;return;
                 }
-                // An ordinary native-depth grade retains Rec.709. Other managed/ACES/OCIO
-                // output spaces need their own route metadata and are not silently admitted.
-                Require(g.CmIn=="auto"&&g.CmOut=="auto"&&g.Aces==0&&!g.OcioOn,"Managed SDR/ACES/OCIO Pipeline grades require separate verification.");
+                Require(g!=null&&g.Aces==0&&!g.OcioOn,"ACES/OCIO Pipeline grades require separate verification.");
+                if(g.CmIn!="auto"||g.CmOut!="auto"){
+                    Require(r.ManagedSdr==null&&r.V.Count==0&&r.Cache==null&&!r.GeometryChanged&&!r.TimingChanged&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&start==0&&Math.Abs(duration-i.Duration)<0.000001,
+                        "Managed SDR must be the sole video node on the full native-size progressive source.");
+                    var job=GradeJob(r);var settings=new ConvSettings{Grade=g.Clone(),Format=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1"};settings.Grade.Enabled=true;
+                    string err=ColorProduction.ManagedCheck(job,settings);Require(err==null,err);
+                    r.V.Add(ColorProduction.ManagedChain(job,settings));r.ManagedSdr=g.CmOut;return;
+                }
+                Require(!i.Sdr2020,"Rec.2020 SDR requires an explicit managed color-space node.");
                 var chain=GradeChain(r,g);
                 if(!string.IsNullOrEmpty(chain))r.V.Add(chain);
             }
@@ -453,7 +459,7 @@ namespace FFmpegForge
                         Require(!(i.AudioOnly||i.ExplicitAudio)||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Audio-only input or explicit audio track cannot use a video/cache processing node.");
                         Require(!i.CopyAllAudio||!new[]{"ffaudio","loudnorm","audiolab","cache","qtgmc","fps","deint"}.Contains(n.Type),"Copy all audio cannot use audio filters, cache, QTGMC or timing changes.");
                         Require(!i.EncodeAllAudio||!new[]{"audiolab","cache","qtgmc","fps","deint","restore"}.Contains(n.Type),"Encode all audio currently excludes Audio Lab, Restoration, cache, QTGMC and timing changes.");
-                        Require(!r.ToneMapped||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","HDR tone mapping cannot yet be followed by another video processing node.");
+                        Require(!r.ToneMapped&&r.ManagedSdr==null||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Managed color conversion cannot yet be followed by another video processing node.");
                         if(i.Deep)Require(n.Type=="color"||n.Type=="lut"||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null","hqdn3d","unsharp","median"}.Contains(x.Trim().Split('=')[0]))||n.Type=="scale"&&n.Int("type",0)==0||n.Type=="denoise"&&n.Int("algo",0)==0||n.Type=="sharpen","10-bit route supports native resize, flips, hqdn3d, CAS, unsharp, median, admitted Color Studio/LUT, audio filters and logic; nlmeans and other unverified processing are refused.");
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
@@ -609,9 +615,12 @@ namespace FFmpegForge
                     bool pro=ProfessionalOutput(fmt,key);int proFrames=0;
                     var delivery=Conventional(fmt,key);bool audioOnly=fmt.Kind==MediaKind.Audio;
                     Require(audioOnly||!i.AudioOnly&&!i.ExplicitAudio,"Audio-only input or explicit track selection requires audio-only output.");
-                    if(i.Deep&&!audioOnly){
+                    Require(audioOnly||!i.Sdr2020||r.ManagedSdr!=null,"Rec.2020 SDR requires an explicit managed color-space node.");
+                    if(r.ManagedSdr!=null)Require(!audioOnly&&!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||!i.Deep&&key=="h264")&&!(fmt.Ext=="mp4"&&key=="ffv1"),"Managed SDR requires verified software MKV/MP4 output at native bit depth.");
+                    if((i.Deep||r.ManagedSdr!=null)&&!audioOnly){
                         Require(!pro&&delivery==null&&(fmt.Ext=="mkv"||fmt.Ext=="mp4")&&(key=="ffv1"||key=="h265"||key=="av1"||key=="nvh265"||key=="nvav1"||!i.Hdr&&key=="h264")&&i.Field=="progressive"&&i.W%2==0&&i.H%2==0&&r.Cache==null&&!r.TimingChanged&&start==0&&Math.Abs(dur-i.Duration)<0.000001,"10-bit video requires full progressive source and native 10-bit MKV/MP4 encoder, without cache or timing changes.");
                         if(deep==null){if(log!=null)log("Checking 10-bit source frame color and HDR side data.");deep=VerifyDeep(path,i.Demuxer,i.Pixel,i.Matrix,i.Primaries,i.Transfer,i.Range,null,cancel);}
+                        Require(r.ManagedSdr==null||!deep.Any,"SDR color conversion refuses HDR metadata.");
                         Require(r.ToneMapped||!deep.Any||i.Transfer=="smpte2084"&&(key=="ffv1"||key=="h265"||key=="av1"),"Static HDR10 metadata preservation currently requires PQ FFV1, software HEVC or software AV1.");
                         if(r.ToneMapped){Require(key=="ffv1"||key=="h265"||key=="av1","HDR tone mapping currently requires a software 10-bit encoder.");if(deep.Any&&log!=null)log("HDR to SDR: use source mastering/light metadata during tone mapping; remove obsolete HDR static metadata from output.");}
                         if(!r.ToneMapped&&deep.NativeMaster!=null&&deep.Master==null&&key=="h265")St2086Master(deep.NativeMaster); // reject out-of-range conversion before encoding
@@ -643,13 +652,17 @@ namespace FFmpegForge
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
                     string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+(allTracks?"":" -ss "+J(start)+" -t "+J(dur))+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":allTracks?" -map 0:v:0 -map 0:a -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
+                    string outPrim=r.ManagedSdr!=null?(r.ManagedSdr=="2020sdr"?"bt2020":"bt709"):r.ToneMapped?"bt709":i.Primaries;
+                    string outMatrix=r.ManagedSdr!=null?(r.ManagedSdr=="2020sdr"?"bt2020nc":"bt709"):r.ToneMapped?"bt709":i.Matrix;
+                    string outTransfer=r.ToneMapped||r.ManagedSdr!=null?"bt709":i.Transfer;
+                    bool verifySignal=!audioOnly&&(i.Deep||r.ManagedSdr!=null);
                     if(i.Deep&&!audioOnly&&!r.ToneMapped&&key=="h265"&&deep.NativeMaster!=null)r.V.Add("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA"); // x265 writes explicit converted metadata; do not let the muxer inherit stale AV1 frame side data
                     if(pro)r.V.Add("setsar=1,setparams=field_mode=prog:range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                     if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                     if(!audioOnly){
                         string va=CommandBuilder.VideoArgs(key,settings,fmt.Ext);
-                        if(i.Deep){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
-                            va+=" -color_range "+i.Range+" -color_primaries "+(r.ToneMapped?"bt709":i.Primaries)+" -color_trc "+(r.ToneMapped?"bt709":i.Transfer)+" -colorspace "+(r.ToneMapped?"bt709":i.Matrix)+" -field_order progressive -fps_mode passthrough";
+                        if(verifySignal){string pix=key=="nvh265"||key=="nvav1"?"p010le":i.Pixel;va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
+                            va+=" -color_range "+i.Range+" -color_primaries "+outPrim+" -color_trc "+outTransfer+" -colorspace "+outMatrix+" -field_order progressive -fps_mode passthrough";
                             if(!r.ToneMapped&&deep.Any&&key=="h265"){
                                 string master=deep.Master??(deep.NativeMaster==null?null:St2086Master(deep.NativeMaster));
                                 va+=" -x265-params "+Fx.Q("hdr10=1:repeat-headers=1"+(master==null?"":":master-display="+master)+(deep.Light==null?"":":max-cll="+deep.Light));
@@ -680,7 +693,7 @@ namespace FFmpegForge
                     plans.Add(new PipelineOutput {Source=path,Destination=target,Demuxer=i.Demuxer,Encoder=audioOnly?fmt.ACodec:key,Arguments=args,Start=start,Duration=dur,NodeId=n.Id,InputSize=originalSize,InputWriteTime=originalWrite,MotionRate=pro?(int)i.Fps:r.MotionRate,MotionFrames=pro?proFrames:r.MotionFrames,Cache=r.Cache,
                         ProfessionalCodec=pro?Professional[key].Codec:null,ProfessionalProfile=pro?Professional[key].Profile:null,ProfessionalPixel=pro?Professional[key].Pixel:null,ProfessionalMuxer=pro?(fmt.Ext=="mkv"?"matroska":fmt.Ext):null,ProfessionalWidth=i.W,ProfessionalHeight=i.H,ProfessionalChannels=i.Channels,ProfessionalAudioRate=i.Rate,
                         DeliveryMuxer=delivery==null?null:delivery.Muxer,DeliveryVideo=delivery==null?null:delivery.Video,DeliveryAudio=delivery==null?null:delivery.Audio,DeliveryChannels=i.Channels,DeliveryRate=i.Rate,DeliveryLayout=i.Channels>2?i.AudioLayout:null,CopiedAudioCount=copyAll?i.AudioCount:0,AllAudioCodec=encodeAll?fmt.ACodec:null,AllAudioMuxer=encodeAll?fmt.Ext:null,
-                        DeepPixel=i.Deep&&!audioOnly?i.Pixel:null,DeepMatrix=r.ToneMapped?"bt709":i.Matrix,DeepPrimaries=r.ToneMapped?"bt709":i.Primaries,DeepTransfer=r.ToneMapped?"bt709":i.Transfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="h265"&&deep.Master==null&&deep.NativeMaster!=null?St2086Master(deep.NativeMaster):deep.Master):null,DeepLight=i.Deep&&!audioOnly&&!r.ToneMapped?deep.Light:null,DeepFrames=i.Deep&&!audioOnly?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):key=="ffv1"?deep.NativeMaster:null):null});
+                        DeepPixel=verifySignal?i.Pixel:null,DeepMatrix=outMatrix,DeepPrimaries=outPrim,DeepTransfer=outTransfer,DeepRange=i.Range,DeepCodec=key=="nvh265"||key=="h265"?"hevc":key=="nvav1"?"av1":key,DeepMuxer=fmt.Ext=="mp4"?"mov":"matroska",DeepMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="h265"&&deep.Master==null&&deep.NativeMaster!=null?St2086Master(deep.NativeMaster):deep.Master):null,DeepLight=i.Deep&&!audioOnly&&!r.ToneMapped?deep.Light:null,DeepFrames=verifySignal?deep.Frames:0,DeepNativeMaster=i.Deep&&!audioOnly&&!r.ToneMapped?(key=="av1"?(deep.NativeMaster??(deep.Master==null?null:Av1Master(deep.Master))):key=="ffv1"?deep.NativeMaster:null):null});
                     count++;
                 }
                 Require(count>0,"No output branch active for "+path);

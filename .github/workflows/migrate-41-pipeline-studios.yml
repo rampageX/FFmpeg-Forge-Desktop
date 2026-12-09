@@ -506,6 +506,37 @@ jobs:
                   }
                   Console.WriteLine("PASS: explicit static HDR10 PQ to Rec.709 tone mapping, metadata removal and lossless reference pixels in FFV1, HEVC and AV1");
                   Console.WriteLine("PASS: native 10-bit Color Studio wheels/curves, LUT strength, PQ/HLG tone mapping and reference hashes");
+                  // Explicit SDR color management at native depth, both directions.
+                  foreach(string cmsPix in new[]{"yuv420p","yuv420p10le"}){
+                      string cmsSrc=Path.Combine(dir,"CMS Pipeline source "+cmsPix+".mkv"),cmsErr;
+                      string cmsHashArgs="-map 0:v:0 -an -c:v rawvideo -threads 1 -pix_fmt "+cmsPix+" -f hash -hash sha256 -";
+                      Func<string,string> cmsHash=path=>Fx.Capture("-loglevel error -i "+Fx.Q(path)+" "+cmsHashArgs).Trim();
+                      Check(Fx.Run("-i "+Fx.Q(colsrc)+" -map 0:v:0 -an -vf "+Fx.Q("format="+cmsPix+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -c:v ffv1 -pix_fmt "+cmsPix+" -field_order progressive -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 "+Fx.Q(cmsSrc),1,null,null,()=>false,out cmsErr)==0,"CMS fixture: "+cmsErr);
+                      var cg=new Pipeline();var cs=cg.Add("source",0,0);var cn=cg.Add("color",0,0,"src","4","grade",new GradeSettings{Enabled=true,CmOut="2020sdr"}.Serialize());cg.Link(cs,cn);Output(cg,cn," (2020)");
+                      var co=cg.Nodes.Single(n=>n.Type=="output");
+                      foreach(string space in new[]{"2020sdr","709"}){
+                          string reference=Path.Combine(dir,"CMS reference "+space+" "+cmsPix+".mkv");
+                          cn.P["grade"]=new GradeSettings{Enabled=true,CmOut=space}.Serialize();co.P["suffix"]=" ("+space+")";
+                          var cp=Plan(cg,cmsSrc,dir);
+                          string ptag=space=="2020sdr"?"bt2020":"bt709",mtag=space=="2020sdr"?"bt2020nc":"bt709";
+                          Check(cp[0].DeepPixel==cmsPix&&cp[0].DeepPrimaries==ptag&&cp[0].DeepMatrix==mtag&&cp[0].DeepFrames==25,"CMS output plan");
+                          PipelineExec.Execute(cp,null,Console.WriteLine,()=>false);
+                          string chain=(space=="2020sdr"?"zscale=pin=709:tin=709:min=709:p=2020:t=709:m=2020_ncl":"zscale=pin=2020:tin=709:min=2020_ncl:p=709:t=709:m=709")+":rin=limited:r=limited,format="+cmsPix;
+                          Check(Fx.Run("-i "+Fx.Q(cmsSrc)+" -map 0:v:0 -an -vf "+Fx.Q(chain)+" -c:v ffv1 -pix_fmt "+cmsPix+" "+Fx.Q(reference),1,null,null,()=>false,out cmsErr)==0,"CMS independent reference: "+cmsErr);
+                          Check(cmsHash(reference).StartsWith("SHA256=")&&cmsHash(reference)==cmsHash(cp[0].Destination)&&cmsHash(cmsSrc)!=cmsHash(cp[0].Destination),"CMS reference samples");
+                          if(space=="2020sdr"){
+                              var bad=new Pipeline();var bs=bad.Add("source",0,0);Output(bad,bs," (unmanaged)");
+                              Reject(()=>Plan(bad,cp[0].Destination,dir),"Rec.2020 SDR without explicit conversion");
+                              foreach(string codec in cmsPix=="yuv420p"?new[]{"h264","h265","av1"}:new[]{"h265","av1"}){
+                                  co.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key==codec).ToString();co.P["suffix"]=" (cms "+codec+")";
+                                  var other=Plan(cg,cmsSrc,dir);PipelineExec.Execute(other,null,Console.WriteLine,()=>false);
+                                  Check(ColorProduction.SdrSpace(Fx.Info(other[0].Destination))=="2020sdr"&&Fx.Info(other[0].Destination).PixFmt==cmsPix,"Managed encoded signal");
+                              }
+                              co.P["vcodec"]=Formats.VideoCodecs.FindIndex(choice=>choice.Key=="ffv1").ToString();cmsSrc=cp[0].Destination;
+                          }
+                      }
+                  }
+                  Console.WriteLine("PASS: bidirectional SDR Rec.709/Rec.2020 Pipeline conversion at 8/10-bit, FFV1 reference hashes and actual software H.264/HEVC/AV1 output tags");
                   // A long low-resolution source exercises streaming rather than a giant JSON capture.
                   string a88long=Path.Combine(dir,"Long HDR frame scan.mkv"),a88le;
                   Check(Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=32x32:rate=60:duration=180")+" -vf "+Fx.Q("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")+" -c:v ffv1 -field_order progressive "+Fx.Q(a88long),180,null,null,()=>false,out a88le)==0,"Long HDR fixture: "+a88le);
