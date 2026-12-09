@@ -15,6 +15,18 @@ def main():
     ap.add_argument("-strict-local", action="store_true")
     a = ap.parse_args()
 
+    # Keep stdout a pure binary Y4M pipe even if imported plugins print diagnostics.
+    binary_out = sys.stdout.buffer
+    if a.strict_local and not a.probe:
+        sys.stdout.flush()
+        fd = os.dup(sys.stdout.fileno())
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.setmode(fd, os.O_BINARY)
+        binary_out = os.fdopen(fd, 'wb', buffering=0)
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        sys.stdout = sys.stderr
+
     import vapoursynth as vs
     core = vs.core
     if a.threads > 0:
@@ -63,10 +75,12 @@ def main():
         "double rate" if a.mode != "same" else "same rate", out.num_frames, out.fps.numerator / max(1, out.fps.denominator)))
     sys.stderr.flush()
     try:
-        out.output(sys.stdout.buffer, y4m=True)
+        out.output(binary_out, y4m=True)
     except (BrokenPipeError, OSError):
         return 1 if a.strict_local else 0
-    sys.stdout.buffer.flush()
+    binary_out.flush()
+    if a.strict_local:
+        binary_out.close()
     return 0
 
 if __name__ == "__main__":
