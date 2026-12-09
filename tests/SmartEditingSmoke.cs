@@ -15,8 +15,8 @@ class SmartEditingSmoke{
   string audio="aevalsrc=if(between(t\\,2\\,4)+gte(t\\,6)\\,0\\,0.25*sin(2*PI*440*t)):s=48000:d=8";
   Run("-f lavfi -i "+Fx.Q("color=white:size=160x120:rate=25:duration=4")+" -f lavfi -i "+Fx.Q("color=black:size=160x120:rate=25:duration=4")+" -f lavfi -i "+Fx.Q(audio)+" -filter_complex "+Fx.Q("[0:v][1:v]concat=n=2:v=1:a=0,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]")+" -map \"[v]\" -map 2:a -c:v ffv1 -pix_fmt yuv420p -field_order progressive -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -c:a pcm_s16le "+Fx.Q(src),8);
   var chapter=SmartEditing.Chapters(C(),src);var chapters=Toolkit.ReadChapters(chapter);
-  Check(chapters.Count>=3&&chapters[0].Start==0&&Math.Abs(chapters.Last().End-8)<0.002&&chapters.Zip(chapters.Skip(1),(a,b)=>Math.Abs(a.End-b.Start)<0.001).All(x=>x),"Smart chapter continuity");
-  Check(chapters.Any(x=>Math.Abs(x.Start-3)<0.01)&&chapters.Any(x=>Math.Abs(x.Start-4)<0.01)&&chapters.Any(x=>Math.Abs(x.Start-7)<0.01),"Expected silence/scene boundaries");
+  Check(chapters.Count>=3&&chapters[0].Start==0&&Math.Abs(chapters.Last().End-8)<0.002&&chapters.Zip(chapters.Skip(1),(left,right)=>Math.Abs(left.End-right.Start)<0.001).All(ok=>ok),"Smart chapter continuity");
+  Check(chapters.Any(ch=>Math.Abs(ch.Start-3)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-4)<0.01)&&chapters.Any(ch=>Math.Abs(ch.Start-7)<0.01),"Expected silence/scene boundaries");
   Check(Toolkit.ReadChapters(src).Count==0,"Original chapters modified");
   var merged=SmartEditing.ChapterList(10,3,new[]{1.0,3.0,4.0,6.0,8.0,9.0});
   Check(merged.Count==3&&merged.Last().Start==6&&merged.Last().End==10,"Minimum length / trailing merge");
