@@ -43,6 +43,28 @@ jobs:
           if ($hash -ne '0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a') { throw "Source differs from uploaded ZIP: $hash" }
           "Verified all 73 C# files: $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           $manifest | Set-Content -NoNewline -Encoding utf8 verified-source-manifest.tsv
+      - name: Inventory actual non-AI workflow source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })[0].FullName
+          $src = Join-Path $root 'src'
+          $files = @(Get-ChildItem $src -File -Filter '*.cs' | Sort-Object Name)
+          foreach ($f in $files) {
+            $count = (Get-Content -LiteralPath $f.FullName).Count
+            Write-Output ("SOURCE {0} {1} lines" -f $f.Name,$count)
+          }
+          $pattern = '^\s*(?:public|internal|private|protected)?\s*(?:(?:static|sealed|partial|abstract)\s+)*(?:class|struct|enum)\s+\w*(?:Session|AutoSave|Project|Cache|Distributed|Network|Server|RestApi|ApiServer|Cli|Plugin|Preset|Pipeline)\w*'
+          foreach ($f in $files) {
+            foreach ($hit in @(Select-String -LiteralPath $f.FullName -Pattern $pattern)) {
+              Write-Output ("DECL {0}:{1}: {2}" -f $f.Name,$hit.LineNumber,$hit.Line.Trim())
+            }
+          }
+          foreach ($f in $files | Where-Object { $_.Name -match '(?i)(session|autosave|project|cache|distributed|server|api|cli|plugin|preset|pipeline)' -and $_.Name -notmatch '(?i)(ai|ofx|photoshop|vision|seed)' }) {
+            Write-Output ("MODULE {0}" -f $f.Name)
+            $matches = @(Select-String -LiteralPath $f.FullName -Pattern '^\s*(?:public|internal)\s+.*\(' | Select-Object -First 40)
+            foreach ($hit in $matches) { Write-Output ("METHOD {0}:{1}: {2}" -f $f.Name,$hit.LineNumber,$hit.Line.Trim()) }
+          }
       - name: Upload verification manifest only
         uses: actions/upload-artifact@v4
         with:
