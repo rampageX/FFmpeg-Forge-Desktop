@@ -543,7 +543,7 @@ namespace FFmpegForge
                         owned.Add(script);
                         using(var resource=typeof(Qtgmc).Assembly.GetManifestResourceStream("forge_qtgmc.py"))
                         using(var file=new FileStream(script,FileMode.CreateNew,FileAccess.Write,FileShare.None)){Require(resource!=null,"Missing QTGMC script.");resource.CopyTo(file);}
-                        var driver=new Rtx.DriverPlan{NoHelper=true,DecExe=python,DecName="QTGMC",Expected=p.Duration,
+                        var driver=new Rtx.DriverPlan{NoHelper=true,BinaryY4m=true,DecExe=python,DecName="QTGMC",Expected=p.Duration,
                             DecArgs="-I -u "+Fx.Q(script)+" -strict-local -src "+Fx.Q(AdvancedRecovery.RequireLocalResource(p.Source))+" -mode "+p.Cache.QtgmcMode+" -order "+p.Cache.QtgmcOrder+" -threads 2",
                             DecEnv=new Dictionary<string,string>{{"PYTHONIOENCODING","utf-8"},{"__CWD",Qtgmc.Root}},
                             EncArgs="-hide_banner -nostdin -n -loglevel warning -progress pipe:1 -nostats -thread_queue_size 64 -f yuv4mpegpipe -i - -protocol_whitelist file -f matroska -i "+Fx.Q(p.Source)+" -map 0:v:0 -map 1:a:0? -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a copy -map_chapters -1 "+Fx.Q(p.Cache.Path)};
