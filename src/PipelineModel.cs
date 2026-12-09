@@ -196,8 +196,8 @@ namespace FFmpegForge
                 var l = new List<PType>();
                 Func<string, string, string, Color, string, PType> T = (k, t, c, col, d) => { var x = new PType { Key = k, Title = t, Cat = c, Color = col, Desc = d }; l.Add(x); return x; };
                 // inputs / logic
-                T("source", "Source video", "Input & logic", CIn, "Every file of the run, decoded by FFmpeg. Optional trim.").Inputs = 0;
-                l[l.Count - 1].Add(TParam.Num("start", "Start (s)", 0, 86400, 0, 1, 2)).Add(TParam.Num("dur", "Duration (s, 0 = all)", 0, 86400, 0, 1, 2));
+                T("source", "Source media", "Input & logic", CIn, "Local video or audio. Optional trim. Explicit 1-based audio track selection is for audio-only exports.").Inputs = 0;
+                l[l.Count - 1].Add(TParam.Num("start", "Start (s)", 0, 86400, 0, 1, 2)).Add(TParam.Num("dur", "Duration (s, 0 = all)", 0, 86400, 0, 1, 2)).Add(TParam.Num("atrack", "Audio track (0 = only track)", 0, 16, 0, 1));
                 var cond = T("condition", "Condition", "Input & logic", CLog, "Sends the video to 'yes' or 'no' depending on a property of the incoming video (measured on its file; FFmpeg filters still waiting to run are not counted).");
                 cond.Outputs = new[] { "yes", "no" };
                 cond.Add(TParam.Pick("prop", "Property", 4, Props)).Add(TParam.Pick("op", "Test", 4, Ops)).Add(TParam.Text("value", "Value", "1"));
