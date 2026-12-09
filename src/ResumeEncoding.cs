@@ -82,7 +82,8 @@ namespace FFmpegForge
         }
         static void CheckFrameSideData(string line)
         {
-            foreach(Match m in Regex.Matches(line,@"(?:^|\|)side_data_type=([^|]+)"))
+            // FFprobe compact nesting can prefix fields with side_datum/<name>:.
+            foreach(Match m in Regex.Matches(line,@"(?:^|[|:])side_data_type=([^|]+)"))
             {
                 string type=m.Groups[1].Value.Trim();
                 Need(type=="H.26[45] User Data Unregistered SEI message"||type=="H.264 User Data Unregistered SEI message"||type=="H.265 User Data Unregistered SEI message",

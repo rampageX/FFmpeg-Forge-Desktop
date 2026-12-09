@@ -122,9 +122,14 @@ public static class ResumeSmoke
             hs.VCodec="nvav1";Check(ResumeEncoding.QueueVideoArgs(hj,hs).Contains("-pix_fmt p010le"),"NVENC AV1 HDR bit depth");
         }
         string staticHdr=Path.Combine(dir,"mastering.mkv");
-        Fx.Capture("-f lavfi -i testsrc2=s=160x96:r=25:d=3.4 -vf format=yuv420p10le,setsar=1,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc -c:v libx265 -preset ultrafast -x265-params log-level=error:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400 -pix_fmt yuv420p10le "+Fx.Q(staticHdr));
+        Fx.Capture("-f lavfi -i testsrc2=s=160x96:r=25:d=3.4 -vf format=yuv420p10le,setsar=1,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc -c:v libx265 -preset ultrafast -x265-params log-level=error:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv "+Fx.Q(staticHdr));
         Check(File.Exists(staticHdr)&&new FileInfo(staticHdr).Length>0,"Mastering fixture missing");
-        Reject(()=>ResumeEncoding.Encode(C(),staticHdr,Path.Combine(dir,"mastering-out.mkv"),root,0,1));
+        string metadata=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type -of compact=p=0:nk=0 "+Fx.Q(staticHdr));
+        Check(metadata.IndexOf("Mastering display metadata",StringComparison.OrdinalIgnoreCase)>=0&&metadata.IndexOf("Content light level metadata",StringComparison.OrdinalIgnoreCase)>=0,"Fixture must actually carry both HDR static metadata types");
+        Console.WriteLine("Verified fixture HDR mastering and content light metadata.");
+
+        try{ResumeEncoding.Encode(C(),staticHdr,Path.Combine(dir,"mastering-out.mkv"),root,0,1);throw new Exception("HDR metadata unexpectedly accepted");}
+        catch(InvalidOperationException ex){Check(ex.Message.Contains("side data"),"Wrong rejection reason: "+ex.Message);Console.WriteLine("PASS: "+ex.Message);}
         Check(!File.Exists(Path.Combine(dir,"mastering-out.mkv")),"HDR mastering metadata silently discarded");
         var big=Path.Combine(dir,"120s.mkv");
         Fx.Capture("-f lavfi -i testsrc2=s=64x64:r=25:d=121 -vf setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v ffv1 "+Fx.Q(big));
