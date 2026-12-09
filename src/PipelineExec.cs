@@ -1,5 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
+using System.Threading.Tasks;
+using System.Xml;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -390,7 +394,7 @@ namespace FFmpegForge
                         Require(!(i.AudioOnly||i.ExplicitAudio)||n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab","Audio-only input or explicit audio track cannot use a video/cache processing node.");
                         Require(!i.CopyAllAudio||!new[]{"ffaudio","loudnorm","audiolab","cache","qtgmc","fps","deint"}.Contains(n.Type),"Copy all audio cannot use audio filters, cache, QTGMC or timing changes.");
                         Require(!i.EncodeAllAudio||!new[]{"audiolab","cache","qtgmc","fps","deint","restore"}.Contains(n.Type),"Encode all audio currently excludes Audio Lab, Restoration, cache, QTGMC and timing changes.");
-                        if(i.Deep)Require(n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null"}.Contains(x.Trim()))||n.Type=="scale"&&n.Int("type",0)==0,"10-bit route currently supports native resize, flips, audio filters and logic; other processing is not verified.");
+                        if(i.Deep)Require(n.Type=="ffaudio"||n.Type=="loudnorm"||n.Type=="audiolab"||n.Type=="ffmpeg"&&n.Get("chain").Split(',').All(x=>new[]{"hflip","vflip","null"}.Contains(x.Trim()))||n.Type=="scale"&&n.Int("type",0)==0||n.Type=="denoise"&&n.Int("algo",0)==0||n.Type=="sharpen","10-bit route supports native resize, flips, hqdn3d, CAS, audio filters and logic; nlmeans and other unverified processing are refused.");
                         switch(n.Type) {
                             case "ffmpeg":r.V.Add(CheckedFilter(n.Get("chain"),false));break;
                             case "ffaudio":r.A.Add(CheckedFilter(n.Get("chain"),true));break;
@@ -728,20 +732,79 @@ namespace FFmpegForge
             for(int k=0;k<keys.Length;k++)Require(S(streams[0],keys[k])==expected[k],"10-bit stream "+keys[k]+" mismatch.");
             if(codec!=null)Require(S(streams[0],"codec_name")==codec,"10-bit encoder codec mismatch.");
             var containerHdr=new StaticHdr();ReadStaticHdr(streams[0],containerHdr);
-            // ffprobe's bounded capture refuses oversized results rather than skipping frames.
-            var frameRoot=MiniJson.Parse(Fx.Probe(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data="+fields+" -of json "+Fx.Q(path),120000));
-            var frames=ArrayAt(frameRoot,"frames");
-            Require(frames!=null&&frames.Count>0,"Cannot verify decoded 10-bit frames.");
-            StaticHdr first=null;
-            foreach(var frame in frames){
-                Cancel(cancel);
-                for(int k=0;k<keys.Length;k++)Require(S(frame,keys[k])==expected[k],"Decoded 10-bit frame "+keys[k]+" mismatch.");
-                Require(N(frame,"interlaced_frame")==0,"Interlaced 10-bit frames not yet verified.");
-                var effective=containerHdr.Copy();ReadStaticHdr(frame,effective);
-                if(first==null)first=effective;
-                else Require(first.Same(effective),"Static HDR metadata is missing or changes across decoded frames.");
+            return ScanDeepFrames(probe+"-show_frames -show_entries frame=pix_fmt,color_space,color_primaries,color_transfer,color_range,interlaced_frame:frame_side_data="+fields+" -of xml "+Fx.Q(path),keys,expected,containerHdr,cancel);
+        }
+        static Dictionary<string,object> XmlAttributes(XmlReader r)
+        {
+            var result=new Dictionary<string,object>();
+            if(r.MoveToFirstAttribute()){do{result.Add(r.Name,r.Value);}while(r.MoveToNextAttribute());r.MoveToElement();}
+            return result;
+        }
+        static Dictionary<string,object> ReadDeepFrame(XmlReader reader)
+        {
+            var frame=XmlAttributes(reader);var data=new List<object>();
+            using(var r=reader.ReadSubtree()){
+                Dictionary<string,object> side=null;
+                while(r.Read()){
+                    if(r.NodeType==XmlNodeType.Element&&r.Name=="side_data"){
+                        Require(side==null,"Nested HDR side data.");
+                        side=XmlAttributes(r);data.Add(side);
+                        if(r.IsEmptyElement)side=null;
+                    }else if(r.NodeType==XmlNodeType.Element&&r.Name=="side_datum"){
+                        Require(side!=null,"Unexpected HDR side data field.");
+                        string key=r.GetAttribute("key"),value=r.GetAttribute("value");
+                        Require(!String.IsNullOrEmpty(key)&&value!=null&&!side.ContainsKey(key),"Invalid or duplicate HDR side data field.");
+                        side.Add(key,value);
+                    }else if(r.NodeType==XmlNodeType.EndElement&&r.Name=="side_data")side=null;
+                    else if(r.NodeType==XmlNodeType.Element)Require(r.Name=="frame"||r.Name=="side_data_list","Unexpected decoded frame XML element: "+r.Name);
+                }
             }
-            Cancel(cancel);return first;
+            frame.Add("side_data_list",data);return frame;
+        }
+        static StaticHdr ScanDeepFrames(string args,string[] keys,string[] expected,StaticHdr containerHdr,Func<bool> cancel)
+        {
+            var psi=new ProcessStartInfo(Runner.FFprobe,"-v error "+args){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+            using(var p=Process.Start(psi)){
+                // Drain stderr concurrently; retain only bounded diagnostics.
+                var errors=new StringBuilder();bool reportedError=false;
+                p.ErrorDataReceived+=(sender,ev)=>{if(!String.IsNullOrEmpty(ev.Data)){reportedError=true;if(errors.Length<4096)errors.AppendLine(ev.Data.Substring(0,Math.Min(1024,ev.Data.Length)));}};
+                p.BeginErrorReadLine();
+                var task=Task.Factory.StartNew(()=>{
+                    StaticHdr first=null;long count=0;bool root=false,complete=false;
+                    var settings=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,IgnoreWhitespace=true,CloseInput=false};
+                    using(var r=XmlReader.Create(p.StandardOutput,settings)){
+                        while(r.Read()){
+                            if(r.NodeType==XmlNodeType.Element&&r.Name=="ffprobe"&&r.Depth==0)root=true;
+                            else if(r.NodeType==XmlNodeType.EndElement&&r.Name=="ffprobe"&&r.Depth==0)complete=true;
+                            else if(r.NodeType==XmlNodeType.Element&&r.Name=="frame"&&r.Depth==2){
+                                var frame=ReadDeepFrame(r);
+                                for(int k=0;k<keys.Length;k++)Require(S(frame,keys[k])==expected[k],"Decoded 10-bit frame "+keys[k]+" mismatch.");
+                                Require(N(frame,"interlaced_frame")==0,"Interlaced 10-bit frames not yet verified.");
+                                var effective=containerHdr.Copy();ReadStaticHdr(frame,effective);
+                                if(first==null)first=effective;
+                                else Require(first.Same(effective),"Static HDR metadata is missing or changes across decoded frames.");
+                                count++;
+                            }else if(r.NodeType==XmlNodeType.Element)Require(r.Name=="frames"&&r.Depth==1,"Unexpected decoded frame XML structure.");
+                        }
+                    }
+                    Require(root&&complete&&count>0,"Incomplete decoded 10-bit frame scan.");
+                    return first;
+                });
+                try{
+                    while(!task.IsCompleted){Cancel(cancel);System.Threading.Thread.Sleep(100);}
+                    Cancel(cancel);
+                    if(task.IsFaulted)throw task.Exception.GetBaseException();
+                    while(!p.WaitForExit(200))Cancel(cancel);
+                    p.WaitForExit(); // also wait for asynchronous stderr delivery
+                    Require(p.ExitCode==0&&!reportedError,"10-bit frame probe failed: "+errors.ToString());
+                    return task.Result;
+                }finally{
+                    if(!p.HasExited){try{p.Kill();p.WaitForExit(5000);}catch{}}
+                    // Observe a worker fault after cancellation and ensure the pipe is released.
+                    try{task.Wait(5000);}catch(AggregateException){}
+                }
+            }
         }
         static void VerifyAllAudio(PipelineOutput p,string output,Func<bool> cancel)
         {
