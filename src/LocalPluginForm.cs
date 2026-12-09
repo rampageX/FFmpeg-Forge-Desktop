@@ -17,7 +17,7 @@ namespace FFmpegForge
             BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);
             ClientSize=new Size(Theme.S(1000),Theme.S(540));MinimumSize=new Size(Theme.S(780),Theme.S(400));
             var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),BackColor=Theme.Bg,WrapContents=false};
-            Button(top,"Import plugin.ini…",155,Import);
+            Button(top,"Import INI / ZIP…",155,Import);
             Button(top,"Enable / disable",150,Toggle);
             Button(top,"Create example",145,Example);
             Button(top,"Open folder",110,Open);
@@ -45,7 +45,7 @@ namespace FFmpegForge
             status.Text="Local data-only filter and preset plugins. New plugins are disabled until explicitly enabled. Reopen Toolbox / preset center after changing the library. No executable, script, online repository or arbitrary FFmpeg command is admitted."
                 +(errors.Count==0?"":"\nSkipped: "+String.Join("; ",errors.ToArray()));
         }
-        void Import(){using(var d=new OpenFileDialog{Filter="Plugin manifest (plugin.ini)|plugin.ini",CheckFileExists=true,Multiselect=false})if(d.ShowDialog(this)==DialogResult.OK){LocalPlugins.Install(root,d.FileName);Fill();}}
+        void Import(){using(var d=new OpenFileDialog{Filter="Local plugin (plugin.ini;*.zip)|plugin.ini;*.zip",CheckFileExists=true,Multiselect=false})if(d.ShowDialog(this)==DialogResult.OK){if(Path.GetExtension(d.FileName).Equals(".zip",StringComparison.OrdinalIgnoreCase))LocalPlugins.InstallZip(root,d.FileName);else LocalPlugins.Install(root,d.FileName);Fill();}}
         void Toggle(){
             if(table.SelectedItems.Count!=1)throw new InvalidOperationException("Select a plugin.");
             var p=(LocalPlugin)table.SelectedItems[0].Tag;
