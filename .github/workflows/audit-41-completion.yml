@@ -84,4 +84,22 @@ jobs:
             }
             foreach ($i in $indices) { Write-Output ("INTEGRATION {0}:{1}: {2}" -f $name,$i,$lines[$i-1]) }
           }
+          # Focus on feature registrations and concrete chapter/silence algorithms.
+          foreach ($name in @('ForgeToolkit.cs','ToolboxForm.cs','ProTools.cs','EditorForms.cs','LosslessTools.cs','QuickConvert.cs','Subtitles.cs')) {
+            $lines = @(Get-Content -LiteralPath (Join-Path $up $name))
+            for ($i=0; $i -lt $lines.Count; $i++) {
+              if (($name -eq 'ForgeToolkit.cs' -and $i -ge 237 -and $i -lt 424) -or
+                  $lines[$i] -match '(?i)(new TTool|SmartChapters|CutSilences|LoadSubs|stripAll|Name\s*=\s*"|\.Add\(TParam)') {
+                Write-Output ("LOCAL_AUDIT {0}:{1}: {2}" -f $name,($i+1),$lines[$i])
+              }
+            }
+          }
+          foreach ($f in @(Get-ChildItem -LiteralPath $ours -File -Filter '*.cs')) {
+            $lines=@(Get-Content -LiteralPath $f.FullName)
+            for($i=0;$i -lt $lines.Count;$i++){
+              if($lines[$i] -match '(?i)(new TTool|SmartChapters|CutSilences|LoadSubs|stripAll|Name\s*=\s*"|\.Add\(TParam)'){
+                Write-Output ("LITE_AUDIT {0}:{1}: {2}" -f $f.Name,($i+1),$lines[$i])
+              }
+            }
+          }
           "Source comparison is inventory evidence, not feature parity certification." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
