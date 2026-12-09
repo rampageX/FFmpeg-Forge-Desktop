@@ -40,6 +40,25 @@ public static class ResumeSmoke
         Fx.Capture("-i "+Fx.Q(src)+" -f lavfi -i sine=frequency=440:duration=3.4 -map 0:v -map 1:a -c:v copy -c:a pcm_s16le "+Fx.Q(audio));
         Reject(()=>ResumeEncoding.Encode(C(),audio,Path.Combine(dir,"audio-out.mkv"),root,0,1));
         var job=Fx.Info(src);
+        string multi=Path.Combine(dir,"multi.mkv"),multiOut=Path.Combine(dir,"multi-out.mkv");
+        Fx.Capture("-i "+Fx.Q(src)+" -f lavfi -i sine=frequency=440:sample_rate=48000:duration=3.4 -f lavfi -i sine=frequency=880:sample_rate=48000:duration=3.4 -map 0:v -map 1:a -map 2:a -c:v copy -af asetnsamples=n=960:p=0 -c:a pcm_s16le -metadata:s:a:0 language=eng -metadata:s:a:1 title=Second -disposition:a:0 0 -disposition:a:1 default "+Fx.Q(multi));
+        bool audioCancel=false;var ac=C();ac.Cancel=()=>audioCancel;ac.Progress=p=>{if(p>0)audioCancel=true;};
+        try{ResumeEncoding.Encode(ac,multi,multiOut,root,0,1,true);throw new Exception("Cancel ignored");}catch(OperationCanceledException){}
+        Check(!File.Exists(multiOut),"Partial multi-audio output published");
+        var audioCtx=C();bool audioReuse=false;audioCtx.Log=l=>{Console.WriteLine(l);if(l.Contains("Reused verified segment"))audioReuse=true;};
+        ResumeEncoding.Encode(audioCtx,multi,multiOut,root,0,1,true);
+        Check(audioReuse&&Hash(multi)==Hash(multiOut),"Multi-audio resume video mismatch");
+        for(int i=0;i<2;i++){
+            Func<string,string> audioHash=p=>Fx.Capture("-v error -i "+Fx.Q(p)+" -map 0:a:"+i+" -c:a copy -f hash -hash sha256 -").Trim();
+            Check(audioHash(multi)==audioHash(multiOut),"Audio payload mismatch "+i);
+        }
+        var audioJob=Fx.Info(multi);
+        var audioSettings=new ConvSettings{SmartResume=true,Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="h264"),VCodec="h264"};
+        Reject(()=>ResumeEncoding.QueueVideoArgs(audioJob,audioSettings));
+        audioSettings.ExistingAudio=1;
+        string aq=Path.Combine(dir,"multi-queue.mkv");ResumeEncoding.EncodeQueue(C(),audioJob,audioSettings,aq,root,1);
+        Check(Fx.Info(aq).AudioStreams==2,"Queue dropped audio tracks");
+        Console.WriteLine("PASS: actual two-track audio copy with resume, payload, PTS, stream metadata and dispositions; no implicit audio conversion");
         var cfg=new ConvSettings{SmartResume=true,Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="h264"),VCodec="h264",QualityIdx=0,PresetIdx=0};
         Check(ResumeEncoding.QueueVideoArgs(job,cfg).Contains("-preset ultrafast -crf 17"),"Queue preset/CRF not retained");
         cfg.VBitrate=500;Check(ResumeEncoding.QueueVideoArgs(job,cfg).Contains("-b:v 500k -maxrate 750k -bufsize 1000k"),"Queue bitrate not retained");

@@ -398,7 +398,7 @@ namespace FFmpegForge
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
             AddRow(secVideo,null,chkResumable);
-            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR video-only MKV, CPU x264/FFV1, no additional processing. No live preview; unsupported options fail explicitly. Segmented x264 uses independent GOPs and no B-frames. Global metadata is not retained.");
+            tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit 25/50 CFR MKV, CPU x264/FFV1, optional explicit audio stream copy, no additional processing. No live preview; unsupported options fail explicitly. Segmented x264 uses independent GOPs and no B-frames. Global metadata is not retained.");
             stack.Controls.Add(secVideo);
 
             // Scale (Échelle)

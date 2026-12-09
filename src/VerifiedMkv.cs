@@ -198,6 +198,33 @@ namespace FFmpegForge
             Need(before.Count==audioCount+1&&after.Count==before.Count,"Stream packet inventory changed.");
             for(int i=1;i<=audioCount;i++)Need(before.ContainsKey(i)&&after.ContainsKey(i)&&before[i]==after[i],"Audio packet data or timing changed for track "+i);
         }
+        internal static string AudioDispositionArgs(string input,int count)
+        {
+            var streams=Arr(Probe(input),"streams");
+            Need(streams.Count==count+1,"Unexpected audio stream inventory.");
+            var args=new StringBuilder();
+            for(int i=1;i<=count;i++){
+                Need(S(streams[i],"codec_type")=="audio","Unexpected non-audio stream.");
+                var flags=Obj(Get(streams[i],"disposition")).Where(kv=>Convert.ToString(kv.Value,Fx.IC)=="1").Select(kv=>kv.Key).ToArray();
+                Need(flags.All(x=>Regex.IsMatch(x,@"\A[a-z_]+\z")),"Invalid disposition flag.");
+                args.Append(" -disposition:a:").Append(i-1).Append(' ').Append(flags.Length==0?"0":String.Join("+",flags));
+                // Explicit per-stream mapping keeps user track tags even though global metadata is dropped.
+                args.Append(" -map_metadata:s:a:").Append(i-1).Append(" 1:s:a:").Append(i-1);
+            }
+            return args.ToString();
+        }
+        internal static void VerifyResumeAudioMetadata(string input,string output,int count)
+        {
+            var before=Arr(Probe(input),"streams");var after=Arr(Probe(output),"streams");
+            Need(before.Count==count+1&&after.Count==count+1,"Audio stream inventory changed.");
+            for(int i=1;i<=count;i++){
+                foreach(var k in new[]{"index","codec_type","codec_name","time_base","extradata_hash","sample_rate","channels","channel_layout","sample_fmt","start_time"})
+                    Need(S(before[i],k)==S(after[i],k),"Copied audio stream "+i+" changed: "+k);
+                var a=Obj(Get(before[i],"disposition"));var b=Obj(Get(after[i],"disposition"));
+                Need(a.Count==b.Count&&a.All(v=>b.ContainsKey(v.Key)&&Convert.ToString(v.Value)==Convert.ToString(b[v.Key])),"Copied audio disposition changed: "+i);
+                EqualTags(before[i],after[i],i,new List<Tag>());
+            }
+        }
         static void EqualTags(object before,object after,int index,List<Tag> edits)
         {
             var expected=Tags(before);var actual=Tags(after);

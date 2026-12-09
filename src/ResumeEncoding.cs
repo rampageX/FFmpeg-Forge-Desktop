@@ -79,11 +79,17 @@ namespace FFmpegForge
                 }finally{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}
             }
         }
-        static int Admit(string path,out int fps,Func<bool> cancel)
+        static int Admit(string path,bool copyAudio,out int fps,out int audioCount,Func<bool> cancel)
         {
             Need(Path.GetExtension(path).Equals(".mkv",StringComparison.OrdinalIgnoreCase),"Only MKV sources supported in this stage.");
             var inventory=MiniJson.Parse(Toolkit.Inventory(path));
-            var streams=Items(inventory,"streams");Need(streams.Count==1&&S(streams[0],"codec_type")=="video"&&Items(inventory,"chapters").Count==0,"Requires one video stream, no audio, subtitles, attachments or chapters.");
+            var streams=Items(inventory,"streams");
+            Need(streams.Count>=1&&S(streams[0],"codec_type")=="video"&&streams.Skip(1).All(x=>S(x,"codec_type")=="audio")&&Items(inventory,"chapters").Count==0,"Requires video first, optional audio tracks, no subtitles, attachments, other streams or chapters.");
+            audioCount=streams.Count-1;
+            Need(audioCount<=16&&(audioCount==0||copyAudio),"Select explicit audio stream copy for sources with audio (maximum 16 tracks).");
+            foreach(var audio in streams.Skip(1)){
+                Need(S(audio,"time_base")=="1/1000"&&Fx.D(S(audio,"start_time"))>=0&&Items(audio,"side_data_list").Count==0,"Audio requires nonnegative start, MKV millisecond time base and no stream side data.");
+            }
             var v=streams[0];string rate=S(v,"avg_frame_rate");
             fps=rate=="25/1"?25:rate=="50/1"?50:0;
             Need(fps>0&&S(v,"sample_aspect_ratio")=="1:1","Only square-pixel 25/50 fps sources supported.");
@@ -101,37 +107,42 @@ namespace FFmpegForge
         {
             string input=Path.GetFullPath(source);
             string output=Path.Combine(Path.GetDirectoryName(input),Path.GetFileNameWithoutExtension(input)+" (resumable).mkv");
-            return Encode(c,input,output,Root,c.I("enc"),60);
+            return Encode(c,input,output,Root,c.I("enc"),60,c.B("copyaudio"));
         }
         // Explicit fixed encoder choices; no user-supplied command strings. Smaller segment
         // durations are exposed to the fixture harness, not the production UI.
-        public static string Encode(TCtx c,string input,string output,string root,int encoder,int segmentSeconds)
+        public static string Encode(TCtx c,string input,string output,string root,int encoder,int segmentSeconds,bool copyAudio=false)
         {
             Need(encoder==0||encoder==1,"Unknown resume encoder.");
-            return EncodeCore(c,input,output,root,encoder.ToString(Fx.IC),encoder==0?"-c:v ffv1 -level 3":"-c:v libx264 -preset medium -crf 23",encoder==1,segmentSeconds);
+            return EncodeCore(c,input,output,root,encoder.ToString(Fx.IC),encoder==0?"-c:v ffv1 -level 3":"-c:v libx264 -preset medium -crf 23",encoder==1,segmentSeconds,copyAudio);
         }
         public static string QueueVideoArgs(Job job,ConvSettings s)
         {
             Need(s!=null&&s.Format!=null&&s.Format.Kind==MediaKind.Video&&s.Format.Ext=="mkv"&&!s.Format.Dynamic&&String.IsNullOrEmpty(s.Format.Extra),"Resume requires a standard MKV video output.");
-            Need(job!=null&&job.Probed&&job.HasVideo&&!job.HasAudio&&job.SubtitleStreams==0&&!job.IsHdr&&!job.Is10Bit&&!job.IsInterlaced&&job.PixFmt=="yuv420p"&&job.AutoPilotRepair==null,"Resume currently requires a probed progressive SDR 8-bit video-only source; no AutoPilot override.");
-            Need(!s.Overwrite&&!s.KeepVideo&&s.ExistingAudio==0&&s.ExtraAudio.Count==0&&s.SeqExport==0&&s.CoverMode==0,"Resume does not support overwrite, stream copy, audio-track edits, image sequences or covers.");
+            Need(job!=null&&job.Probed&&job.HasVideo&&job.SubtitleStreams==0&&!job.IsHdr&&!job.Is10Bit&&!job.IsInterlaced&&job.PixFmt=="yuv420p"&&job.AutoPilotRepair==null,"Resume currently requires a probed progressive SDR 8-bit source; no AutoPilot override.");
+            Need(!s.Overwrite&&!s.KeepVideo&&(s.ExistingAudio==0||s.ExistingAudio==1)&&s.ExtraAudio.Count==0&&s.SeqExport==0&&s.CoverMode==0,"Resume does not support overwrite, stream copy, audio-track edits, image sequences or covers.");
             Need(s.TrimStart<=0&&s.TrimEnd<=0&&s.Fps==0&&s.Rotate==0&&s.ResW==0&&s.ResH==0&&s.Deint==0&&s.SdrHdr==0,"Resume does not support trimming, rate/resolution changes, rotation, deinterlacing or HDR conversion yet.");
             Need(!s.ScaleActive&&!s.RtxActive&&!s.DnEnabled&&!s.CaiEnabled&&(s.Seed==null||!s.Seed.Enabled)&&(s.Vision==null||!s.Vision.Enabled),"Resume does not support additional processing engines yet.");
             Need(!RestorationProduction.Active(s)&&!ColorProduction.Active(s)&&!AudioLabProduction.Active(s)&&!LoudnessProduction.Active(s),"Resume does not support studio filters yet.");
             Need(!s.Filters.Any(f=>f.Enabled)&&String.IsNullOrWhiteSpace(s.FilterComplex)&&String.IsNullOrWhiteSpace(s.CustomArgs)&&s.ExtraInputs.Count==0,"Resume does not support custom filters, arguments or additional inputs yet.");
             Need(!s.Normalize&&s.VolumePct==100&&s.SampleRate==0&&String.IsNullOrEmpty(s.ChLayout),"Resume does not support audio processing yet.");
+            Need(!job.HasAudio||QueueCopiesAudio(s),"Resume with audio requires Existing audio: Keep as is, or Audio codec: Stream copy. No automatic audio conversion.");
             string key=s.VCodec=="auto"?s.Format.VCodec:s.VCodec;
             Need(key=="h264"||key=="ffv1","Resume currently supports explicit CPU x264 or FFV1 only. No encoder fallback.");
             Need(job.Width>0&&job.Height>0&&job.Width%2==0&&job.Height%2==0,"Resume requires even source dimensions.");
             Need(s.VBitrate>=0&&s.VBitrate<=1000000,"Invalid video bitrate.");
             return CommandBuilder.VideoArgs(key,s,"mkv");
         }
+        static bool QueueCopiesAudio(ConvSettings s)
+        {
+            return s.ExistingAudio==1||(s.ExistingAudio==0&&s.ACodec=="copy");
+        }
         public static string EncodeQueue(TCtx c,Job job,ConvSettings s,string output,string root,int segmentSeconds=60)
         {
             string args=QueueVideoArgs(job,s);
-            return EncodeCore(c,job.Path,output,root,"queue:"+args,args,args.StartsWith("-c:v libx264 ",StringComparison.Ordinal),segmentSeconds);
+            return EncodeCore(c,job.Path,output,root,"queue:"+args,args,args.StartsWith("-c:v libx264 ",StringComparison.Ordinal),segmentSeconds,QueueCopiesAudio(s));
         }
-        static string EncodeCore(TCtx c,string input,string output,string root,string profile,string videoArgs,bool x264,int segmentSeconds)
+        static string EncodeCore(TCtx c,string input,string output,string root,string profile,string videoArgs,bool x264,int segmentSeconds,bool copyAudio)
         {
             Need(segmentSeconds>=1&&segmentSeconds<=60,"Invalid segment length.");
             input=Path.GetFullPath(input);output=Path.GetFullPath(output);root=Path.GetFullPath(root);
@@ -143,10 +154,10 @@ namespace FFmpegForge
             using(var sourceLock=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 string sourceHash=Hash(sourceLock,c.Cancel);
-                int fps;int total=Admit(input,out fps,c.Cancel);
+                int fps,audioCount;int total=Admit(input,copyAudio,out fps,out audioCount,c.Cancel);
                 Need(total>=2*segmentSeconds*fps,"Source must contain at least two complete segments.");
                 string ff=HashFile(Runner.FFmpeg,c.Cancel),probe=HashFile(Runner.FFprobe,c.Cancel);
-                string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile,segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
+                string identity=String.Join("\n",new[]{"forge-resume-1",input,output,sourceHash,ff,probe,profile+(audioCount>0?"|copyaudio":""),segmentSeconds.ToString(Fx.IC),fps.ToString(Fx.IC),total.ToString(Fx.IC)})+"\n";
                 key=HashText(identity);dir=Path.Combine(root,key);NoLink(dir);
                 string lockPath=Path.Combine(root,key+".lock");Local(lockPath);
                 using(var lease=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
@@ -188,7 +199,17 @@ namespace FFmpegForge
                     final=Path.Combine(Path.GetDirectoryName(output),".forge-resume-"+Guid.NewGuid().ToString("N")+".mkv");
                     try{
                         AtomicText(concat,list.ToString());
-                        Run("-f concat -safe 1 -i "+Fx.Q(concat)+" -map 0:v:0 -c copy -map_metadata -1 -map_chapters -1 "+Fx.Q(final),total/(double)fps,c,p=>{});
+                        string join="-f concat -safe 1 -i "+Fx.Q(concat)+" -map 0:v:0";
+                        if(audioCount>0){
+                            join="-copyts -f concat -safe 1 -i "+Fx.Q(concat)+" -protocol_whitelist file -f matroska -i "+Fx.Q(input)+" -map 0:v:0 -map 1:a "+
+                                VerifiedMkv.AudioDispositionArgs(input,audioCount);
+                        }
+                        Run(join+" -c copy -map_metadata -1 -map_chapters -1 -avoid_negative_ts disabled "+Fx.Q(final),total/(double)fps,c,p=>{});
+                        if(audioCount>0){
+                            VerifiedMkv.VerifyCopiedAudio(input,final,c.Cancel,audioCount);
+                            VerifiedMkv.VerifyResumeAudioMetadata(input,final,audioCount);
+                            c.Log("Verified "+audioCount+" copied audio track(s): compressed packets, timestamps, metadata and dispositions.");
+                        }
                         Need(Frames(final,fps,c.Cancel)==total,"Joined frame count or timestamps mismatch.");
                         // Compare decoded content, in order, without holding entire raw videos.
                         var expected=new List<string>();

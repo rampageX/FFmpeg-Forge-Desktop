@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - resume core
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/ResumeEncoding.cs','src/ResumeStateForm.cs','src/MainForm.cs','src/Engine.cs','src/ToolboxForm.cs','tests/ResumeSmoke.cs','.github/workflows/migrate-41-resume.yml']
+    paths: ['src/ResumeEncoding.cs','src/ResumeStateForm.cs','src/MainForm.cs','src/Engine.cs','src/VerifiedMkv.cs','src/ToolboxForm.cs','tests/ResumeSmoke.cs','.github/workflows/migrate-41-resume.yml']
   workflow_dispatch:
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'FFmpeg fixture missing' }
-          $root = Join-Path $env:RUNNER_TEMP 'Resume (stage54) & 100% tests'
+          $root = Join-Path $env:RUNNER_TEMP 'Resume (stage55) & 100% tests'
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           & $csc /nologo /target:exe /out:dist/ResumeSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\ResumeSmoke.cs')
           if($LASTEXITCODE -ne 0){throw 'Resume smoke compile failed'}
@@ -62,6 +62,6 @@ jobs:
       - name: Upload internal candidate EXE
         uses: actions/upload-artifact@v4
         with:
-          name: forge41-stage54-resume
+          name: forge41-stage55-resume
           path: dist/FFmpegForge.exe
           if-no-files-found: error
