@@ -49,7 +49,7 @@ namespace FFmpegForge
             if(VideoFormats.TryGetValue(ext,out keys)){
                 kind=MediaKind.Video;
                 Arg(key=="auto"||keys.Contains(key),"Unsupported video codec/container pair: "+key+" / "+ext);
-                Need(job.HasVideo&&job.Kind!=MediaKind.Image&&!job.IsInterlaced&&!job.IsHdr&&!job.Is10Bit,"CLI video conversion currently requires progressive SDR 8-bit video; use GUI for other routes.");
+                Need(job.HasVideo&&job.Kind!=MediaKind.Image&&!job.IsInterlaced&&!job.IsHdr&&!job.Is10Bit&&job.PixFmt=="yuv420p"&&job.ColorPrimaries!="bt2020","CLI video conversion currently requires progressive SDR 8-bit video; use GUI for other routes.");
             }else if(AudioFormats.Contains(ext)){
                 kind=MediaKind.Audio;Arg(key=="auto","--vcodec is only valid for video output.");Need(job.HasAudio,"Audio output requires audio.");
             }else if(ImageFormats.Contains(ext)){
@@ -58,6 +58,8 @@ namespace FFmpegForge
             var choices=Formats.All.Where(f=>!f.Dynamic&&f.Kind==kind&&f.Ext==ext).ToArray();
             var fmt=key=="auto"?choices.FirstOrDefault():choices.FirstOrDefault(f=>f.VCodec==key)??choices.FirstOrDefault();
             Arg(fmt!=null,"Output format unavailable.");
+            Need(kind==MediaKind.Image||job.AudioStreams<=1,"CLI conversion currently accepts one audio track; use GUI for multitrack.");
+            Need(kind!=MediaKind.Video||job.SubtitleStreams==0,"CLI video conversion does not yet preserve subtitles; use GUI.");
             string actual=kind==MediaKind.Video?(key=="auto"?fmt.VCodec:key):null;
             if(kind==MediaKind.Video)Arg(keys.Contains(actual),"Unsupported default codec.");
             int quality=o.Int("quality",1,0,4),ak=o.Int("akbps",0,0,1536);
@@ -103,10 +105,12 @@ namespace FFmpegForge
             foreach(var p in plans){
                 Toolkit.CheckCancel(cancel);
                 var row=new Dictionary<string,object>{{"file",p.Job.Path}};
+                bool owned=false;
                 try{
                     LocalDirectory(Path.GetDirectoryName(p.Output));
                     Need(!File.Exists(p.Output)&&!Directory.Exists(p.Output)&&!File.Exists(p.Temp),"Output or staging path already exists.");
                     var source=new FileInfo(LocalFile(p.Job.Path));Need(source.Length==p.Size&&source.LastWriteTimeUtc==p.Write,"Source changed after preflight.");
+                    owned=true;
                     string err;int code=Runner.Run(p.Args,p.Expected,x=>{},l=>{},cancel,out err);
                     Toolkit.CheckCancel(cancel);
                     Need(code==0,"FFmpeg failed ("+code+"): "+err);
@@ -115,7 +119,7 @@ namespace FFmpegForge
                     row["output"]=p.Output;row["status"]="ok";
                 }catch(OperationCanceledException){throw;}
                 catch(Exception ex){rc=3;row["status"]="failed";row["error"]=ex.Message;error.WriteLine(p.Job.Path+": "+ex.Message);}
-                finally{try{if(File.Exists(p.Temp))File.Delete(p.Temp);}catch(Exception ex){error.WriteLine("Staging cleanup failed: "+ex.Message);}}
+                finally{try{if(owned&&File.Exists(p.Temp))File.Delete(p.Temp);}catch(Exception ex){error.WriteLine("Staging cleanup failed: "+ex.Message);}}
                 results.Add(row);
             }
             output.WriteLine(MiniJson.Write(new Dictionary<string,object>{{"tool","convert"},{"results",results}},true));return rc;
