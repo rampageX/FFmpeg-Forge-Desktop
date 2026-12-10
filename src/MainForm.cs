@@ -2532,6 +2532,7 @@ namespace FFmpegForge
             string err;var s=SourceTrim.ForJob(j,j.SettingsFor(Snapshot()),out err);
             if(s!=null)s=AutoPilotProduction.ForJob(j,s,out err);
             if(s==null){Log("Impossible: "+err,Theme.Error);return;}
+            if(s.AutoPilotQtgmc){Log("AutoPilot: local QTGMC double-rate stage, then reviewed restoration/encoding. No single FFmpeg command.",Theme.Text);return;}
             if(s.Format!=null&&s.Format.VCodec=="heic"){string he=LocalHeif.Check(j,s);Log(he==null?"HEIC: one-frame libx265 MP4 encode, followed by verified HEIF item packaging.":he,he==null?Theme.Text:Theme.Error);return;}
             if(s.SmartResume){try{Log("Resume: "+ResumeEncoding.QueueVideoArgs(j,s)+"; independent 60 s segments, verified join; no single FFmpeg command.",Theme.Text);}catch(Exception ex){Log("Impossible: "+ex.Message,Theme.Error);}return;}
             double exp;
@@ -2887,13 +2888,15 @@ namespace FFmpegForge
                                 Runner.Probe(rjob);
                                 rs = s.Clone();
                                 rs.TrimStart = -1; rs.TrimEnd = -1;
-                                if(s.AutoPilotQtgmc)AutoPilotProduction.AfterQtgmc(rs,rjob);
-                                if (rs.Fps <= 0) rs.Fps = Qtgmc.ExactRate(rjob);   // MKV stores 59.94 as 19001/317: keep 60000/1001
-                                double e2; string err2; string exe2, args2; Rtx.DriverPlan plan2;
-                                BuildJobCommand(rjob, rs, outPath, out exe2, out args2, out e2, out err2, out plan2);
-                                exe = exe2; args = args2; expected = e2; plan = plan2; err = err2;
-                                pBase = dShare; pScale = 1 - dShare;
-                                if (args == null) { code = 3; lastErr = err2; }
+                                try{
+                                    if(s.AutoPilotQtgmc)AutoPilotProduction.AfterQtgmc(rs,rjob);
+                                    if (rs.Fps <= 0) rs.Fps = Qtgmc.ExactRate(rjob);   // MKV stores 59.94 as 19001/317: keep 60000/1001
+                                    double e2; string err2; string exe2, args2; Rtx.DriverPlan plan2;
+                                    BuildJobCommand(rjob, rs, outPath, out exe2, out args2, out e2, out err2, out plan2);
+                                    exe = exe2; args = args2; expected = e2; plan = plan2; err = err2;
+                                    pBase = dShare; pScale = 1 - dShare;
+                                    if (args == null) { code = 3; lastErr = err2; }
+                                }catch(Exception ex){code=3;lastErr=ex.Message;}
                             }
                             else if (code == 0) { code = 3; lastErr = "Deinterlacing did not write its result."; }
                         }
