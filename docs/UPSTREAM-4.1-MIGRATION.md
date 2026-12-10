@@ -1,14 +1,13 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P09, [8b868b0f795d](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/8b868b0f795de0aaf1619c6966a6361abcbaca84), [specialized CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48475402347) plus 16 linked regression workflows on the identical application code. Next: P10.
+Branch: `test/upstream-4.1-lite`. Last verified: P10, [364be1f8695d](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/364be1f8695d763e90ffef4c2d09bfba5d079374), [multitrack CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48480979163) at test-only fix `7a111a3200cc`; [plugin CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48479864340) and linked regressions passed. Next: P11.
 
-Completed: P01–P09. Remaining: P10–P14 (5 groups). Groups include review items, not necessarily new implementations.
+Completed: P01–P10. Remaining: P11–P14 (4 groups). Groups include review items, not necessarily new implementations.
 
 ## Remaining checklist
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P10 | Partial | [GUI delta CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48476955417) passed at `796a3367f7e6`; 21/21 push workflows passed at checkpoint. #47 implemented at `bac35a4a3856`, [specialized CI passed](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48479864340); 12/12 associated push regressions passed. Pinned multitrack source [audit passed](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48480122020); ported four exact delivery presets, queue handoff and remaining transition/keyframe/audio fade combinations; pending Windows CI. Physical NVENC acceptance P14. No repeat of closed GUI work. |
 | P11 | Review/port | QuickConvert codec/resolution chooser from pinned QuickConvert.cs; reuse existing format/engine support, no new AI. |
 | P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
