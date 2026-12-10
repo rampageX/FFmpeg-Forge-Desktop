@@ -8,7 +8,7 @@ Completed: P01–P09. Remaining: P10–P14 (5 groups). Groups include review ite
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P10 | Partial | [GUI delta CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48476955417) passed at `796a3367f7e6`; 21/21 push workflows passed at checkpoint. Resume #47 trusted local executable plugins (pinned ProTools.cs:585–708) and compare exact remaining multitrack render/transition actions once; see COVERAGE. No repeat of closed GUI work. |
+| P10 | Partial | [GUI delta CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48476955417) passed at `796a3367f7e6`; 21/21 push workflows passed at checkpoint. #47 local tool implementation pending Windows CI; then remaining multitrack render codec chooser and transition combinations (cross-track, audio fade/keyframe behavior); see COVERAGE. No repeat of closed GUI work. |
 | P11 | Review/port | QuickConvert codec/resolution chooser from pinned QuickConvert.cs; reuse existing format/engine support, no new AI. |
 | P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |

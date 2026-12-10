@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 namespace FFmpegForge
 {
@@ -13,11 +14,12 @@ namespace FFmpegForge
     {
         public string Directory,Name,Category,Description,Author,Version,Type,Chain;
         public bool Enabled;
+        public string Exe,Args,OutExt,ManifestHash;
         public List<TParam> Parameters=new List<TParam>();
         public LocalPreset Preset;
     }
-    // Data-only local plugins. No arbitrary commands, executable discovery,
-    // external filter resources, network paths, script execution or installers.
+    // Data-only filters/presets retain existing admission rules.
+    // Local tool plugins require explicit executable/template trust.
     public static class LocalPlugins
     {
         public static string Root{get{return Path.Combine(AppPaths.Portable?AppPaths.AppDir:AppPaths.DataDir,"Plugins");}}
@@ -51,8 +53,8 @@ namespace FFmpegForge
             return n;
         }
         static bool Choice(string s){return new[]{"PI/8","PI/5","PI/3.5","vintage","none","t","u","t+u","0","1"}.Contains(s);}
-        static TParam Parameter(string value){
-            var a=value.Split('|');Need(a.Length>=4&&Regex.IsMatch(a[0],@"\A[a-z][a-z0-9_]{0,23}\z")&&a[0]!="tofilters","Invalid plugin parameter key.");
+        static TParam Parameter(string value,bool tool=false){
+            var a=value.Split('|');Need(a.Length>=4&&Regex.IsMatch(a[0],@"\A[a-z][a-z0-9_]{0,23}\z")&&!new[]{"tofilters","input","output","plugin","ffmpeg"}.Contains(a[0]),"Invalid plugin parameter key.");
             string label=Text(a[1],100,true);
             if(a[2]=="number"){
                 Need(a.Length==6,"Numeric parameter needs min/max/default.");
@@ -63,27 +65,41 @@ namespace FFmpegForge
             if(a[2]=="choice"){
                 Need(a.Length==5,"Choice parameter needs default index and choices.");
                 var values=a[4].Split(',');int index;
-                Need(values.Length>=1&&values.Length<=16&&values.All(Choice)&&Int32.TryParse(a[3],out index)&&index>=0&&index<values.Length,"Unsafe or invalid plugin choice.");
+                Need(values.Length>=1&&values.Length<=16&&values.All(v=>tool?!String.IsNullOrWhiteSpace(v)&&v.Length<=256&&!v.Any(Char.IsControl):Choice(v))&&Int32.TryParse(a[3],out index)&&index>=0&&index<values.Length,"Unsafe or invalid plugin choice.");
                 return TParam.Pick(a[0],label,Int32.Parse(a[3],CultureInfo.InvariantCulture),values);
             }
             if(a[2]=="bool"){Need(a.Length==4&&(a[3]=="0"||a[3]=="1"),"Invalid bool.");return TParam.Bool(a[0],label,a[3]=="1");}
-            throw new InvalidOperationException("Only numeric, bounded choice and boolean parameters are supported.");
+            if(tool&&a[2]=="text"&&a.Length==4)return TParam.Text(a[0],label,Text(a[3],2048,false));
+            throw new InvalidOperationException("Unsupported plugin parameter.");
         }
         public static LocalPlugin Parse(string text){
             Need(text!=null&&text.Length<=Limit,"Plugin manifest too large.");
-            var fields=new Dictionary<string,string>(StringComparer.Ordinal);var parameters=new List<TParam>();
+            var fields=new Dictionary<string,string>(StringComparer.Ordinal);var rawParameters=new List<string>();
             foreach(var raw in text.Replace("\r","").Split('\n')){
                 string line=raw.Trim();if(line.Length==0||line.StartsWith(";")||line.StartsWith("#"))continue;
                 int i=line.IndexOf('=');Need(i>0,"Invalid plugin manifest line.");
                 string key=line.Substring(0,i).Trim(),value=line.Substring(i+1).Trim();
-                if(key=="param"){Need(parameters.Count<12,"Too many parameters.");parameters.Add(Parameter(value));continue;}
-                Need(new[]{"name","type","category","description","author","version","chain","output_ext"}.Contains(key)&&!fields.ContainsKey(key),"Unknown, duplicate or executable plugin field: "+key);
+                if(key=="param"){Need(rawParameters.Count<12,"Too many parameters.");rawParameters.Add(value);continue;}
+                Need(new[]{"name","type","category","description","author","version","chain","output_ext","exe","args"}.Contains(key)&&!fields.ContainsKey(key),"Unknown, duplicate or executable plugin field: "+key);
                 fields.Add(key,value);
             }
             Func<string,string,string> get=(k,d)=>fields.ContainsKey(k)?fields[k]:d;
+            bool tool=get("type","filter")=="tool";
+            var parameters=rawParameters.Select(v=>Parameter(v,tool)).ToList();
             var p=new LocalPlugin{Name=Text(get("name",""),120,true),Category=Text(get("category","Looks"),80,true),Description=Text(get("description",""),1024,false),Author=Text(get("author",""),120,false),Version=Text(get("version",""),40,false),Type=get("type","filter"),Chain=get("chain",""),Parameters=parameters,Enabled=false};
             Need(parameters.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==parameters.Count,"Duplicate plugin parameter.");
-            Need(p.Type=="filter"||p.Type=="preset","Only local data-only filter and preset plugins are admitted.");
+            Need(p.Type=="filter"||p.Type=="preset"||tool,"Unknown plugin type.");
+            Need(tool||(!fields.ContainsKey("exe")&&!fields.ContainsKey("args")),"Executable fields require type=tool.");
+            if(tool){
+                p.Exe=Text(get("exe","ffmpeg"),1024,true);p.Args=Text(get("args",""),8192,true);p.OutExt=get("output_ext",".mp4");
+                if(!p.OutExt.StartsWith("."))p.OutExt="."+p.OutExt;
+                Need(p.Chain==""&&Regex.IsMatch(p.OutExt,@"\A\.[a-zA-Z0-9]{1,12}\z"),"Invalid tool output or filter chain.");
+                Need(p.Exe=="ffmpeg"||p.Exe=="ffprobe"||(!Path.IsPathRooted(p.Exe)&&p.Exe.IndexOf(':')<0&&Path.GetExtension(p.Exe).Equals(".exe",StringComparison.OrdinalIgnoreCase)&&p.Exe.Split('\\','/').All(x=>x!=""&&x!="."&&x!=".."&&!x.EndsWith(".")&&!x.EndsWith(" "))),"Tool executable must be ffmpeg, ffprobe or an EXE relative to the plugin folder.");
+                Need(!p.Args.Contains("{output}")||p.Args.Contains("{input}"),"An output placeholder requires an input.");
+                var keys=new HashSet<string>(parameters.Select(x=>x.Key).Concat(new[]{"input","output","plugin","ffmpeg"}));
+                Need(Regex.Matches(p.Args,@"\{([a-zA-Z0-9_]+)\}").Cast<Match>().All(m=>keys.Contains(m.Groups[1].Value)),"Unknown tool argument placeholder.");
+                return p;
+            }
             if(p.Type=="filter"){
                 Need(get("output_ext",".mkv")==".mkv","Local filter plugins export MKV; other containers are not yet admitted.");
                 Need(p.Chain.Length>0&&p.Chain.Length<=2048,"Invalid filter chain.");
@@ -101,7 +117,7 @@ namespace FFmpegForge
         }
         public static TCtx Defaults(LocalPlugin p){
             var c=new TCtx();
-            foreach(var prm in p.Parameters)c.V.Add(prm.Key,prm.Kind=="num"?(object)prm.Def:prm.Kind=="choice"?(object)prm.DefI:(object)prm.DefB);
+            foreach(var prm in p.Parameters)c.V.Add(prm.Key,prm.Kind=="num"?(object)prm.Def:prm.Kind=="choice"?(object)prm.DefI:prm.Kind=="text"?(object)prm.DefS:(object)prm.DefB);
             return c;
         }
         static bool Num(string s,double lo,double hi){double n;return Double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out n)&&!Double.IsNaN(n)&&!Double.IsInfinity(n)&&n>=lo&&n<=hi;}
@@ -149,6 +165,7 @@ namespace FFmpegForge
             dir=Folder(dir,false);
             string manifest=ReadText(Path.Combine(dir,"plugin.ini")),preset=Path.Combine(dir,"preset.forgepreset");
             var p=ParsePackage(manifest,File.Exists(preset)?ReadText(preset,262144):null);p.Directory=dir;
+            p.ManifestHash=HashText(manifest);
             string flag=Path.Combine(dir,"enabled");
             p.Enabled=File.Exists(flag)&&ReadText(flag)=="forge-local-plugin-1\n";
             if(p.Type=="preset")p.Preset.Path=Path.Combine(dir,"plugin.ini");
@@ -212,6 +229,7 @@ namespace FFmpegForge
             }
             Need(manifest!=null,"Plugin ZIP missing plugin.ini.");
             var p=ParsePackage(manifest,presetText);
+            Need(p.Type!="tool","ZIP import remains data-only; place reviewed tool folders directly in Plugins.");
             return Publish(root,manifest,p);
         }
         static LocalPlugin ParsePackage(string manifest,string presetText){
@@ -236,6 +254,7 @@ namespace FFmpegForge
             Need(Path.GetFileName(manifest)=="plugin.ini","Select plugin.ini.");
             string text=ReadText(manifest),preset=Path.Combine(Path.GetDirectoryName(manifest),"preset.forgepreset");
             var src=ParsePackage(text,File.Exists(preset)?ReadText(preset,262144):null);
+            Need(src.Type!="tool"||src.Exe=="ffmpeg"||src.Exe=="ffprobe","Place the reviewed tool folder and its EXE directly in Plugins, then refresh.");
             return Publish(root,text,src);
         }
         static LocalPlugin Publish(string root,string manifest,LocalPlugin src){
@@ -302,7 +321,71 @@ namespace FFmpegForge
         static bool SameParameters(LocalPlugin a,LocalPlugin b){
             return a.Parameters.Count==b.Parameters.Count&&a.Parameters.Zip(b.Parameters,(x,y)=>x.Key==y.Key&&x.Kind==y.Kind&&x.Min==y.Min&&x.Max==y.Max&&x.Def==y.Def&&x.DefI==y.DefI&&x.DefB==y.DefB&&(x.Choices??new string[0]).SequenceEqual(y.Choices??new string[0])).All(x=>x);
         }
+        static string HashText(string text){using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-","");}
+        public static string ToolExecutable(LocalPlugin p){
+            Need(p.Type=="tool","Not a tool plugin.");
+            string dir=Folder(p.Directory,false);
+            string exe=p.Exe=="ffmpeg"?Runner.FFmpeg:p.Exe=="ffprobe"?Runner.FFprobe:Path.GetFullPath(Path.Combine(dir,p.Exe));
+            Need(!String.IsNullOrEmpty(exe),"Tool executable not configured.");
+            exe=Path.GetFullPath(exe);
+            if(p.Exe!="ffmpeg"&&p.Exe!="ffprobe")
+                Need(exe.StartsWith(dir+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"Tool executable is outside plugin folder.");
+            Need(Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase),"Expected an executable.");
+            return AdvancedRecovery.RequireLocalResource(exe);
+        }
+        public static string ToolArguments(LocalPlugin p,TCtx c,string input,string output){
+            Need(p.Type=="tool","Not a tool plugin.");
+            var values=new Dictionary<string,string>{{"input",input==null?"":Fx.Q(input)},{"output",output==null?"":Fx.Q(output)},{"plugin",Fx.Q(p.Directory)},{"ffmpeg",Fx.Q(Runner.FFmpeg)}};
+            foreach(var prm in p.Parameters){
+                object raw;Need(c.V.TryGetValue(prm.Key,out raw),"Missing parameter: "+prm.Key);
+                string v;
+                if(prm.Kind=="num"){Need(raw is double,"Invalid numeric parameter.");double n=(double)raw;Need(!Double.IsNaN(n)&&!Double.IsInfinity(n)&&n>=prm.Min&&n<=prm.Max,"Parameter out of range.");v=Fx.F(n);}
+                else if(prm.Kind=="choice"){Need(raw is int&&(int)raw>=0&&(int)raw<prm.Choices.Length,"Invalid choice.");v=Fx.Q(prm.Choices[(int)raw]);}
+                else if(prm.Kind=="text"){Need(raw is string,"Invalid text parameter.");v=Fx.Q(Text((string)raw,2048,false));}
+                else{Need(raw is bool,"Invalid bool.");v=(bool)raw?"1":"0";}
+                values.Add(prm.Key,v);
+            }
+            string args=Regex.Replace(p.Args,@"\{([a-zA-Z0-9_]+)\}",m=>values[m.Groups[1].Value]);
+            Need(args.Length<30000,"Tool arguments exceed Windows command line limit.");
+            return args;
+        }
+        public static string RunTool(LocalPlugin captured,TCtx c,string source){
+            Toolkit.CheckCancel(c.Cancel);
+            var p=Read(captured.Directory);
+            Need(p.Enabled&&p.Type=="tool"&&p.ManifestHash==captured.ManifestHash,"Plugin changed or disabled; reopen Toolbox.");
+            if(p.Args.Contains("{input}"))source=AdvancedRecovery.RequireLocalResource(source);
+            else source=null;
+            string output=source!=null&&p.Args.Contains("{output}")?Fx.OutPath(source,"tool",p.OutExt):null;
+            string exe=ToolExecutable(p),args=ToolArguments(p,c,source,output);
+            // Trust is not a sandbox. Keep trust outside imported plugin directories.
+            using(var file=new FileStream(exe,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var sha=SHA256.Create()){
+                string hash=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
+                string trustDir=Folder(Path.Combine(AppPaths.DataDir,"PluginTrust"),true);
+                string marker=Path.Combine(trustDir,HashText(p.Directory.ToUpperInvariant())+".txt");
+                string trust=hash+"\n"+p.ManifestHash+"\n"+exe+"\n";
+                if(!File.Exists(marker)||ReadText(marker)!=trust){
+                    Need(c.ConfirmLocalTool!=null&&c.ConfirmLocalTool("Run trusted local tool '"+p.Name+"' with your account permissions?\n\n"+exe+"\nSHA-256 "+hash+"\n\n"+args+"\n\nThis is not sandboxed. Trust only reviewed programs and arguments. Changes to the executable or manifest require approval again."),"Local tool was not approved.");
+                    if(File.Exists(marker)){ReadText(marker);File.Delete(marker);}
+                    WriteNew(marker,trust);
+                }
+                Toolkit.CheckCancel(c.Cancel);
+                var latest=Read(p.Directory);
+                Need(latest.Enabled&&latest.ManifestHash==p.ManifestHash&&ToolExecutable(latest)==exe,"Plugin changed before execution.");
+                Need(output==null||(!File.Exists(output)&&!Directory.Exists(output)),"Tool output already exists.");
+                c.Log(Path.GetFileName(exe)+" "+args);
+                string err;int code=Runner.Run(exe,args,0,c.Progress,c.Log,c.Cancel,out err);
+                Toolkit.CheckCancel(c.Cancel);
+                Need(code==0,"Tool failed ("+code+"): "+err);
+                if(output!=null)Need(File.Exists(output),"Tool did not create its expected output.");
+                return output;
+            }
+        }
         public static IEnumerable<TTool> Tools(string root,List<string> errors,bool includeApply=false){
+            foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="tool")){
+                var captured=p;var tool=new TTool{Cat="Plugins · "+p.Category,Name=p.Name,Desc=p.Description+" (trusted local program; not sandboxed).",Input=p.Args.Contains("{input}")?"media":"none",Run=(c,f)=>RunTool(captured,c,f)};
+                tool.P.AddRange(p.Parameters);if(tool.Input=="none")tool.RunAll=c=>RunTool(captured,c,null);yield return tool;
+            }
             foreach(var p in Load(root,errors).Where(x=>x.Enabled&&x.Type=="filter")){
                 var captured=p;var tool=new TTool{Cat="Plugins · "+p.Category,Name=p.Name,Desc=p.Description+" (local SDR MKV to FFV1, copied audio).",Run=(c,f)=>Export(captured,c,f)};
                 tool.P.AddRange(p.Parameters);yield return tool;

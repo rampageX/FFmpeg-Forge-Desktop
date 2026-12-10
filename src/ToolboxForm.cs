@@ -30,6 +30,7 @@ namespace FFmpegForge
         public Action<string> Log = s => { };
         public Action<double> Progress = p => { };
         public Func<bool> Cancel = () => false;
+        public Func<string,bool> ConfirmLocalTool;
         public Action<string> Image = s => { };
         public IToolHost Host;
         public List<string> Outputs = new List<string>();
@@ -234,6 +235,7 @@ namespace FFmpegForge
             string m = t.Missing != null ? t.Missing() : null;
             if (m != null) { Log(m); return; }
             var c = Ctx();
+            c.ConfirmLocalTool=message=>(bool)Invoke(new Func<bool>(()=>MessageBox.Show(this,message,"Trusted local tool",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes));
             if(t.No=="33"&&c.B("editor")){if(!c.B("copies")){Log("Opening the aligned editor requires retained lossless copies.");return;}c.V["timeline"]=true;}
             bool standalone = new[]{"24","25","26","28","29"}.Contains(t.No) || (t.No=="27" && String.IsNullOrWhiteSpace(c.S("script")));
             if (!standalone && (!File.Exists(Runner.FFmpeg) || !File.Exists(Runner.FFprobe))) { Log("FFmpeg was not found (main window > FFmpeg location…)."); return; }

@@ -42,14 +42,14 @@ namespace FFmpegForge
                 if(!p.Enabled)row.ForeColor=Theme.Muted;table.Items.Add(row);
             }
             status.ForeColor=Theme.Muted;
-            status.Text="Local data-only filter and preset plugins. New plugins are disabled until explicitly enabled. Reopen Toolbox / preset center after changing the library. No executable, script, online repository or arbitrary FFmpeg command is admitted."
+            status.Text="Local filters, presets and trusted tool plugins. New plugins are disabled until enabled; execution requires trust approval. ZIP stays data-only. Place reviewed EXE tool folders directly in Plugins. Reopen Toolbox after changes. No online plugin repository."
                 +(errors.Count==0?"":"\nSkipped: "+String.Join("; ",errors.ToArray()));
         }
         void Import(){using(var d=new OpenFileDialog{Filter="Local plugin (plugin.ini;*.zip)|plugin.ini;*.zip",CheckFileExists=true,Multiselect=false})if(d.ShowDialog(this)==DialogResult.OK){if(Path.GetExtension(d.FileName).Equals(".zip",StringComparison.OrdinalIgnoreCase))LocalPlugins.InstallZip(root,d.FileName);else LocalPlugins.Install(root,d.FileName);Fill();}}
         void Toggle(){
             if(table.SelectedItems.Count!=1)throw new InvalidOperationException("Select a plugin.");
             var p=(LocalPlugin)table.SelectedItems[0].Tag;
-            if(!p.Enabled&&MessageBox.Show(this,"Enable "+p.Name+"? Its admitted local filter or preset data will appear in the corresponding tool.","Enable plugin",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            if(!p.Enabled&&MessageBox.Show(this,"Enable "+p.Name+"? Its local data or tool will appear in Toolbox. Executable tools require separate approval before execution.","Enable plugin",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
             LocalPlugins.Enable(root,p,!p.Enabled);Fill();
         }
         void Example(){LocalPlugins.CreateExample(root);Fill();}

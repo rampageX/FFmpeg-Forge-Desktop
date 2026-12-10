@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - multitrack editor
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MultitrackForm.cs','src/PipelineStudio.cs','src/ToolboxForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
+    paths: ['src/MultitrackForm.cs','src/PipelineStudio.cs','src/ToolboxForm.cs','src/LocalPlugins.cs','src/LocalPluginForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
   workflow_dispatch:
 
 permissions:
@@ -154,6 +154,28 @@ jobs:
                   var pvVideo=Raw(pv,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"preview-range.yuv"));
                   var pvAudio=Raw(pv,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"preview-range.pcm"));
                   Check(pvVideo.SequenceEqual(ov.Skip(5*size))&&pvAudio.SequenceEqual(oa.Skip(5*spf*4)),"Range preview differs from full video/audio");
+                  string pluginRoot=Path.Combine(dir,"local plugins");
+                  string pluginDir=Path.Combine(pluginRoot,"tool fixture "+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(pluginDir);
+                  string ini=Path.Combine(pluginDir,"plugin.ini");
+                  File.WriteAllText(ini,"name = Local copy\ntype = tool\nexe = ffmpeg\nargs = -nostdin -n -i {input} -map 0 -c copy {output}\noutput_ext = mkv\n");
+                  var plugin=LocalPlugins.Read(pluginDir);Check(!plugin.Enabled,"New tool enabled by default");
+                  LocalPlugins.Enable(pluginRoot,plugin,true);plugin=LocalPlugins.Read(pluginDir);
+                  var pc=LocalPlugins.Defaults(plugin);
+                  int approvals=0;pc.ConfirmLocalTool=m=>{approvals++;return false;};
+                  Reject(()=>LocalPlugins.RunTool(plugin,pc,red));Check(approvals==1,"First launch without consent");
+                  pc.ConfirmLocalTool=m=>{approvals++;return m.Contains("SHA-256");};
+                  string copied=LocalPlugins.RunTool(plugin,pc,red);Check(File.Exists(copied)&&approvals==2,"Approved tool did not execute");
+                  string copied2=LocalPlugins.RunTool(plugin,pc,red);Check(File.Exists(copied2)&&approvals==2,"Repeated unchanged tool asked again");
+                  File.AppendAllText(ini,"description = Changed\n");Reject(()=>LocalPlugins.RunTool(plugin,pc,red));
+                  plugin=LocalPlugins.Read(pluginDir);pc.ConfirmLocalTool=m=>{approvals++;return false;};Reject(()=>LocalPlugins.RunTool(plugin,pc,red));Check(approvals==3,"Manifest change did not invalidate trust");
+                  Reject(()=>LocalPlugins.Parse("name = Escaping\ntype = tool\nexe = ..\\outside.exe\nargs = -version\n"));
+                  File.Copy(Runner.FFprobe,Path.Combine(pluginDir,"helper.exe"));
+                  File.WriteAllText(ini,"name = Helper\ntype = tool\nexe = helper.exe\nargs = -version\n");
+                  plugin=LocalPlugins.Read(pluginDir);Check(LocalPlugins.ToolExecutable(plugin)==Path.Combine(pluginDir,"helper.exe"),"Local helper resolution");
+                  pc.ConfirmLocalTool=m=>true;LocalPlugins.RunTool(plugin,pc,null);
+                  File.Copy(Runner.FFmpeg,Path.Combine(pluginDir,"helper.exe"),true);
+                  pc.ConfirmLocalTool=m=>false;Reject(()=>LocalPlugins.RunTool(plugin,pc,null));
+                  Console.WriteLine("PASS: local tool admission, disabled default, approval/refusal, unchanged trust, changed manifest and executable, relative EXE boundary, real FFmpeg/ffprobe execution");
                   foreach(string no in new[]{"P","41","42","47","48"})Check(Toolbox.All().Single(x=>x.No==no).Open!=null,"Toolbox entry "+no);
                   Check(Toolbox.All().Single(x=>x.No=="33").P.Any(x=>x.Key=="editor"),"Multicam editor option");
                   using(var studio=new PipelineStudioForm(null)){
