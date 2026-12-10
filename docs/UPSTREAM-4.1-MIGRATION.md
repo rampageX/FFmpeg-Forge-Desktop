@@ -42,6 +42,8 @@ Status: V = implemented and fixture-verified for the documented route; P = imple
 
 ## Actionable next work (not a claim of exhaustive parity)
 
+Second reconciliation pass: Toolbox and QuickConvert entry deltas recorded in COVERAGE.md; independently confirmed all 16 push CI runs on batch 119. All 29 original Lite C# files retained (22 identical Git blobs, seven modified). Added an audit-only, non-scheduled three-way source comparison to existing audit-41-completion.yml at 5e1fe3fa9d251510dd6fa8fee0abc18a12d35d81; its CI evidence is not yet verified. Read its module relations and source delta reports before closing the review gate. No implementation batch or runtime changes; do not resume functional migration solely on the basis of source file counts or prior green CI.
+
 Current audit: [73-file coverage reconciliation](UPSTREAM-4.1-COVERAGE.md). Preliminary mapping complete; exhaustive behavior comparison remains open. G1/G2 are main per-file crop/dedup omissions, G3 is optional post-encode quality metrics (owner decision, default off), G4/G5 require further source comparison. Do not start implementation until review gate is satisfied.
 
 1. Reconcile the pinned upstream 73-file audit, particularly actual local GUI entry points, against current source and this inventory. Prior audit: [48313657778](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48313657778), job 148337165088. For each uncovered item record exact upstream file/entry, existing Lite equivalent or missing behavior, target route and test. Do not open a new batch just to expand a fixture restriction without a documented upstream requirement.
