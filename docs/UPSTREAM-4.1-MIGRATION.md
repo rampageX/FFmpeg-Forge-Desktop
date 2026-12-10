@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P11, [158e4adbe9bc](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/158e4adbe9bc1bcaabca493217daa44744a43295), [QuickConvert/watch CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250322) and [HEIC CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250230) passed. Next: P12.
+Branch: `test/upstream-4.1-lite`. Last verified: P12 partial, `b154ba1588e4`, [main GUI/preview/FPS CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48489071367) and 11 related regressions passed. Next: remaining P12.
 
 Completed: P01–P11. Remaining: P12–P14 (3 groups). Groups include review items, not necessarily new implementations.
 
@@ -8,7 +8,7 @@ Completed: P01–P11. Remaining: P12–P14 (3 groups). Groups include review ite
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P12 | Partial | [Pinned inherited/main GUI audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48486924219). Verified first port at `339932ac1395`: disc case handling, Ctrl+F search, queue ordering/report, mastering HEVC/MLP/MXF formats; [actual conversion/STA CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48488048512) and 11 related regressions including [session recovery](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48487706500) passed. QTGMC installer relocation and upstream cosmetic redesign excluded under standing rules. Remaining named deltas: per-file settings, metadata/timecode/subtitle burn, MKA cover/APE local encoder, live scopes/FPS, local GUI entry points; compare existing equivalents before port. Preserve Lite layout, existing installers and AI files. |
+| P12 | Partial | [Pinned inherited/main GUI audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48486924219). Verified first port at `339932ac1395`: disc case handling, Ctrl+F search, queue ordering/report, mastering HEVC/MLP/MXF formats; [actual conversion/STA CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48488048512) and 11 related regressions including [session recovery](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48487706500) passed. QTGMC installer relocation and upstream cosmetic redesign excluded under standing rules. Live preview four display-RGB scopes and conventional direct FFmpeg encoding FPS verified at `b154ba1588e4` (reused GradeScope; not raw HDR nits). Remaining named deltas: per-file settings, metadata/timecode/subtitle burn, MKA cover/APE local encoder, remaining local GUI entry points and FPS on any other upstream conventional routes not covered by direct FFmpeg progress; compare existing equivalents before port. Preserve Lite layout, existing installers and AI files. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
 | P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance, including physical GPU, large-resolution/32K output and Explorer appearance. No main merge or release without approval. |
 
