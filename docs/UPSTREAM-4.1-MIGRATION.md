@@ -1,17 +1,16 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P10, [364be1f8695d](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/364be1f8695d763e90ffef4c2d09bfba5d079374), [multitrack CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48480979163) at test-only fix `7a111a3200cc`; [plugin CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48479864340) and linked regressions passed. Next: P11.
+Branch: `test/upstream-4.1-lite`. Last verified: P11, [158e4adbe9bc](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/158e4adbe9bc1bcaabca493217daa44744a43295), [QuickConvert/watch CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250322) and [HEIC CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250230) passed. Next: P12.
 
-Completed: P01–P10. Remaining: P11–P14 (4 groups). Groups include review items, not necessarily new implementations.
+Completed: P01–P11. Remaining: P12–P14 (3 groups). Groups include review items, not necessarily new implementations.
 
 ## Remaining checklist
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P11 | Partial | [Pinned QuickConvert/Engine/Huge32K audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48483756180); mastering codec/resolution chooser and PNG32K streaming writer passed [CPU/GUI CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48484775900); [exact family audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48484775887) identified 9 GPU-only presets, now connected to the pinned shared GPU selector; final CI pending. Verify exact supported routes and physical GPU/huge sizes at P14; no AI or new watch configuration. |
-| P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
+| P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats and local UI deltas; reuse the shared GpuEncoders selector already ported in P11; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
-| P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance. No main merge or release without approval. |
+| P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance, including physical GPU, large-resolution/32K output and Explorer appearance. No main merge or release without approval. |
 
 ## Working rules
 

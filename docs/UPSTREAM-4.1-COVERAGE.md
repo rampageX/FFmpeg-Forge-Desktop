@@ -12,7 +12,7 @@ Evidence: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop
 | G2 | MainFormTools.cs:104,121,145–153, Smart Dedup checkbox and mpdecimate/VFR worker | P02 closed: per-source VFR Smart Dedup retains original timestamps and audio sync. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462267303). |
 | G3 | QualityCheck.cs:48–50,55,68,117, output/reference VMAF, PSNR, SSIM | P03 closed: optional post-encode reference metrics, default OFF, explicit unavailable/incompatible routes; successful output retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48463243400). |
 | G4 | Integrations.cs:87,94,108,118,163,203 (MediaInfo, OIIO, RAW, MKVToolNix, ExifTool, VapourSynth) | P07 closed: all six local Toolbox entries, original options and helper scripts, optional local dependencies only; [pinned source](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48471401596), [live Windows smoke](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48472205576). |
-| G5 | QuickConvert.cs and batches 117–118 | Compare exact remaining resolution/codec variants, not a blanket expansion. |
+| G5 | QuickConvert.cs and batches 117–118 | P11 closed: exact mastering families, codec-specific sizes and streaming PNG writer ported; physical GPU/large-size validation in P14. |
 
 ## 2026-12-10 — second reconciliation pass
 
@@ -47,7 +47,7 @@ Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desk
 
 ### QuickConvert delta (G5)
 
-Actual QuickConvert.cs:101–120,144–165,180–192: upstream adds mastering codec families and selectable size tiers. Current LocalWatchFolders.cs:23–58 has 36 explicit quick profiles and LocalQuickShell.cs grouped selectors. Missing or not yet evidenced in QuickConvert (not necessarily in main conversion): 10-bit H.264/HEVC/AV1 mastering, H.266, ProRes 4444 XQ, lossless HEVC 4:2:2/4:4:4, DNxHD, H.263, HuffYUV, MagicYUV, PNG/JPEG sequences, PNG16, codec-dependent resolution selectors (original/720/1080/4K/8K/16K/22K/32K and H.263 CIF family). Main/pipeline equivalents must be reused. Compare conventional scaling choices separately; no new AI upscaling. No blind Cartesian product of codecs, sizes and filters; respect actual encoder and input limits. Do not interpret old UI maximums as a mandate for unsupported hardware/huge test fixtures.
+P11 closed at `158e4adbe9bc`: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48483756180), [exact GPU family audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48484775887), final [QuickConvert/watch CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250322) and [HEIC CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48485250230) passed. Manual mastering chooser adds 19 video/6 image presets, codec-specific size tiers, conventional scalers, fitted/padded geometry, PNG16 and PNG/JPEG sequences; original watch rules and profiles unchanged. Nine upstream GPU-only families use the imported shared selector with no CPU fallback. Actual CI encoded SVT-AV1 10-bit, lossless HEVC 422/444, HuffYUV, MagicYUV, DNxHR HQX/444, H.263 QCIF, 720p HEVC, DNxHD 1080, VVC QP0, PNG16 alpha and image sequences; unavailable H.264 10-bit GPU explicitly refused. Source fixture corrected to tagged Rec.709; existing source/format guardrails retained. Upstream Huge32K row-streaming PNG writer verified on a small fixture only; physical GPU, actual large/32K output and Explorer appearance remain P14 acceptance. No new AI or watch configuration. P12 must reuse the shared GPU selector, not port it again.
 
 ### Still open before resuming
 
@@ -87,11 +87,11 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | ForgeServer.cs | X | New AI/network excluded; inspect mixed conventional features |
 | ForgeToolkit.cs | E | Toolkit*/SmartEditing/CropTools/DuplicateFrames/metadata; 10–14,39–50,111–113,116,119; G4 |
 | Formats.cs | R | Existing modules/Engine/PipelineExec; 80–92 do not prove main-route parity |
-| GpuEncoders.cs | R | Engine/Catalog/Formats/ForgeBenchmark; compare families/probe semantics |
+| GpuEncoders.cs | E | P11 direct shared selector port; P12 reuse for remaining main GUI integration only |
 | Hdr.cs | B | Existing counterparts; compare actual baseline-to-upstream deltas |
 | HdrTools.cs | E | HdrTools/LosslessTools/VerifiedMkv; 1,35–39,99,110,116 |
 | Heif.cs | E | LocalHeif/LocalHardwareMonitor; 101–102 |
-| Huge32K.cs | R | Inspect algorithms and dependencies before scope classification |
+| Huge32K.cs | E | P11 pinned row-streaming PNG writer; small fixture passed, full-size acceptance P14 |
 | HwMonitor.cs | E | LocalHeif/LocalHardwareMonitor; 101–102 |
 | Installers.cs | R | Preserve baseline; audit conventional deltas; no new AI/network |
 | Integrations.cs | E | P07 closed; local helper actions and standalone VapourSynth |
@@ -113,7 +113,7 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | ProTools.cs | E | Benchmark/resume/cache/recovery/presets/plugins/timeline; 51–76,93,95 |
 | Qtgmc.cs | B | Existing counterparts; compare actual baseline-to-upstream deltas |
 | QualityCheck.cs | G | G3 closed (P03); QualityCheck integrated |
-| QuickConvert.cs | E | LocalWatchFolders/LocalQuickShell; 94–96,98,114–115,117–118 |
+| QuickConvert.cs | E | LocalWatchFolders/LocalQuickShell; 94–96,98,114–115,117–118; P11 mastering chooser |
 | RazorNext.cs | R | Preserve baseline; audit conventional deltas; no new AI/network |
 | Restoration.cs | E | Restoration/RestorationProduction; 2,5,15,24–25 |
 | RestorationStudioForm.cs | E | Restoration/RestorationProduction; 2,5,15,24–25 |
