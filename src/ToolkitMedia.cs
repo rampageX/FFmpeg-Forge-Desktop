@@ -37,14 +37,14 @@ namespace FFmpegForge
             int code=c.Ff(args,duration,out error);
             Toolkit.CheckCancel(c.Cancel);Need(code==0,"FFmpeg failed: "+error);
         }
-        internal static string Output(TCtx c,string output,Action<string> action)
+        internal static string Output(TCtx c,string output,Action<string> action,bool overwrite=false)
         {
-            Need(!File.Exists(output)&&!Directory.Exists(output),"Output exists: "+output);
+            Need(!Directory.Exists(output)&&(overwrite||!File.Exists(output)),"Output exists: "+output);
             string tmp=Path.Combine(Path.GetDirectoryName(output),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(output));
             try{
                 Toolkit.CheckCancel(c.Cancel);action(tmp);
                 Toolkit.CheckCancel(c.Cancel);Need(File.Exists(tmp)&&new FileInfo(tmp).Length>0,"No output produced.");
-                File.Move(tmp,output);return output;
+                if(overwrite&&File.Exists(output)){AdvancedRecovery.RequireLocalResource(output);File.Replace(tmp,output,null);}else File.Move(tmp,output);return output;
             }finally{try{File.Delete(tmp);}catch{}}
         }
         // Independent FFmpeg-only branch of upstream VisionAi.Reframe (4.1).
@@ -261,15 +261,42 @@ namespace FFmpegForge
                 return c.Outputs.Last();
             }finally{try{if(Directory.Exists(tmp))Directory.Delete(tmp,true);}catch{}}
         }
+        static string Timecode(string path)
+        {
+            var root=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -select_streams v:0 -show_entries stream_tags=timecode:format_tags=timecode -of json "+Fx.Q(path))) as Dictionary<string,object>;
+            if(root==null)return null;
+            var containers=new List<object>();
+            object value;if(root.TryGetValue("streams",out value)&&value is List<object>)containers.AddRange((List<object>)value);
+            if(root.TryGetValue("format",out value))containers.Add(value);
+            foreach(var item in containers){
+                var d=item as Dictionary<string,object>;
+                if(d!=null&&d.TryGetValue("tags",out value)){
+                    string tc=MiniJson.Str(value,"timecode");
+                    if(!String.IsNullOrEmpty(tc)){
+                        Need(System.Text.RegularExpressions.Regex.IsMatch(tc,@"\A[0-9]{2}:[0-9]{2}:[0-9]{2}[:;][0-9]{2}\z"),"Unsupported source timecode.");
+                        return tc;
+                    }
+                }
+            }
+            return null;
+        }
         public static string Proxy(TCtx c,string path)
         {
+            path=AdvancedRecovery.RequireLocalResource(Path.GetFullPath(path));
             var j=Input(path);int kind=c.I("kind"),hi=c.I("h");
             Need(kind>=0&&kind<4&&hi>=0&&hi<4,"Invalid proxy preset.");
             int h=new[]{360,540,720,1080}[hi];
             string dir=Path.Combine(Path.GetDirectoryName(path),"Proxy");Directory.CreateDirectory(dir);
             string output=Path.Combine(dir,Path.GetFileNameWithoutExtension(path)+(kind==2?".mp4":".mov"));
             string vf="scale=-2:"+h+":flags=bicubic,setsar=1";
-            // Preserve upstream codec presets; burn-in and source timecode are deferred.
+            string tc=Timecode(path);
+            if(c.B("tc")){
+                Need(j.FpsNum>0&&j.FpsDen>0,"Known frame rate required for timecode.");
+                string font=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts),"arial.ttf");
+                Need(File.Exists(font),"Arial font not found for timecode.");
+                vf+=",drawtext=fontfile='"+Fx.FilterPath(font)+"':timecode='00\\:00\\:00\\:00':rate="+j.FpsNum+"/"+j.FpsDen+":x=(w-tw)/2:y=h-th-10:fontsize=h/22:fontcolor=white:box=1:boxcolor=black@0.5";
+            }
+            // Existing codec presets, upstream zero-based burn-in and source timecode metadata.
             string enc=new[]{
                 "-c:v prores_ks -profile:v 0 -pix_fmt yuv422p10le -c:a pcm_s16le",
                 "-c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s16le",
@@ -277,9 +304,10 @@ namespace FFmpegForge
                 "-c:v mjpeg -q:v 5 -pix_fmt yuvj422p -c:a pcm_s16le"
             }[kind];
             return Output(c,output,tmp=>{
-                Run(c,"-i "+Fx.Q(path)+" -map 0:v:0 -map 0:a? -sn -dn -vf "+Fx.Q(vf)+" "+enc+" -map_metadata 0 -map_chapters -1 "+Fx.Q(tmp),j.Duration);
+                Run(c,"-protocol_whitelist file -i "+Fx.Q(path)+" -map 0:v:0 -map 0:a? -sn -dn -vf "+Fx.Q(vf)+" "+enc+" -map_metadata 0 -map_chapters -1 "+(tc==null?"":"-timecode "+Fx.Q(tc)+" ")+Fx.Q(tmp),j.Duration);
                 var o=Fx.Info(tmp);Need(o.Probed&&o.HasVideo&&o.Height==h&&o.AudioStreams==j.AudioStreams,"Proxy stream or size mismatch.");
-            });
+                if(tc!=null)Need(Timecode(tmp)==tc,"Proxy timecode metadata mismatch.");
+            },c.B("over"));
         }
     }
 }
