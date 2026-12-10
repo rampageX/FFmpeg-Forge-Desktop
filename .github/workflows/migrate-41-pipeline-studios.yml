@@ -134,7 +134,14 @@ jobs:
                   scaleBad.Link(sb0,sb1);scaleBad.Link(sb1,sb2);Output(scaleBad,sb2," (bad scale)");
                   Reject(()=>Plan(scaleBad,input,dir),"factor scale after geometry change");
                   sb1.Bypass=true;sb2.P["type"]="1";
-                  Reject(()=>Plan(scaleBad,input,dir),"unverified Vulkan route");
+                  if(!Scaling.HasLibplacebo)Reject(()=>Plan(scaleBad,input,dir),"missing libplacebo");
+                  else {
+                      var gpuPlans=Plan(scaleBad,input,dir);
+                      Check(gpuPlans.Count==1&&gpuPlans[0].Arguments.Contains("-init_hw_device vulkan=vk")&&gpuPlans[0].Arguments.Contains("libplacebo=")&&gpuPlans[0].Arguments.Contains("custom_shader_path="),"Vulkan scaler command");
+                      string ge;int gc=Fx.Run("-init_hw_device vulkan=vk -filter_hw_device vk -f lavfi -i testsrc2=size=160x96:rate=25 -frames:v 2 -vf libplacebo=w=320:h=192 -an -f null -",1,null,null,()=>false,out ge);
+                      if(gc==0){PipelineExec.Execute(gpuPlans,null,Console.WriteLine,()=>false);var gi=Fx.Info(gpuPlans[0].Destination);Check(gi.Width==640&&gi.Height==480,"FSR Vulkan output size");Console.WriteLine("PASS: actual FSR Vulkan pipeline on runner device");}
+                      else{Reject(()=>PipelineExec.Execute(gpuPlans,null,Console.WriteLine,()=>false),"unavailable Vulkan device");Check(!File.Exists(gpuPlans[0].Destination),"Failed Vulkan output leaked");Console.WriteLine("VULKAN_UNAVAILABLE: explicit error and cleanup, physical GPU acceptance pending");}
+                  }
                   Console.WriteLine("PASS: nine conventional CPU scalers, actual size/pixel format/audio/duration, geometry and GPU gates");
                   var motion=new Pipeline();var ms=motion.Add("source",0,0);
                   var mn=motion.Add("fps",0,0,"fps","50","mode","1");motion.Link(ms,mn);

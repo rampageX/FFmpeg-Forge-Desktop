@@ -223,11 +223,11 @@ namespace FFmpegForge
         sealed class Route
         {
             public List<string> V=new List<string>(), A=new List<string>();
-            public bool Deinterlaced, TimingChanged, GeometryChanged, ToneMapped;
+            public bool Deinterlaced, TimingChanged, GeometryChanged, ToneMapped, Vulkan;
             public string ManagedSdr;
             public int MotionRate,MotionFrames;
             public PipelineCache Cache;
-            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,ToneMapped=ToneMapped,ManagedSdr=ManagedSdr,MotionRate=MotionRate,MotionFrames=MotionFrames,Cache=Cache}; }
+            public Route Copy() { return new Route {V=new List<string>(V),A=new List<string>(A),Deinterlaced=Deinterlaced,TimingChanged=TimingChanged,GeometryChanged=GeometryChanged,ToneMapped=ToneMapped,Vulkan=Vulkan,ManagedSdr=ManagedSdr,MotionRate=MotionRate,MotionFrames=MotionFrames,Cache=Cache}; }
         }
         sealed class Evaluator
         {
@@ -355,7 +355,7 @@ namespace FFmpegForge
                     "Cache requires full source duration, no preceding frame-rate changes, deinterlacing or audio filters.");
                 Require(i.Channels==0||i.AudioTimeBase=="1/1000","Cache requires a millisecond audio time base.");
                 var path=Path.Combine(CacheStore.TempDir("pipeline-cache"),".forge-cache-"+Guid.NewGuid().ToString("N")+".mkv");
-                string args="-protocol_whitelist file -f matroska -i "+Fx.Q(i.Path)+" -map 0:v:0 -map 0:a:0? -sn -dn";
+                string args=(r.Vulkan?Scaling.VulkanArgs:"")+"-protocol_whitelist file -f matroska -i "+Fx.Q(i.Path)+" -map 0:v:0 -map 0:a:0? -sn -dn";
                 if(r.V.Count>0)args+=" -vf "+Fx.Q(string.Join(",",r.V.ToArray()));
                 args+=" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a copy -map_metadata 0 -map_chapters -1";
                 bool persistent=n.Bool("reuse",false);
@@ -368,7 +368,7 @@ namespace FFmpegForge
                     AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);
                 }
                 r.Cache=new PipelineCache {Path=path,Arguments=args,NodeId=n.Id,Persistent=persistent};
-                r.V.Clear();r.A.Clear();
+                r.V.Clear();r.A.Clear();r.Vulkan=false;
             }
             void QtgmcStage(Route r,PNode n)
             {
@@ -412,9 +412,9 @@ namespace FFmpegForge
                     ScriptKind=n.Type,ScriptCode=code,ScriptParams=parameters,ScriptPython=runtime,ScriptFolder=n.Get("folder"),ScriptLoader=n.Int("loader",0),ScriptRate=(int)i.Fps,ScriptFrames=count,ScriptWidth=i.W,ScriptHeight=i.H};
                 r.MotionRate=(int)i.Fps;r.MotionFrames=count;
             }
-            void Motion(Route r,PNode n)
+            void Motion(Route r,PNode n){Motion(r,n.Num("fps",60));}
+            void Motion(Route r,double target)
             {
-                double target=n.Num("fps",60);
                 Require(r.V.Count==0&&r.Cache==null&&!r.TimingChanged&&i.Field=="progressive"&&i.Sar=="1:1"&&i.W>=32&&i.H>=32&&i.W<=1920&&i.H<=1080&&i.W%2==0&&i.H%2==0,
                     "Motion interpolation currently requires progressive square-pixel video up to 1080p, before other video filters or cache.");
                 Require(i.Demuxer=="matroska"&&i.TimeBase=="1/1000"&&(i.Fps==25||i.Fps==50)&&i.Range=="tv"&&i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709",
@@ -466,7 +466,7 @@ namespace FFmpegForge
                                     r.V.Add("scale=-2:"+h+":flags=lanczos");
                                 }else{
                                     var scaler=Scaling.Types[type-1];
-                                    Require(!scaler.GpuOnly,"GPU scaler requires a separately verified Vulkan route.");
+                                    if(scaler.GpuOnly)Require(Scaling.HasLibplacebo,"Selected GPU scaler requires FFmpeg libplacebo/Vulkan; no CPU fallback.");
                                     Require(!r.GeometryChanged&&i.Sar=="1:1"&&i.W%2==0&&i.H%2==0&&(i.Field=="progressive"||r.Deinterlaced),
                                         "Factor scaling requires square pixels, even dimensions and no preceding resize/crop.");
                                     Require(i.Matrix=="bt709"&&i.Primaries=="bt709"&&i.Transfer=="bt709"&&i.Range=="tv","Factor scaling requires explicitly tagged limited-range Rec.709.");
@@ -477,10 +477,12 @@ namespace FFmpegForge
                                         double f=Math.Max(2,Math.Min(4,Math.Ceiling(factor-1e-6)));
                                         Require(i.W*f*i.H*f<=33554432,"Pixel-art intermediate exceeds the bounded CPU route.");
                                     }
-                                    var ss=new ConvSettings{ScaleEnabled=true,ScaleType=scaler.Key,ScaleFactor=factor,ScaleSharpness=50,ScaleOptimized=false,ScaleFidelity=false,ScaleFullChroma=false};
+                                    if(scaler.Key=="fsr3")Motion(r,i.Fps*2); // reuse exact-timeline conventional interpolation before the same temporal shader
+                                    var ss=new ConvSettings{ScaleEnabled=true,ScaleType=scaler.Key=="fsr3"?"fsr2":scaler.Key,ScaleFactor=factor,ScaleSharpness=50,ScaleOptimized=false,ScaleFidelity=false,ScaleFullChroma=false};
                                     bool gpu;string scaleError;
                                     var vf=Scaling.Filter(ss,new Job{Width=i.W,Height=i.H},false,out gpu,out scaleError);
-                                    Require(!gpu&&!String.IsNullOrEmpty(vf)&&scaleError==null,scaleError??"CPU scale chain unavailable.");
+                                    Require(gpu==scaler.GpuOnly&&!String.IsNullOrEmpty(vf)&&scaleError==null,scaleError??"Selected scale chain unavailable.");
+                                    r.Vulkan|=gpu;
                                     r.V.Add(vf+",format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                                 }
                                 r.GeometryChanged=true;break;
@@ -551,7 +553,7 @@ namespace FFmpegForge
             Require(!p.Nodes.Any(n=>n.Bypass&&(n.Type=="source"||n.Type=="condition"||n.Type=="join"||n.Type=="output")),"Source, logic and output nodes cannot be bypassed.");
             foreach(var n in p.Nodes) {
                 if(n.Type=="ffmpeg"||n.Type=="ffaudio")CheckedFilter(n.Get("chain"),n.Type=="ffaudio");
-                if(n.Type=="scale"&&n.Int("type",0)>0&&!n.Bypass)Require(!Scaling.Types[n.Int("type",0)-1].GpuOnly,"GPU scaler requires a separately verified Vulkan route.");
+                if(n.Type=="scale"&&n.Int("type",0)>0&&!n.Bypass&&Scaling.Types[n.Int("type",0)-1].GpuOnly)Require(Scaling.HasLibplacebo,"Selected GPU scaler requires FFmpeg libplacebo/Vulkan; no CPU fallback.");
 
             }
             var outputs=p.Nodes.Where(n=>n.Type=="output").ToList();
@@ -641,7 +643,7 @@ namespace FFmpegForge
                     string target=Path.GetFullPath(Path.Combine(destination,Path.GetFileNameWithoutExtension(path)+n.Get("suffix")+"."+fmt.Ext));
                     Require(occupied.Add(target)&&!File.Exists(target)&&!Directory.Exists(target),"Output exists or conflicts with another source/output: "+target);
                     var settings=new ConvSettings {QualityIdx=n.Int("quality",1)};
-                    string args="-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+(allTracks?"":" -ss "+J(start)+" -t "+J(dur))+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
+                    string args=(r.Vulkan?Scaling.VulkanArgs:"")+"-protocol_whitelist file -f "+(r.Cache==null?i.Demuxer:"matroska")+(allTracks?"":" -ss "+J(start)+" -t "+J(dur))+" -i "+Fx.Q(r.Cache==null?path:r.Cache.Path)+
                         (audioOnly?" -map 0:a:"+i.AudioIndex+" -vn -sn -dn":allTracks?" -map 0:v:0 -map 0:a -sn -dn":" -map 0:v:0 -map 0:a:0? -sn -dn");
                     string outPrim=r.ManagedSdr!=null?(r.ManagedSdr=="2020sdr"?"bt2020":"bt709"):r.ToneMapped?"bt709":i.Primaries;
                     string outMatrix=r.ManagedSdr!=null?(r.ManagedSdr=="2020sdr"?"bt2020nc":"bt709"):r.ToneMapped?"bt709":i.Matrix;
