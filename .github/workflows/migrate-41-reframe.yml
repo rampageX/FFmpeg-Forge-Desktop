@@ -1,0 +1,47 @@
+name: Forge Lite 4.1 migration - Conventional reframing and chroma key
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/ChromaKeyForm.cs','src/ConventionalReframe.cs','tests/ConventionalReframeSmoke.cs','.github/workflows/migrate-41-reframe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-reframe
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Inspect exact upstream implementations and dependencies
+        shell: pwsh
+        run: |
+          $source = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ToolboxForm.cs | Where-Object { $_.Directory.Name -eq 'src' })
+          if ($source.Count -ne 1) { throw 'Expected exactly one upstream source tree' }
+          $root=$source[0].Directory.FullName
+          foreach($entry in @(@{Name='ToolboxForm.cs';Start=425;End=476},@{Name='EditorForms.cs';Start=1;End=440},@{Name='VisionAi.cs';Start=1;End=197})){
+            $lines=@(Get-Content -LiteralPath (Join-Path $root $entry.Name))
+            for($i=$entry.Start-1;$i -lt [Math]::Min($entry.End,$lines.Count);$i++){Write-Output ("PORT {0}:{1}: {2}" -f $entry.Name,($i+1),$lines[$i])}
+          }
+          Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter '*.py' | ForEach-Object { Write-Output ("PYFILE "+$_.FullName); if($_.Name -match 'vision|track'){Select-String -LiteralPath $_.FullName -Pattern 'import |def .*track|def .*blur|CascadeClassifier|CSRT|RetinaFace|torchvision|def main' | ForEach-Object {Write-Output $_.ToString()}} }
