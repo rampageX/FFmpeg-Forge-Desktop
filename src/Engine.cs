@@ -36,6 +36,8 @@ namespace FFmpegForge
         public bool IsInterlaced { get { return FieldOrder == "tt" || FieldOrder == "bb" || FieldOrder == "tb" || FieldOrder == "bt"; } }
         public long VideoBitrate, AudioBitrate, TotalBitrate;
         public int AudioStreams, SubtitleStreams;
+        public string Timecode;
+        public readonly List<string> SubtitleCodecs = new List<string>();
         public bool IsHdr { get { return ColorTransfer == "smpte2084" || ColorTransfer == "arib-std-b67"; } }
         public bool Is10Bit { get { return PixFmt != null && (PixFmt.Contains("10") || PixFmt.Contains("12") || PixFmt.Contains("16")); } }
         public ConvSettings OwnSettings; // explicitly locked for this queue session
@@ -88,6 +90,10 @@ namespace FFmpegForge
         public double Fps;            // 0 = original
         public int Rotate;            // 0 none, 1 90°, 2 180°, 3 270°, 4 h-mirror, 5 v-mirror
         public bool KeepSubs;
+        public int BurnSubs = -1; // 0..3 source text tracks; 999 external
+        public string BurnSubsFile;
+        public int TimecodeMode; // 0 keep, 1 set, 2 remove
+        public string StartTimecode, MetaTitle, MetaAuthor, MetaCopyright, MetaComment;
         public double StillDuration = 5;
         // audio
         public string ACodec = "auto";
@@ -167,6 +173,74 @@ namespace FFmpegForge
         public string UserAudioChain() { return string.Join(",", Filters.Where(f => f.Enabled && f.Kind == 'A').Select(f => f.Expr.Trim()).Where(e => e.Length > 0).ToArray()); }
     }
 
+    public static class MainOutputOptions
+    {
+        static bool TcFormat(string ext){return ext=="mov"||ext=="mp4"||ext=="m4v"||ext=="mxf"||ext=="mkv";}
+        static bool TcValid(string tc){return System.Text.RegularExpressions.Regex.IsMatch(tc??"",@"^\d{2}:[0-5]\d:[0-5]\d[:;]\d{2}$");}
+        public static bool Explicit(ConvSettings s){return s.BurnSubs>=0||s.TimecodeMode!=0||new[]{s.MetaTitle,s.MetaAuthor,s.MetaCopyright,s.MetaComment}.Any(v=>!String.IsNullOrWhiteSpace(v));}
+        public static string Check(Job j,ConvSettings s)
+        {
+            if(!Explicit(s))return null;
+            var f=s.Format;
+            if(f==null)return "Choose an output format.";
+            string ak=s.ACodec=="auto"?f.ACodec:s.ACodec;
+            if(s.SmartResume||s.SeqExport>0||f.VCodec=="heic"||DsdEngine.IsDsd(ak)||AudioTracks.Active(s)||s.Deint>0||s.RtxActive||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled))
+                return "Metadata, timecode and subtitle burn require the direct FFmpeg route.";
+            if(s.TimecodeMode!=0){
+                if(f.Kind!=MediaKind.Video||!TcFormat(f.Ext))return "Timecode requires MOV, MP4, M4V, MXF or MKV video output.";
+                if(s.TimecodeMode==1&&!TcValid(s.StartTimecode))return "Invalid start timecode; use HH:MM:SS:FF or HH:MM:SS;FF.";
+                if(s.TimecodeMode==2&&f.Ext=="mxf")return "MXF requires timecode; removal is not supported.";
+            }
+            if(s.BurnSubs>=0){
+                string vk=s.VCodec=="auto"?f.VCodec:s.VCodec;
+                if(f.Kind!=MediaKind.Video||j.Kind!=MediaKind.Video||!j.HasVideo||vk=="copy"||vk=="gif"||vk=="apng"||vk=="webpanim"||!String.IsNullOrWhiteSpace(s.FilterComplex))
+                    return "Subtitle burn requires ordinary video re-encoding, without a custom filter graph.";
+                if(s.TrimStart>0||s.TrimEnd>0||j.TimelineTrim!=null)return "Subtitle burn with source trim is not yet validated; trim separately.";
+                if(s.BurnSubs==999){
+                    string path=s.BurnSubsFile;
+                    if(String.IsNullOrWhiteSpace(path)||!Path.IsPathRooted(path)||!File.Exists(path)||!new[]{".srt",".ass",".ssa",".vtt"}.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                        return "Choose an existing local SRT, ASS, SSA or VTT subtitle file.";
+                }else if(s.BurnSubs>=j.SubtitleCodecs.Count||!new[]{"subrip","ass","ssa","webvtt","mov_text","text"}.Contains(j.SubtitleCodecs[s.BurnSubs]))
+                    return "Selected subtitle track is missing or not a supported text subtitle.";
+            }
+            return null;
+        }
+        public static string BurnFilter(Job j,ConvSettings s)
+        {
+            if(s.BurnSubs<0)return null;
+            return "subtitles=filename="+FilterCatalog.EscapeValue(s.BurnSubs==999?s.BurnSubsFile:j.Path)+(s.BurnSubs==999?"":":si="+s.BurnSubs);
+        }
+        // Quote one Windows process argument, including trailing backslashes and literal quotes.
+        static string Arg(string value)
+        {
+            var b=new StringBuilder("\"");int slashes=0;
+            foreach(char c in value){
+                if(c=='\\'){slashes++;continue;}
+                if(c=='"')b.Append('\\',slashes*2+1);else b.Append('\\',slashes);
+                b.Append(c);slashes=0;
+            }
+            b.Append('\\',slashes*2).Append('"');return b.ToString();
+        }
+        public static string Args(Job j,ConvSettings s)
+        {
+            var f=s.Format;var a=new List<string>();
+            bool mov=f.Ext=="mov"||f.Ext=="mp4"||f.Ext=="m4v";
+            if(f.Kind==MediaKind.Video&&TcFormat(f.Ext)){
+                string tc=s.TimecodeMode==1?s.StartTimecode:j.Timecode;
+                if(s.TimecodeMode==2){if(mov)a.Add("-write_tmcd 0");a.Add("-metadata timecode= -metadata:s:v:0 timecode=");}
+                else if(TcValid(tc)){
+                    if(f.Ext=="mkv")a.Add("-metadata "+Arg("timecode="+tc));
+                    else a.Add("-timecode "+Arg(tc));
+                }
+            }
+            var keys=new[]{"title",f.Kind==MediaKind.Audio?"artist":"author","copyright","comment"};
+            var values=new[]{s.MetaTitle,s.MetaAuthor,s.MetaCopyright,s.MetaComment};
+            if(mov&&values.Any(v=>!String.IsNullOrWhiteSpace(v)))a.Add("-movflags +use_metadata_tags");
+            for(int i=0;i<keys.Length;i++)if(!String.IsNullOrWhiteSpace(values[i]))a.Add("-metadata "+Arg(keys[i]+"="+values[i].Trim()));
+            return String.Join(" ",a.ToArray());
+        }
+    }
+
     public static class CommandBuilder
     {
         static readonly string[] X264Presets = { "ultrafast", "veryfast", "fast", "medium", "slow", "veryslow" };
@@ -189,6 +263,7 @@ namespace FFmpegForge
         {
             expected = 0; error = SmartProcessing.Check(job,s,true)??RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(error!=null)return null;
+            error=MainOutputOptions.Check(job,s);if(error!=null)return null;
             error=HdrStudioProduction.Prepared(job,s)??StabilizationProduction.Prepared(job,s);if(error!=null)return null;
             if(LoudnessProduction.Active(s)&&(double.IsNaN(s.LoudnessGain)||double.IsInfinity(s.LoudnessGain)||Math.Abs(s.LoudnessGain)>60)){error="Measured loudness requires a fresh first pass for this source. Start conversion to measure it.";return null;}
             string grade=ColorProduction.Chain(job,s,out error);
@@ -514,6 +589,7 @@ namespace FFmpegForge
                 else if (fmt.Image2) post.Add("-update 1");
             }
 
+            vf=Join(vf,MainOutputOptions.BurnFilter(job,s));
             // ============================ FILTERS & MAPPING ============================
             var filt = new List<string>();
             if (userGraph)
@@ -544,6 +620,7 @@ namespace FFmpegForge
             }
 
             if (!string.IsNullOrWhiteSpace(s.CustomArgs)) post.Add(s.CustomArgs.Trim());
+            post.Add(MainOutputOptions.Args(job,s));
 
             var sb = new StringBuilder();
             sb.Append("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ");
@@ -978,15 +1055,15 @@ namespace FFmpegForge
             if (string.IsNullOrEmpty(FFprobe)) { job.Probed = false; job.HasAudio = job.Kind != MediaKind.Image; job.HasVideo = job.Kind != MediaKind.Audio; return; }
             try
             {
-                string o = RunCapture(FFprobe, "-v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,color_transfer,color_primaries,color_space,color_range,field_order,start_time,bit_rate,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate:stream_disposition=attached_pic -of default=nw=1 \"" + job.Path + "\"", 20000);
+                string o = RunCapture(FFprobe, "-v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,color_transfer,color_primaries,color_space,color_range,field_order,start_time,bit_rate,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format_tags=timecode -of default=nw=1 \"" + job.Path + "\"", 20000);
                 string codec = null, curCodec = null, curType = null, cfr = null, cafr = null; int cchan = 0, crate = 0; string clay = null; int w = 0, h = 0, cw = 0, ch = 0; bool attached = false;
                 string cprof = null, cpix = null, ctrc = null, cprim = null, cmatrix = null, crange = null, cfo = null; long cbr = 0; bool inFormat = false; double cst = double.NaN;
-                job.AudioStreams = 0; job.AudioRate = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0;
+                job.AudioStreams = 0; job.AudioRate = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0; job.Timecode=null; job.SubtitleCodecs.Clear();
                 Action flush = () =>
                 {
                     if (curType == "video" && !attached) { job.HasVideo = true; if (codec == null) { codec = curCodec; w = cw; h = ch; job.Width = cw; job.Height = ch; SetFps(job, cfr, cafr); job.VideoCodec = curCodec; job.VideoProfile = cprof; job.PixFmt = cpix; job.ColorTransfer = ctrc; job.ColorPrimaries = cprim; job.ColorSpace = cmatrix; job.ColorRange = crange; job.FieldOrder = cfo; job.VideoBitrate = cbr; job.VideoStart = cst; } }
                     if (curType == "audio") { if (job.AudioStreams==0) { job.AudioRate=crate; job.AudioChannels = cchan; job.AudioCodec = curCodec; job.AudioLayout = clay; job.AudioStart = cst; } job.HasAudio = true; job.AudioStreams++; job.AudioBitrate += cbr; if (codec == null && !job.HasVideo) codec = curCodec; }
-                    if (curType == "subtitle") job.SubtitleStreams++;
+                    if (curType == "subtitle") { job.SubtitleStreams++; job.SubtitleCodecs.Add(curCodec??""); }
                     curType = null; curCodec = null; cw = ch = 0; attached = false; cfr = null; cafr = null; cchan = 0; crate = 0; clay = null; cprof = null; cpix = null; ctrc = null; cprim = null; cmatrix = null; crange = null; cfo = null; cbr = 0; cst = double.NaN;
                 };
                 foreach (var raw in o.Split('\n'))
@@ -1007,6 +1084,7 @@ namespace FFmpegForge
                         case "sample_rate": int.TryParse(v,out crate); break;
                         case "channel_layout": clay = v; break;
                         case "DISPOSITION:attached_pic": attached = v == "1"; break;
+                        case "TAG:timecode": case "TAG:TIMECODE": if(job.Timecode==null)job.Timecode=v;break;
                         case "profile": cprof = v; break;
                         case "pix_fmt": cpix = v; break;
                         case "color_transfer": ctrc = v; break;

@@ -80,6 +80,38 @@ class MainGuiPortSmoke {
         j.OwnSettings=null;var shared=j.SettingsFor(common);
         Check(shared.Format==common.Format&&shared.VCodec=="h264","Common settings restored");
         Console.WriteLine("PASS: per-file format selection, independent filter snapshot, actual MKA output and unlock");
+        string subs=Path.Combine(root,"Captions & (test).srt");
+        File.WriteAllText(subs,"1\r\n00:00:00,000 --> 00:00:01,000\r\nTEST BURN\r\n");
+        string subSource=Path.Combine(root,"text-source.mkv");
+        Run("-i "+Fx.Q(src)+" -i "+Fx.Q(subs)+" -map 0:v -map 0:a -map 1:s -c copy "+Fx.Q(subSource));
+        var sj=Fx.Info(subSource);sj.Kind=MediaKind.Video;
+        Check(sj.SubtitleCodecs.Count==1&&sj.SubtitleCodecs[0]=="subrip","Subtitle probe");
+        var meta=new ConvSettings{Format=common.Format,VCodec="h264",ACodec="aac",BurnSubs=0,TimecodeMode=1,StartTimecode="01:02:03:04",MetaTitle="Title & \"quoted\"",MetaAuthor="Author",MetaCopyright="Copyright",MetaComment="Comment"};
+        Func<ConvSettings,string,string> output=(settings,path)=>{
+            string problem;double seconds;
+            string command=CommandBuilder.Build(sj,settings,path,out seconds,out problem);
+            Check(command!=null,"Main output: "+problem);
+            Run(command.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
+            return path;
+        };
+        string tagged=output(meta,Path.Combine(root,"burn-in.mp4"));
+        string tags=Fx.Capture("-hide_banner -i "+Fx.Q(tagged)+" -f null -");
+        Check(tags.Contains("01:02:03:04")&&tags.Contains("Title & \"quoted\"")&&tags.Contains("Author")&&tags.Contains("Copyright")&&tags.Contains("Comment"),"Timecode and metadata: "+tags);
+        var plain=meta.Clone();plain.BurnSubs=-1;plain.TimecodeMode=0;
+        string plainFile=output(plain,Path.Combine(root,"plain.mp4"));
+        string pixels="-map 0:v:0 -an -f framemd5 -";
+        string before=Fx.Capture("-v error -i "+Fx.Q(plainFile)+" "+pixels),after=Fx.Capture("-v error -i "+Fx.Q(tagged)+" "+pixels);
+        Check(before.Contains("#format")&&after.Contains("#format")&&before!=after,"Burned picture differs");
+        var external=meta.Clone();external.BurnSubs=999;external.BurnSubsFile=subs;
+        output(external,Path.Combine(root,"external-burn.mp4"));
+        var invalid=meta.Clone();invalid.VCodec="copy";Check(MainOutputOptions.Check(sj,invalid)!=null,"Burn stream copy rejected");
+        invalid=meta.Clone();invalid.BurnSubs=3;Check(MainOutputOptions.Check(sj,invalid)!=null,"Missing subtitle rejected");
+        var tcJob=Fx.Info(tagged);tcJob.Kind=MediaKind.Video;Check(tcJob.Timecode=="01:02:03:04","Source timecode probe");
+        var remove=plain.Clone();remove.TimecodeMode=2;string removed=Path.Combine(root,"removed.mp4"),removeError;double removeDur;
+        string removeArgs=CommandBuilder.Build(tcJob,remove,removed,out removeDur,out removeError);Check(removeArgs!=null,removeError);
+        Run(removeArgs.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
+        Check(String.IsNullOrEmpty(Fx.Info(removed).Timecode),"Timecode removed");
+        Console.WriteLine("PASS: metadata, actual SMPTE timecode write/remove, embedded and external text subtitle burn");
         Console.WriteLine("PASS: actual encoding FPS and preview scope binding");
         Console.WriteLine("PASS: actual main XDCAM HD422, MXF HQX/OP-Atom, mastering HEVC, raw/MKA MLP decoded PCM, disc tree and settings search");
     }

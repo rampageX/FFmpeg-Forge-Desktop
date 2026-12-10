@@ -40,6 +40,9 @@ namespace FFmpegForge
         TableLayoutPanel secVideo, secAudio, secImage, secFilters, secTrim, secOut;
         // video
         ComboBox cbVCodec, cbQuality, cbPreset, cbFps, cbRotate, cbACodec;
+        ComboBox cbBurn, cbTc;
+        TextBox txtTc, txtMetaTitle, txtMetaAuthor, txtMetaCopy, txtMetaComment;
+        string burnFile;
         NumericUpDown nuNvCrf; Label lblNvCrf, lblNvCrfHint;
         ResPicker resVideo, resImage;
         NumericUpDown nuVBitrate, nuStill;
@@ -353,6 +356,16 @@ namespace FFmpegForge
                 "force the other field order. Forcing TFF or BFF also deinterlaces files that are not flagged as interlaced.");
             AddRow(secVideo, "Image → video length (s)", nuStill);
             AddRow(secVideo, null, chkSubs);
+            cbBurn=Combo("Off","Subtitle track 1 of the file","Subtitle track 2","Subtitle track 3","Subtitle track 4","External file…");
+            cbBurn.SelectedIndexChanged+=(sender,ev)=>{
+                if(cbBurn.SelectedIndex==5&&!loadingSettings){
+                    using(var d=new OpenFileDialog{Filter="Text subtitles|*.srt;*.ass;*.ssa;*.vtt"})
+                        if(d.ShowDialog(this)==DialogResult.OK){burnFile=d.FileName;Log("Subtitles to burn: "+burnFile,Theme.Muted);}
+                        else cbBurn.SelectedIndex=0;
+                }
+            };
+            AddRow(secVideo,"Burn subtitles",cbBurn);
+            tips.SetToolTip(cbBurn,"Burn text subtitles into the picture (SRT, ASS/SSA, WebVTT, MP4 timed text). PGS/DVD bitmap subtitles are not supported by this filter.");
             // cover / thumbnail (MP4, M4V, MOV: attached picture; MKV: cover.jpg attachment)
             cbCover = Combo("None", "Frame of the video at (s)", "Image file…");
             AddRow(secVideo, "Cover / thumbnail", cbCover);
@@ -814,6 +827,17 @@ namespace FFmpegForge
             AddRow(secTrim, "Start", txtStart);
             AddRow(secTrim, "End", txtEnd);
             stack.Controls.Add(secTrim);
+            var secMeta=Section("TIMECODE & METADATA");
+            cbTc=Combo("Keep the source timecode","Set a start timecode","Remove the timecode");
+            txtTc=Txt("01:00:00:00");txtTc.Enabled=false;
+            cbTc.SelectedIndexChanged+=(sender,ev)=>txtTc.Enabled=cbTc.SelectedIndex==1;
+            AddRow(secMeta,"Timecode",cbTc);AddRow(secMeta,"Start timecode",txtTc);
+            tips.SetToolTip(cbTc,"MOV / MP4 / MXF timecode or MKV timecode tag. HH:MM:SS:FF; use ; for drop-frame. MXF requires timecode.");
+            txtMetaTitle=Txt("");txtMetaAuthor=Txt("");txtMetaCopy=Txt("");txtMetaComment=Txt("");
+            foreach(var box in new[]{txtMetaTitle,txtMetaAuthor,txtMetaCopy,txtMetaComment})SetCue(box,"empty = unchanged");
+            AddRow(secMeta,"Title",txtMetaTitle);AddRow(secMeta,"Author / artist",txtMetaAuthor);
+            AddRow(secMeta,"Copyright",txtMetaCopy);AddRow(secMeta,"Comment",txtMetaComment);
+            stack.Controls.Add(secMeta);
 
             // Output
             secOut = Section("DESTINATION");
@@ -1965,7 +1989,7 @@ namespace FFmpegForge
         {
             exe = Runner.FFmpeg;
             plan = null;
-            err=RestorationProduction.Check(job,s)??ColorProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
+            err=MainOutputOptions.Check(job,s)??RestorationProduction.Check(job,s)??ColorProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(err!=null){args=null;expected=0;return false;}
             string why;
             {
@@ -2378,6 +2402,9 @@ namespace FFmpegForge
             s.TrimStart = ParseTime(txtStart.Text);
             s.TrimEnd = ParseTime(txtEnd.Text);
             s.CustomArgs = txtCustom.Text;
+            if(s.Format.Kind==MediaKind.Video&&cbBurn.SelectedIndex>0){s.BurnSubs=cbBurn.SelectedIndex==5?999:cbBurn.SelectedIndex-1;s.BurnSubsFile=burnFile;}
+            s.TimecodeMode=s.Format.Kind==MediaKind.Video?Math.Max(0,cbTc.SelectedIndex):0;s.StartTimecode=txtTc.Text.Trim();
+            s.MetaTitle=txtMetaTitle.Text;s.MetaAuthor=txtMetaAuthor.Text;s.MetaCopyright=txtMetaCopy.Text;s.MetaComment=txtMetaComment.Text;
             s.OutDir = chkSameDir.Checked ? null : txtOutDir.Text.Trim();
             s.Overwrite = chkOverwrite.Checked;
             s.CoverMode = s.Format.Kind == MediaKind.Video ? Math.Max(0, cbCover.SelectedIndex) : 0;
@@ -2542,6 +2569,8 @@ namespace FFmpegForge
                 int index = i;
                 if (!job.Probed && !string.IsNullOrEmpty(Runner.FFprobe)) Runner.Probe(job);
                 s=job.SettingsFor(queueSettings);
+                string optionError=MainOutputOptions.Check(job,s);
+                if(optionError!=null){job.Status=StError;job.Error=optionError;fail++;UI(()=>{Log("✗ "+Path.GetFileName(job.Path)+": "+optionError,Theme.Error);RefreshRow(job);});continue;}
                 var sUser=s;
                 int seqKind = s.Format.Kind == MediaKind.Video ? s.SeqExport : 0;
                 bool seqHi = false;
@@ -3942,6 +3971,7 @@ namespace FFmpegForge
             { string cp; if (settings.TryGetValue("cover_path", out cp) && cp.Length > 0) coverPath = cp; }
             { string ca; double cav; if (settings.TryGetValue("cover_at", out ca) && double.TryParse(ca, NumberStyles.Float, CultureInfo.InvariantCulture, out cav)) nuCoverAt.Value = (decimal)Math.Max(0, Math.Min(86400, cav)); }
             cbCover.SelectedIndex = Math.Max(0, Math.Min(2, gi("cover", 0)));
+            cbTc.SelectedIndex=Math.Max(0,Math.Min(2,gi("tc_mode",0)));if(settings.TryGetValue("tc_start",out v))txtTc.Text=v;
             {
                 string sh;
                 if (settings.TryGetValue("speedhist", out sh))
@@ -4027,6 +4057,7 @@ namespace FFmpegForge
                 settings["dn_model"] = DnModelKey();
                 settings["suggest"] = chkSuggest.Checked ? "1" : "0";
                 settings["cover"] = cbCover.SelectedIndex.ToString(CultureInfo.InvariantCulture);
+                settings["tc_mode"]=cbTc.SelectedIndex.ToString(CultureInfo.InvariantCulture);settings["tc_start"]=txtTc.Text;
                 settings["cover_at"] = ((double)nuCoverAt.Value).ToString(CultureInfo.InvariantCulture);
                 settings["cover_path"] = coverPath ?? "";
                 settings["speedhist"] = string.Join(";", Compression.History.Select(kv => kv.Key + "=" + kv.Value.ToString("0.####", CultureInfo.InvariantCulture)).ToArray());
@@ -4069,8 +4100,8 @@ namespace FFmpegForge
         // Stable choice keys and exact labels prevent index-based codec substitution.
         KeyValuePair<string,Control>[] SessionControls()
         {
-            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","quality_check","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
-            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,chkQualityCheck,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
+            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","quality_check","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite","burn_subtitles","timecode_mode","timecode_start","meta_title","meta_author","meta_copyright","meta_comment"};
+            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,chkQualityCheck,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite,cbBurn,cbTc,txtTc,txtMetaTitle,txtMetaAuthor,txtMetaCopy,txtMetaComment};
             return names.Select((n,i)=>new KeyValuePair<string,Control>(n,controls[i])).ToArray();
         }
 
@@ -4133,6 +4164,7 @@ namespace FFmpegForge
             if(!SessionDynamicFormatAvailable(CurrentFormat))reasons.Add("unavailable or ambiguous format");
             if(SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')==null||SessionEncoderIdentity(SessionComboValue(cbACodec),'A')==null)reasons.Add("unavailable or ambiguous encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
+            if(cbBurn.SelectedIndex==5)reasons.Add("external subtitle burn is session-only");
             return String.Join("; ",reasons.ToArray());
         }
         Dictionary<string,string> CaptureSessionSettings()
@@ -4173,6 +4205,11 @@ namespace FFmpegForge
                 d=new Dictionary<string,string>(d);d.Add("smart_crop","0");d.Add("smart_dedup","0");
             }
             if(!d.ContainsKey("quality_check")){d=new Dictionary<string,string>(d);d.Add("quality_check","0");}
+            if(!d.ContainsKey("burn_subtitles")){
+                d=new Dictionary<string,string>(d);
+                d.Add("burn_subtitles","Off");d.Add("timecode_mode","Keep the source timecode");d.Add("timecode_start","01:00:00:00");
+                foreach(var key in new[]{"meta_title","meta_author","meta_copyright","meta_comment"})d.Add(key,"");
+            }
             bool old=d["schema"]=="forge-conversion-1", catalog=d["schema"]=="forge-conversion-4", advanced=catalog||d["schema"]=="forge-conversion-3";
             SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)+(catalog?3:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);
@@ -4246,6 +4283,7 @@ namespace FFmpegForge
                         SessionRequire(identity!=null&&(catalog?identity==d[video?"video_encoder_identity":"audio_encoder_identity"]:identity==""),"Saved encoder is missing, changed or ambiguous.");
                     }
                     if(combo==cbCover)SessionRequire(idx!=2||(advanced&&recoveredCover!=null),"External cover is missing or unavailable.");
+                    if(combo==cbBurn)SessionRequire(idx!=5,"External subtitle burn is session-only.");
                     // Codec indices can change during catalog discovery; resolve again on apply.
                     apply.Add(()=>{int i=SessionComboIndex(combo,value);SessionRequire(i>=0,"Option became unavailable.");combo.SelectedIndex=i;});
                 }else if(c is CheckBox){
