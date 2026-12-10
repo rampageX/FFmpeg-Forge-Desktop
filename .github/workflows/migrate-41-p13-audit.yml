@@ -34,23 +34,15 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Compare named module capabilities against current implementations
+      - name: Read exact remaining AutoPilot recommendations and application
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $src=Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter MainForm.cs | Select-Object -First 1
           if(!$src){throw 'Pinned source missing'}
-          $files=@('Restoration.cs','RestorationStudioForm.cs','AutoPilot.cs','ColorStudio.cs','ColorStudioForm.cs','Scopes.cs','AudioLab.cs','AudioLabForm.cs','HdrTools.cs','PipelineEngine.cs','PipelineStudio.cs','AviSynth.cs')
-          foreach($f in $files){
-            $p=Join-Path $src.DirectoryName $f
-            if(!(Test-Path $p)){Write-Output "P13_MISSING $f";continue}
-            $lines=@(Get-Content $p)
-            Write-Output "P13_MODULE $f $($lines.Count)"
-            for($i=0;$i -lt $lines.Count;$i++){
-              $l=$lines[$i]
-              if($l -match 'public (static |readonly |sealed )?(class|enum|struct|bool|string|int|double|void|[A-Z]\w+)\b|new FlatBtn\(|\.Items\.Add\(|\bT\("|\bbtn\("|\bB\("|\bTab\("|\bCheck\("|\bTParam\.|case "|\bAdd\(.*"'){
-                Write-Output ("P13_UP {0}:{1}: {2}" -f $f,($i+1),$l.Trim())
-              }
-            }
-          }
+          $up=$src.DirectoryName
+          $a=@(Get-Content "$up/AutoPilot.cs")
+          foreach($k in 195..249){if($k -lt $a.Count){Write-Output ("AUTOPILOT {0}: {1}" -f ($k+1),$a[$k])}}
+          $a=@(Get-Content "$up/MainForm.cs")
+          for($k=0;$k -lt $a.Count;$k++){if($a[$k] -match 'UseQtgmc|UseScale|ConvertNow|void OpenAutoPilot'){for($j=[Math]::Max(0,$k-5);$j -le [Math]::Min($a.Count-1,$k+8);$j++){Write-Output ("AUTOPILOT_MAIN {0}: {1}" -f ($j+1),$a[$j])}}}
           $global:LASTEXITCODE=0
