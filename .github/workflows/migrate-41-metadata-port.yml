@@ -34,18 +34,10 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Inspect pinned upstream local spatial and metadata actions
+      - name: Read exact upstream stereo presets
         shell: pwsh
         run: |
-          $source = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ToolboxForm.cs | Where-Object { $_.Directory.Name -eq 'src' })
-          if ($source.Count -ne 1) { throw 'Expected exactly one upstream source tree' }
-          $root=$source[0].Directory.FullName
-          foreach($entry in @(@{Name='ToolboxForm.cs';Start=506;End=589},@{Name='ForgeToolkit.cs';Start=279;End=356},@{Name='ForgeToolkit.cs';Start=430;End=600})){
-            $lines=@(Get-Content -LiteralPath (Join-Path $root $entry.Name))
-            for($i=$entry.Start-1;$i -lt [Math]::Min($entry.End,$lines.Count);$i++){Write-Output ("PORT {0}:{1}: {2}" -f $entry.Name,($i+1),$lines[$i])}
-          }
-          foreach($file in Get-ChildItem $root -Filter '*.cs'){
-            $lines=@(Get-Content -LiteralPath $file.FullName)
-            $hits=@(Select-String -LiteralPath $file.FullName -Pattern 'class ChapterEditorForm|class MetadataEditorForm')
-            foreach($hit in $hits){for($i=$hit.LineNumber-1;$i -lt [Math]::Min($hit.LineNumber+175,$lines.Count);$i++){Write-Output ("EDITOR {0}:{1}: {2}" -f $file.Name,($i+1),$lines[$i])}}
-          }
+          $source = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ForgeToolkit.cs | Where-Object { $_.Directory.Name -eq 'src' })
+          if ($source.Count -ne 1) { throw 'Expected exactly one source' }
+          $lines = @(Get-Content -LiteralPath $source[0].FullName)
+          for($i=657;$i -lt 718;$i++){Write-Output ("STEREO {0}: {1}" -f ($i+1),$lines[$i])}
