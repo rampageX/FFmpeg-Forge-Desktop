@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - multitrack editor
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MultitrackForm.cs','src/PipelineStudio.cs','src/ToolboxForm.cs','src/LocalPlugins.cs','src/LocalPluginForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
+    paths: ['src/MultitrackForm.cs','src/MultitrackCore.cs','src/PipelineStudio.cs','src/ToolboxForm.cs','src/LocalPlugins.cs','src/LocalPluginForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
   workflow_dispatch:
 
 permissions:
@@ -154,6 +154,37 @@ jobs:
                   var pvVideo=Raw(pv,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"preview-range.yuv"));
                   var pvAudio=Raw(pv,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"preview-range.pcm"));
                   Check(pvVideo.SequenceEqual(ov.Skip(5*size))&&pvAudio.SequenceEqual(oa.Skip(5*spf*4)),"Range preview differs from full video/audio");
+                  for(int preset=0;preset<3;preset++){
+                      string ext=new[]{".mp4",".mkv",".mov"}[preset];
+                      string p10Output=MultitrackRender.RenderDelivery(restored,Path.Combine(dir,"p10-delivery-"+preset+ext),C(),preset);
+                      Check(File.Exists(p10Output),"P10 delivery did not publish");
+                  }
+                  foreach(int mode in new[]{1,4,8,13}){
+                      var cross=new MtProject{W=160,H=96,Fps=25};
+                      cross.Tracks.Add(new MtTrack{Name="Top"});cross.Tracks.Add(new MtTrack{Name="Bottom"});
+                      cross.Clips.Add(new MtClip{Path=red,Track=1,Length=40,MuteAudio=true});
+                      var incomingClip=new MtClip{Path=blue,Track=0,Start=10,Length=30,Transition=mode,Overlap=10,FadeOut=5};
+                      if(mode==1){incomingClip.Keys.Add(new MtKey{Property=0,Frame=0,Value=0.5});incomingClip.Keys.Add(new MtKey{Property=0,Frame=10,Value=1});}
+                      cross.Clips.Add(incomingClip);
+                      string crossOutput=MultitrackRender.Render(cross,Path.Combine(dir,"p10-cross-"+mode+".mkv"),C());
+                      byte[] crossPixels=Raw(crossOutput,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"p10-cross-"+mode+".yuv"));
+                      Check(crossPixels.Length==size*40&&crossPixels.Take(size).SequenceEqual(rv.Take(size)),"Cross-track initial frame");
+                      Check(!crossPixels.Skip(15*size).Take(size).SequenceEqual(rv.Take(size)),"Cross-track midpoint missing");
+                      Check(crossPixels.Skip(22*size).Take(size).SequenceEqual(bv.Take(size)),"Cross-track final transition frame");
+                      if(mode==1){
+                          var faded=Raw(crossOutput,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade.pcm"));
+                          var originalFade=Raw(blue,"-map 0:a:0 -af atrim=end_sample=57600,afade=t=in:ss=0:ns=19200,afade=t=out:ss=48000:ns=9600,pan=stereo|c0=c0|c1=c0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade-reference.pcm"));
+                          Check(faded.Skip(10*spf*4).SequenceEqual(originalFade),"Incoming/final audio fade differs from reference");
+                      }
+                  }
+                  var sameKeys=new MtProject{W=160,H=96,Fps=25};sameKeys.Tracks.Add(new MtTrack{Name="V1"});
+                  sameKeys.Clips.Add(new MtClip{Path=red,Length=25,MuteAudio=true});
+                  var sk=new MtClip{Path=blue,Start=15,Length=25,Transition=1,Overlap=10,MuteAudio=true};
+                  sk.Keys.Add(new MtKey{Property=0,Frame=0,Value=0.5});sk.Keys.Add(new MtKey{Property=0,Frame=10,Value=1});sameKeys.Clips.Add(sk);
+                  string sameOutput=MultitrackRender.Render(sameKeys,Path.Combine(dir,"p10-same-keys.mkv"),C());
+                  var samePixels=Raw(sameOutput,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"p10-same-keys.yuv"));
+                  Check(samePixels.Skip(15*size).Take(size).SequenceEqual(rv.Take(size))&&samePixels.Skip(26*size).Take(size).SequenceEqual(bv.Take(size)),"Same-track keyframe transition");
+                  Console.WriteLine("PASS: three upstream CPU delivery presets, cross-track transitions with opacity/slide/zoom, same-track opacity transition, sample-accurate audio fades");
                   string pluginRoot=Path.Combine(dir,"local plugins");
                   string pluginDir=Path.Combine(pluginRoot,"tool fixture "+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(pluginDir);
                   string ini=Path.Combine(pluginDir,"plugin.ini");

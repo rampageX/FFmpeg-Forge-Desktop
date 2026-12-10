@@ -51,8 +51,9 @@ namespace FFmpegForge
                 MtClip previous=null;int beforeEnd=0;
                 foreach(var c in Clips.Where(x=>x.Track==t).OrderBy(x=>x.Start)){
                     if(c.Transition==0)Need(previous==null||c.Start>=previous.End,"Overlapping clips on one track require an explicit transition.");
-                    else Need(previous!=null&&c.Start>previous.Start&&c.End>previous.End&&previous.End-c.Start==c.Overlap&&c.Start>=beforeEnd&&c.Overlap<previous.Length,"Transition must exactly overlap the preceding clip, without triple overlap.");
-                    if(c.Transition!=0)Need(!MtAnimation.HasVideo(c)&&!MtAnimation.HasVideo(previous),"Clear visual keyframes before using same-track transitions.");
+                    else if(previous!=null&&c.Start<previous.End)
+                        Need(c.Start>previous.Start&&c.End>previous.End&&previous.End-c.Start==c.Overlap&&c.Start>=beforeEnd&&c.Overlap<previous.Length,"Same-track transition must exactly overlap the preceding clip, without triple overlap.");
+                    // A transition without same-track overlap reveals the underlying video layers.
                     beforeEnd=previous==null?0:previous.End;previous=c;
                 }
             }
@@ -135,12 +136,55 @@ namespace FFmpegForge
             Need(length>0,"Source has no complete timeline frame.");
             return length;
         }
+        // Exact upstream 4.1 Multitrack.cs:639-645 delivery choices. Lossless MKV is retained.
+        internal static readonly string[][] DeliveryEncoders={
+            new[]{"H.264 MP4 (CRF 18)",".mp4","-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart","h264","yuv420p","aac"},
+            new[]{"H.265 10-bit MKV (CRF 20)",".mkv","-c:v libx265 -crf 20 -preset medium -pix_fmt yuv420p10le -c:a flac","hevc","yuv420p10le","flac"},
+            new[]{"ProRes 422 HQ MOV (editing)",".mov","-c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le -c:a pcm_s24le","prores","yuv422p10le","pcm_s24le"},
+            new[]{"NVIDIA H.264 MP4 (fast)",".mp4","-c:v h264_nvenc -preset p5 -cq 19 -pix_fmt yuv420p -c:a aac -b:a 256k","h264","yuv420p","aac"}
+        };
+        static void VerifyDelivery(string path,MtProject project,int count,int delivery){
+            var e=DeliveryEncoders[delivery];
+            var probe=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -count_frames -show_format -show_streams -of json "+Fx.Q(path),600000));
+            var ss=Items(probe,"streams");
+            Need(ss.Count==2&&ss.Count(x=>S(x,"codec_type")=="video")==1&&ss.Count(x=>S(x,"codec_type")=="audio")==1,"Delivery stream inventory mismatch.");
+            var v=ss.Single(x=>S(x,"codec_type")=="video");var a=ss.Single(x=>S(x,"codec_type")=="audio");
+            Need(S(v,"codec_name")==e[3]&&S(v,"pix_fmt")==e[4]&&N(v,"width")==project.W&&N(v,"height")==project.H&&N(v,"nb_read_frames")==count,"Delivery codec, pixel format, canvas or frame count mismatch.");
+            Need(S(a,"codec_name")==e[5]&&N(a,"channels")==2&&N(a,"sample_rate")==48000,"Delivery audio codec, channels or sample rate mismatch.");
+            double duration=MiniJson.Num(Get(probe,"format"),"duration",0);
+            Need(Math.Abs(duration-count/(double)project.Fps)<=Math.Max(0.15,2.0/project.Fps),"Delivery duration mismatch.");
+        }
+        // Existing unanimated same-track xfade stays unchanged. New combinations
+        // use the upstream incoming-layer opacity / geometry transition expressions.
+        static string OverlayAlpha(MtClip c){
+            string p="clip(N/"+c.Overlap+",0,1)";
+            switch(c.Transition){
+                case 1:return p;
+                case 4:return "lte(X,W*"+p+")";
+                case 5:return "gte(X,W*(1-"+p+"))";
+                case 6:return "gte(Y,H*(1-"+p+"))";
+                case 7:return "lte(Y,H*"+p+")";
+                case 12:return "lte(hypot(X-W/2,Y-H/2),hypot(W/2,H/2)*"+p+")";
+                case 14:return "lte(X/W+Y/H,2*"+p+")";
+                case 13:return c.Keys.Count(k=>k.Property==0)<=1?"clip(N/"+Fx.F(Math.Max(1,c.Overlap*0.6))+",0,1)":null;
+                default:return null;
+            }
+        }
+        public static string RenderDelivery(MtProject project,string output,TCtx c,int delivery){
+            Need(delivery>=0&&delivery<DeliveryEncoders.Length,"Unknown timeline delivery preset.");
+            return RenderRange(project,output,c,0,project.Frames,delivery);
+        }
         public static string Render(MtProject project,string output,TCtx c){return RenderRange(project,output,c,0,project.Frames);}
-        public static string RenderRange(MtProject project,string output,TCtx c,int first,int count){
+        public static string RenderRange(MtProject project,string output,TCtx c,int first,int count,int delivery=-1){
             Toolkit.CheckCancel(c.Cancel);project.Validate();
             Need(project.Frames>0&&project.Clips.Count>0,"Empty timeline.");
+            Need(delivery>=-1&&delivery<DeliveryEncoders.Length,"Unknown timeline delivery preset.");
+            string extension=delivery<0?".mkv":DeliveryEncoders[delivery][1];
             output=Path.GetFullPath(output);
-            Need(output.Length>=3&&output[1]==':'&&output[2]=='\\'&&output.Substring(2).IndexOf(':')<0&&Path.GetExtension(output).Equals(".mkv",StringComparison.OrdinalIgnoreCase)&&Directory.Exists(Path.GetDirectoryName(output))&&!File.Exists(output)&&!Directory.Exists(output),"Choose a new local MKV destination.");
+            Need(output.Length>=3&&output[1]==':'&&output[2]=='\\'&&output.Substring(2).IndexOf(':')<0&&Path.GetExtension(output).Equals(extension,StringComparison.OrdinalIgnoreCase)&&Directory.Exists(Path.GetDirectoryName(output))&&!File.Exists(output)&&!Directory.Exists(output),"Choose a new local "+extension+" destination.");
+            var drive=new DriveInfo(Path.GetPathRoot(output));
+            Need(drive.DriveType==DriveType.Fixed||drive.DriveType==DriveType.Removable||drive.DriveType==DriveType.Ram,"Choose ordinary local storage.");
+            for(var d=new DirectoryInfo(Path.GetDirectoryName(output));d!=null;d=d.Parent)Need((d.Attributes&FileAttributes.ReparsePoint)==0,"Output directory is a reparse point.");
             var media=new Dictionary<string,Media>(StringComparer.OrdinalIgnoreCase);
             int fps=project.Fps,frames=project.Frames,spf=48000/fps;
             Need(first>=0&&count>0&&first<=frames-count,"Invalid timeline render range.");
@@ -162,8 +206,8 @@ namespace FFmpegForge
                 Need(sum<=1.00000001,"Overlapping audio gains exceed unity; lower clip/track gain explicitly.");
             }
             string destDir=Path.GetDirectoryName(output);
-            Need(new DriveInfo(Path.GetPathRoot(output)).AvailableFreeSpace>(long)project.W*project.H*2*frames+samples*4+1048576,"Insufficient free space for lossless timeline render.");
-            string tmp=Path.Combine(destDir,".forge-timeline-"+Guid.NewGuid().ToString("N")+".mkv");
+            if(delivery<0)Need(drive.AvailableFreeSpace>(long)project.W*project.H*2*frames+samples*4+1048576,"Insufficient free space for lossless timeline render.");
+            string tmp=Path.Combine(destDir,".forge-timeline-"+Guid.NewGuid().ToString("N")+extension);
             try{
                 var inputs=new StringBuilder();var graph=new StringBuilder();
                 var ids=new Dictionary<MtClip,int>();int id=0;
@@ -177,30 +221,43 @@ namespace FFmpegForge
                 // converted through xfade's 4:4:4 negotiation.
                 foreach(var group in visible.GroupBy(x=>x.Track)){
                     var clips=group.ToList();
+                    var xfade=new HashSet<MtClip>();
+                    for(int n=1;n<clips.Count;n++){
+                        var prev=clips[n-1];var cur=clips[n];
+                        if(cur.Transition!=0&&prev.End-cur.Start==cur.Overlap&&!MtAnimation.HasVideo(cur)&&!MtAnimation.HasVideo(prev))xfade.Add(cur);
+                    }
                     var incoming=new Dictionary<MtClip,string>();var outgoing=new Dictionary<MtClip,string>();
                     var labels=new Dictionary<MtClip,string>();
                     for(int n=0;n<clips.Count;n++){
                         var clip=clips[n];int i=ids[clip];string label="norm"+serial++;
-                        bool next=n+1<clips.Count&&clips[n+1].Transition!=0;
+                        bool next=n+1<clips.Count&&xfade.Contains(clips[n+1]);
+                        bool overlayTransition=clip.Transition!=0&&!xfade.Contains(clip);
                         string fade=(clip.FadeIn>0?",fade=t=in:s=0:n="+clip.FadeIn:"")+(clip.FadeOut>0?",fade=t=out:s="+(clip.Length-clip.FadeOut)+":n="+Math.Max(1,clip.FadeOut-1):"");
+                        if(overlayTransition&&(clip.Transition==2||clip.Transition==3))fade+=",fade=t=in:s=0:n="+clip.Overlap+(clip.Transition==3?":color=white":"");
                         graph.Append("["+i+":v:0]trim=start_frame="+clip.In+":end_frame="+(clip.In+clip.Length)+",scale="+project.W+":"+project.H+":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad="+project.W+":"+project.H+":(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=1/"+fps+",setpts=N"+fade+","+ColorTags+"["+label+"];");
-                        if(MtAnimation.HasVideo(clip)){
+                        string alpha=overlayTransition?OverlayAlpha(clip):null;
+                        bool zoom=overlayTransition&&clip.Transition==13;
+                        if(MtAnimation.HasVideo(clip)||alpha!=null||zoom){
                             string anim=label+"anim";
                             graph.Append("["+label+"]format=yuva420p");
-                            if(MtAnimation.Has(clip,0))graph.Append(",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*"+MtAnimation.Expr(clip,0,"N")+"':i=nearest");
-                            if(MtAnimation.Has(clip,1)){
-                                // Dynamic scale reconfiguration may advance its frame counter.
-                                // Normalized clip PTS is stable across size changes.
+                            if(MtAnimation.Has(clip,0)||alpha!=null){
+                                string opacity=MtAnimation.Expr(clip,0,"N");
+                                if(alpha!=null)opacity="("+opacity+")*("+alpha+")";
+                                graph.Append(",geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*"+opacity+"':i=nearest");
+                            }
+                            if(MtAnimation.Has(clip,1)||zoom){
+                                // Use stable clip-local time through dynamic scale reconfiguration.
                                 string factor=MtAnimation.Expr(clip,1,"round(t*"+fps+")");
+                                if(zoom)factor="("+factor+")*(0.6+0.4*clip(t*"+fps+"/"+clip.Overlap+",0,1))";
                                 graph.Append(",scale=w='max(2,2*trunc("+project.W+"*("+factor+")/2))':h='max(2,2*trunc("+project.H+"*("+factor+")/2))':eval=frame:flags=lanczos,setsar=1");
                             }
                             graph.Append("["+anim+"];");label=anim;
                         }
-                        int parts=1+(clip.Transition!=0?1:0)+(next?1:0);
+                        int parts=1+(xfade.Contains(clip)?1:0)+(next?1:0);
                         labels[clip]=label;
                         if(parts>1){
                             graph.Append("["+label+"]split="+parts+"["+label+"base]");labels[clip]=label+"base";
-                            if(clip.Transition!=0){incoming[clip]=label+"in";graph.Append("["+label+"in]");}
+                            if(xfade.Contains(clip)){incoming[clip]=label+"in";graph.Append("["+label+"in]");}
                             if(next){outgoing[clip]=label+"out";graph.Append("["+label+"out]");}
                             graph.Append(";");
                         }
@@ -208,18 +265,28 @@ namespace FFmpegForge
                     foreach(var clip in clips){
                         string lab="v"+serial++;
                         graph.Append("["+labels[clip]+"]setpts=N+"+clip.Start+"["+lab+"];");
-                        string place="";
-                        if(MtAnimation.HasVideo(clip)){
-                            string local="(round(t*"+fps+")-"+clip.Start+")";
-                            place="x='(main_w-overlay_w)/2+("+MtAnimation.Expr(clip,2,local)+")':y='(main_h-overlay_h)/2+("+MtAnimation.Expr(clip,3,local)+")':eval=frame:";
+                        string place="",local="(round(t*"+fps+")-"+clip.Start+")";
+                        bool overlayTransition=clip.Transition!=0&&!xfade.Contains(clip);
+                        bool slide=overlayTransition&&clip.Transition>=8&&clip.Transition<=11;
+                        bool zoom=overlayTransition&&clip.Transition==13;
+                        if(MtAnimation.HasVideo(clip)||slide||zoom){
+                            string x="(main_w-overlay_w)/2+("+MtAnimation.Expr(clip,2,local)+")",y="(main_h-overlay_h)/2+("+MtAnimation.Expr(clip,3,local)+")";
+                            if(slide){
+                                string shift="(1-clip("+local+"/"+clip.Overlap+",0,1))";
+                                if(clip.Transition==8)x+="-main_w*"+shift;
+                                if(clip.Transition==9)x+="+main_w*"+shift;
+                                if(clip.Transition==10)y+="-main_h*"+shift;
+                                if(clip.Transition==11)y+="+main_h*"+shift;
+                            }
+                            place="x='"+x+"':y='"+y+"':eval=frame:";
                         }
-                        // Even a zero-alpha YUV overlay can round chroma by one code value.
-                        // Bypass the overlay entirely at zero opacity.
-                        string opacityGate=MtAnimation.Has(clip,0)?"*gte("+MtAnimation.Expr(clip,0,"(round(t*"+fps+")-"+clip.Start+")")+",1/255)":"";
-                        graph.Append("[base"+k+"]["+lab+"]overlay="+place+"eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start+(clip.Transition!=0?0.5:-0.5))/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")"+opacityGate+"'[base"+(k+1)+"];");k++;
+                        // Bypass wholly transparent frames, as in the existing keyframe route.
+                        string opacityGate=MtAnimation.Has(clip,0)?"*gte("+MtAnimation.Expr(clip,0,local)+",1/255)":"";
+                        if(overlayTransition&&(clip.Transition==1||(zoom&&OverlayAlpha(clip)!=null)))opacityGate+="*gt("+local+",0)";
+                        graph.Append("[base"+k+"]["+lab+"]overlay="+place+"eof_action=pass:repeatlast=0:shortest=0:enable='gte(t,"+Fx.F((clip.Start+(xfade.Contains(clip)?0.5:-0.5))/fps)+")*lt(t,"+Fx.F((clip.End-0.5)/fps)+")"+opacityGate+"'[base"+(k+1)+"];");k++;
                     }
                     for(int n=1;n<clips.Count;n++){
-                        var clip=clips[n];if(clip.Transition==0)continue;var prev=clips[n-1];int len=clip.Overlap;string lab="tr"+serial++;
+                        var clip=clips[n];if(!xfade.Contains(clip))continue;var prev=clips[n-1];int len=clip.Overlap;string lab="tr"+serial++;
                         graph.Append("["+outgoing[prev]+"]trim=start_frame="+(prev.Length-len)+":end_frame="+prev.Length+",setpts=N,format=yuv444p["+lab+"a];");
                         graph.Append("["+incoming[clip]+"]trim=end_frame="+len+",setpts=N,format=yuv444p["+lab+"b];");
                         graph.Append("["+lab+"a]["+lab+"b]xfade=transition="+MtProject.TransitionFilters[clip.Transition]+":duration="+(len/(double)fps).ToString("0.000000",Fx.IC)+":offset=0,trim=end_frame="+len+",format=yuv420p,settb=1/"+fps+",setpts=N+"+clip.Start+","+ColorTags+"["+lab+"];");
@@ -237,18 +304,22 @@ namespace FFmpegForge
                         string expr="("+gain+")*("+MtAnimation.Expr(clip,4,"(n/"+spf+")")+")";
                         volume=",aeval=exprs='val(0)*"+expr+"|val(1)*"+expr+"':channel_layout=stereo";
                     }
-                    graph.Append("["+i+":a:0]atrim=start_sample="+((long)clip.In*spf)+":end_sample="+((long)(clip.In+clip.Length)*spf)+",asetpts=N/SR/TB"+pan+volume+",adelay="+((long)clip.Start*spf)+"S:all=1[a"+k+"];");k++;
+                    string afade=(clip.Transition!=0?",afade=t=in:ss=0:ns="+((long)clip.Overlap*spf):"")+(clip.FadeOut>0?",afade=t=out:ss="+((long)(clip.Length-clip.FadeOut)*spf)+":ns="+((long)clip.FadeOut*spf):"");
+                    graph.Append("["+i+":a:0]atrim=start_sample="+((long)clip.In*spf)+":end_sample="+((long)(clip.In+clip.Length)*spf)+",asetpts=N/SR/TB"+pan+volume+afade+",adelay="+((long)clip.Start*spf)+"S:all=1[a"+k+"];");k++;
                 }
                 graph.Append("[basea]");for(int i=0;i<k;i++)graph.Append("[a"+i+"]");
                 graph.Append(k==0?"anull":"amix=inputs="+(k+1)+":duration=first:normalize=0:dropout_transition=0");
                 graph.Append(",atrim=start_sample="+((long)first*spf)+":end_sample="+((long)(first+count)*spf)+",asetpts=N/SR/TB,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=stereo[outa]");
-                string args="-xerror -protocol_whitelist file "+inputs+"-filter_complex_threads 1 -filter_complex "+Fx.Q(graph.ToString())+" -map \"[outv]\" -map \"[outa]\" -c:v ffv1 -pix_fmt yuv420p -fps_mode passthrough -c:a flac -sample_fmt s16 -map_metadata -1 -map_chapters -1 "+Fx.Q(tmp);
+                string encoding=delivery<0?"-c:v ffv1 -pix_fmt yuv420p -c:a flac -sample_fmt s16":DeliveryEncoders[delivery][2];
+                string args="-xerror -protocol_whitelist file "+inputs+"-filter_complex_threads 1 -filter_complex "+Fx.Q(graph.ToString())+" -map \"[outv]\" -map \"[outa]\" "+encoding+" -fps_mode passthrough -map_metadata -1 -map_chapters -1 "+Fx.Q(tmp);
                 Need(args.Length<30000,"Too many or too long source paths for Windows command line.");
-                c.Log("Rendering "+count+" frames at "+fps+" fps, stereo 48 kHz FLAC, FFV1.");
+                c.Log("Rendering "+count+" frames at "+fps+" fps: "+(delivery<0?"lossless FFV1 / FLAC":DeliveryEncoders[delivery][0]));
                 string err;int rc=c.Ff(args,count/(double)fps,out err);Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Timeline render failed: "+err);
-                var result=Inspect(tmp,fps,c.Cancel);
-                Need(result.Video&&result.Audio&&result.Frames==count&&result.Samples==(long)count*spf&&result.Channels==2,"Timeline output frame/sample count mismatch.");
-                var j=Fx.Info(tmp);Need(j.Width==project.W&&j.Height==project.H,"Timeline output canvas mismatch.");
+                if(delivery<0){
+                    var result=Inspect(tmp,fps,c.Cancel);
+                    Need(result.Video&&result.Audio&&result.Frames==count&&result.Samples==(long)count*spf&&result.Channels==2,"Timeline output frame/sample count mismatch.");
+                    var j=Fx.Info(tmp);Need(j.Width==project.W&&j.Height==project.H,"Timeline output canvas mismatch.");
+                }else VerifyDelivery(tmp,project,count,delivery);
                 foreach(var entry in media){var f=new FileInfo(entry.Key);Need(f.Length==entry.Value.Size&&f.LastWriteTimeUtc==entry.Value.Stamp,"Source changed during rendering.");}
                 Toolkit.CheckCancel(c.Cancel);File.Move(tmp,output);c.Progress(1);return output;
             }finally{try{File.Delete(tmp);}catch{}}

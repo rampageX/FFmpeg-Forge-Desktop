@@ -105,6 +105,7 @@ namespace FFmpegForge
 
     public sealed class MultitrackForm : Form
     {
+        readonly IToolHost host;
         MtProject project=new MtProject();
         readonly Stack<string> undo=new Stack<string>();
         readonly MtTimeline timeline;
@@ -124,6 +125,7 @@ namespace FFmpegForge
         public MtProject Project {get{return MtProject.Load(project.Save());}}
         public int Playhead {get{return timeline.Playhead;}}
         public MultitrackForm(IToolHost host){
+            this.host=host;
             Text="FFmpeg Forge Lite — Multitrack editor";
             BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);StartPosition=FormStartPosition.CenterParent;
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -254,7 +256,7 @@ namespace FFmpegForge
             });
         }
         public void ShowHelp(string topic){
-            string help=topic=="transitions"?"Overlap two clips on the same video track; select the second clip and use Transition / fade. Audio gains remain explicit.":topic=="keyframes"?"Select a clip, open Keyframes, then set clip-local frame, property and value. Choose linear or smooth interpolation. Visual keyframes cannot be combined with transitions.":"Add media, drag clips to move or trim, S to split, Del to delete, Ctrl+Z to undo. Use Transition / fade and Keyframes for clip effects. Preview frame or render a five-second clip with sound. Save a local timeline or render lossless MKV.";
+            string help=topic=="transitions"?"Overlap two clips on the same video track or a lower track; select the incoming clip and use Transition / fade. Incoming audio fades in.":topic=="keyframes"?"Select a clip, open Keyframes, then set clip-local frame, property and value. Choose linear or smooth interpolation. Visual keyframes can be combined with transitions.":"Add media, drag clips to move or trim, S to split, Del to delete, Ctrl+Z to undo. Use Transition / fade and Keyframes for clip effects. Preview frame or render a five-second clip with sound. Save a local timeline or render lossless MKV, H.264, H.265, ProRes or NVIDIA H.264.";
             MessageBox.Show(this,help,"Multitrack editor",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
         static int Append(MtProject p,string[] paths,int track,int at,Func<bool> cancel){
@@ -358,10 +360,10 @@ namespace FFmpegForge
             if(!p.Tracks[c.Track].Video)throw new InvalidOperationException("Select a video clip.");
             var prev=p.Clips.Where(x=>x.Track==c.Track&&x.Start<c.Start&&x!=c).OrderBy(x=>x.Start).LastOrDefault();
             if(transition!=0){
-                if(prev==null)throw new InvalidOperationException("A transition needs a preceding clip on the same track.");
-                c.Start=prev.End-overlap;
+                bool lower=p.Clips.Any(x=>x.Track>c.Track&&p.Tracks[x.Track].Video&&!p.Tracks[x.Track].Mute&&x.Start<=c.Start&&x.End>c.Start);
+                if(prev!=null&&(c.Start<prev.End||!lower))c.Start=prev.End-overlap;
             }else{
-                if(c.Transition!=0&&prev!=null)c.Start=prev.End;
+                if(c.Transition!=0&&prev!=null&&c.Start<prev.End)c.Start=prev.End;
                 overlap=0;
             }
             c.Transition=transition;c.Overlap=overlap;c.FadeIn=fadeIn;c.FadeOut=fadeOut;Commit(p,selectedIndex,c.Track);
@@ -376,7 +378,7 @@ namespace FFmpegForge
                 DarkNumeric overlap=Numeric(0,project.Fps*10,c.Overlap),fi=Numeric(0,c.Length,c.FadeIn),fo=Numeric(0,c.Length,c.FadeOut);
                 var controls=new Control[]{kind,overlap,fi,fo};var names=new[]{"Transition from preceding clip","Overlap (frames)","Fade in from black (frames)","Fade out to black (frames)"};
                 for(int i=0;i<4;i++){table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(30)));table.Controls.Add(new Label{Text=names[i],Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=Theme.Muted},0,i);controls[i].Dock=DockStyle.Fill;table.Controls.Add(controls[i],1,i);}
-                var hint=new Label{Text="Overlap repositions this clip. Audio gains remain explicit; no automatic audio crossfade.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,4);table.SetColumnSpan(hint,2);
+                var hint=new Label{Text="Overlap a preceding clip or a lower video track. Incoming audio fades in; explicit gains still apply.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,4);table.SetColumnSpan(hint,2);
                 var ok=new FlatBtn("Apply"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,5);table.Controls.Add(close,1,5);
                 ok.Click+=(s,e)=>{try{SetEffects(kind.SelectedIndex,(int)overlap.Value,(int)fi.Value,(int)fo.Value);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Transition",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
                 close.Click+=(s,e)=>{d.DialogResult=DialogResult.Cancel;d.Close();};d.Controls.Add(table);DarkNativeScroll.Attach(d);d.Shown+=(s,e)=>DarkTitle.Apply(d.Handle);d.ShowDialog(this);
@@ -409,7 +411,7 @@ namespace FFmpegForge
                 var add=new FlatBtn("Set key"){Dock=DockStyle.Fill};var remove=new FlatBtn("Delete key"){Dock=DockStyle.Fill};table.Controls.Add(add,0,5);table.Controls.Add(remove,1,5);
                 add.Click+=(s,e)=>{var before=working.Keys.Select(k=>k.Copy()).ToList();try{int p=properties[prop.SelectedIndex],f=(int)frame.Value;working.Keys.RemoveAll(k=>k.Property==p&&k.Frame==f);working.Keys.Add(new MtKey{Property=p,Frame=f,Value=(double)value.Value});MtAnimation.Validate(working,video);refresh();}catch(Exception ex){working.Keys=before;MessageBox.Show(d,ex.Message,"Keyframes",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
                 remove.Click+=(s,e)=>{if(list.SelectedIndex>=0){working.Keys.Remove(sorted[list.SelectedIndex]);refresh();setValue();}};
-                var hint=new Label{Text="Scale is relative to fit; XY offsets from center. Volume multiplies clip gain. Clear visual keys before same-track transitions.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,6);table.SetColumnSpan(hint,2);
+                var hint=new Label{Text="Scale is relative to fit; XY offsets from center. Volume multiplies clip gain. Visual keys can be combined with transitions.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};table.Controls.Add(hint,0,6);table.SetColumnSpan(hint,2);
                 var ok=new FlatBtn("Apply"){Dock=DockStyle.Fill};var close=new FlatBtn("Cancel"){Dock=DockStyle.Fill};table.Controls.Add(ok,0,7);table.Controls.Add(close,1,7);
                 ok.Click+=(s,e)=>{try{SetKeys(working.Keys,smooth.Checked);d.DialogResult=DialogResult.OK;d.Close();}catch(Exception ex){MessageBox.Show(d,ex.Message,"Keyframes",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
                 close.Click+=(s,e)=>{d.DialogResult=DialogResult.Cancel;d.Close();};d.Controls.Add(table);DarkNativeScroll.Attach(d);d.Shown+=(s,e)=>DarkTitle.Apply(d.Handle);refresh();setValue();d.ShowDialog(this);
@@ -427,10 +429,15 @@ namespace FFmpegForge
         void OpenProject(){using(var d=new OpenFileDialog{Filter="Forge timeline|*.forgetimeline"})if(d.ShowDialog(this)==DialogResult.OK)LoadFrom(d.FileName);}
         void SaveProject(){using(var d=new SaveFileDialog{Filter="Forge timeline|*.forgetimeline",DefaultExt="forgetimeline",AddExtension=true,OverwritePrompt=true})if(d.ShowDialog(this)==DialogResult.OK)SaveTo(d.FileName);}
         public string RenderTo(string path,TCtx c){NeedIdle();return MultitrackRender.Render(Project,path,c);}
-        void ChooseRender(){using(var d=new SaveFileDialog{Filter="Lossless Matroska|*.mkv",DefaultExt="mkv",AddExtension=true,OverwritePrompt=true})if(d.ShowDialog(this)==DialogResult.OK){
-            var p=Project;string dest=d.FileName;
-            Work(()=>{var output=MultitrackRender.Render(p,dest,new TCtx{Cancel=()=>cancel,Log=Log});return ()=>Log("Rendered: "+output);});
-        }}
+        void ChooseRender(){
+            string filter="Lossless Matroska|*.mkv|"+String.Join("|",MultitrackRender.DeliveryEncoders.Select(e=>e[0]+"|*"+e[1]).ToArray());
+            using(var d=new SaveFileDialog{Filter=filter,FileName="Edit.mkv",AddExtension=true,OverwritePrompt=true})if(d.ShowDialog(this)==DialogResult.OK){
+                var p=Project;int delivery=d.FilterIndex-2;
+                string dest=Path.ChangeExtension(d.FileName,delivery<0?".mkv":MultitrackRender.DeliveryEncoders[delivery][1]);
+                Work(()=>{var context=new TCtx{Cancel=()=>cancel,Log=Log};var output=delivery<0?MultitrackRender.Render(p,dest,context):MultitrackRender.RenderDelivery(p,dest,context,delivery);
+                    return ()=>{Log("Rendered: "+output);if(host!=null&&MessageBox.Show(this,"Rendered: "+output+"\n\nAdd it to the conversion queue?","Multitrack editor",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)host.AddFiles(new[]{output});};});
+            }
+        }
         public static Bitmap RenderPreview(MtProject p,int frame,TCtx c){
             p.Validate();Toolkit.CheckCancel(c.Cancel);
             if(frame<0||frame>=p.Frames){var b=new Bitmap(p.W,p.H);using(var g=Graphics.FromImage(b))g.Clear(Color.Black);return b;}
