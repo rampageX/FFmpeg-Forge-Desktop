@@ -1,0 +1,64 @@
+name: Forge Lite 4.1 migration - P12 main GUI conventional formats
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/MainForm.cs', 'src/Engine.cs', 'src/Formats.cs', 'src/DiscRip.cs', 'src/RipForm.cs', 'src/Filters.cs', 'src/LocalSettingsSearch.cs', 'tests/MainGuiPortSmoke.cs', '.github/workflows/migrate-41-p12-main.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-p12-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual main conversion and GUI delta smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sandbox=Join-Path $env:RUNNER_TEMP 'P12 local tests'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe=Join-Path $sandbox 'MainGuiPortSmoke.exe'
+          $assembly=Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/MainGuiPortSmoke.cs')
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke compilation failed'}
+          & $exe $ff.FullName $sandbox
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke failed'}

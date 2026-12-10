@@ -1,0 +1,55 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Windows.Forms;
+using FFmpegForge;
+class MainGuiPortSmoke {
+    static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+    static void Run(string a){
+        string error;int rc=Fx.Run(a,1,null,Console.WriteLine,()=>false,out error);
+        Check(rc==0,"FFmpeg: "+error);
+    }
+    static string Encode(Job j,OutFormat f,string key,string root){
+        var s=new ConvSettings{Format=f,VCodec=key,ACodec="auto",PresetIdx=2};
+        string p=Path.Combine(root,"output-"+(key=="auto"?f.VCodec??f.ACodec:key)+"-"+Guid.NewGuid().ToString("N")+"."+f.Ext);
+        double expected;string error;string args=CommandBuilder.Build(j,s,p,out expected,out error);
+        Check(args!=null,"Build "+f.Label+": "+error);Console.WriteLine(args);
+        Run(args);return p;
+    }
+    [STAThread] static void Main(string[] args){
+        Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");string root=args[1];
+        string src=Path.Combine(root,"Source & (test).mkv");
+        Run("-f lavfi -i testsrc2=size=320x180:rate=25:duration=0.48 -f lavfi -i sine=sample_rate=48000:duration=0.48 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s24le -ac 2 "+Fx.Q(src));
+        var j=Fx.Info(src);j.Path=src;j.Kind=MediaKind.Video;
+        Check(j.Probed&&j.HasVideo&&j.HasAudio,"Source fixture");
+        var xdc=Formats.All.Single(f=>f.VCodec=="xdcamhd422");
+        string x=Encode(j,xdc,"auto",root);var xi=Fx.Info(x);
+        Check(xi.VideoCodec=="mpeg2video"&&xi.PixFmt=="yuv422p"&&xi.Width==1920&&xi.Height==1080&&xi.AudioCodec=="pcm_s24le"&&xi.AudioRate==48000,"XDCAM format");
+        foreach(var f in Formats.All.Where(f=>f.Ext=="mxf"&&(f.VCodec=="dnxhr_hqx"||f.Muxer=="mxf_opatom"))){
+            string o=Encode(j,f,"auto",root);var info=Fx.Info(o);
+            Check(info.VideoCodec=="dnxhd"&&info.PixFmt==(f.VCodec=="dnxhr_hqx"?"yuv422p10le":"yuv422p")&&info.HasAudio==(f.Muxer!="mxf_opatom"),"MXF profile "+f.Label);
+        }
+        string h=Encode(j,Formats.All.First(f=>f.Ext=="mp4"&&f.VCodec=="h264"),"h265bd10",root);
+        Check(Fx.Info(h).VideoCodec=="hevc"&&Fx.Info(h).PixFmt=="yuv420p10le","Mastering HEVC main");
+        foreach(var f in Formats.All.Where(f=>f.ACodec=="mlp")){
+            string o=Encode(j,f,"auto",root);Check(Fx.Info(o).AudioCodec=="mlp","MLP "+f.Ext);
+            string hash="-map 0:a:0 -c:a pcm_s24le -f hash -hash sha256 -";
+            string orig=Fx.Capture("-v error -i "+Fx.Q(src)+" "+hash).Trim();
+            Check(orig.StartsWith("SHA256=")&&orig==Fx.Capture("-v error -i "+Fx.Q(o)+" "+hash).Trim(),"MLP decoded PCM mismatch "+f.Ext);
+        }
+        string bd=Path.Combine(root,"disc"),stream=Path.Combine(bd,"bdmv","stream");
+        Directory.CreateDirectory(stream);Directory.CreateDirectory(Path.Combine(bd,"bdmv","playlist"));
+        string clip=Path.Combine(stream,"00001.M2TS");File.WriteAllBytes(clip,new byte[]{0});
+        string err;var disc=DiscScanner.Detect(bd,out err);
+        Check(disc!=null&&disc.IsBluray&&!disc.Protected&&File.Exists(DiscScanner.ClipPath(disc,"00001")),"Mixed-case disc tree");
+        Directory.CreateDirectory(Path.Combine(bd,"aacs"));disc=DiscScanner.Detect(bd,out err);Check(disc.Protected,"Protection detection preserved");
+        using(var d=new LocalSettingsSearch(new[]{new LocalSettingsSearch.Hit{Title="Preset",Detail="encoder"},new LocalSettingsSearch.Hit{Title="loudnorm",Detail="loudness",Filter="loudnorm"}})){
+            d.Show();Application.DoEvents();var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            ((TextBox)typeof(LocalSettingsSearch).GetField("query",flags).GetValue(d)).Text="loudness";
+            var list=(ListBox)typeof(LocalSettingsSearch).GetField("results",flags).GetValue(d);
+            Check(list.Items.Count==1&&((LocalSettingsSearch.Hit)list.Items[0]).Filter=="loudnorm","Search selection");d.Close();
+        }
+        Console.WriteLine("PASS: actual main XDCAM HD422, MXF HQX/OP-Atom, mastering HEVC, raw/MKA MLP decoded PCM, disc tree and settings search");
+    }
+}
