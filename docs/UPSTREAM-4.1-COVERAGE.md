@@ -11,7 +11,7 @@ Evidence: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop
 | G1 | MainFormTools.cs:97–144, Smart Crop checkbox and per-file worker filter | P02 closed: per-source Smart Crop integrated, reusing existing detector. |
 | G2 | MainFormTools.cs:104,121,145–153, Smart Dedup checkbox and mpdecimate/VFR worker | P02 closed: per-source VFR Smart Dedup retains original timestamps and audio sync. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462267303). |
 | G3 | QualityCheck.cs:48–50,55,68,117, output/reference VMAF, PSNR, SSIM | P03 closed: optional post-encode reference metrics, default OFF, explicit unavailable/incompatible routes; successful output retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48463243400). |
-| G4 | Integrations.cs:87,94,108,118,163,203 (MediaInfo, OIIO, RAW, MKVToolNix, ExifTool, VapourSynth) | Audit actual equivalent functionality before opening implementation tasks. Named entries absent in targeted current files do not prove absence of functionality. Locally installed helpers only; no new network install workflow. |
+| G4 | Integrations.cs:87,94,108,118,163,203 (MediaInfo, OIIO, RAW, MKVToolNix, ExifTool, VapourSynth) | P07 closed: all six local Toolbox entries, original options and helper scripts, optional local dependencies only; [pinned source](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48471401596), [live Windows smoke](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48472205576). |
 | G5 | QuickConvert.cs and batches 117–118 | Compare exact remaining resolution/codec variants, not a blanket expansion. |
 
 ## 2026-12-10 — second reconciliation pass
@@ -33,7 +33,7 @@ Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desk
 | 13–14, 477–490 | Depth Anything and depth-driven 2D→3D excluded. |
 | 15–20, 506–568 | P06: existing VR, 11 stereo modes, GIF/WebP/APNG, stickers, JPEG/PNG sheets, representative thumbnails retained; upstream `thumbnail` contains no distinct black/blur detector. Added missing SBS row-interleaved layout and VR/stereo filter handoff. [Pinned preset list](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48466633038). |
 | 21–23, 575–589 | P06: smart chapter text-only option, MP4/MOV chapter and metadata verified copy, FFmetadata import/export, editable MKV text tags and MP4 supported text/track-name fields. Retain playback metadata and packet/timestamp verification, reject independent data tracks and unrepresentable metadata rather than silent loss. Picture ExifTool actions remain P07. [Exact upstream editor audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48466337824). |
-| 24–29, 596–629 | Local MediaInfo report, MKVToolNix track/remux/extract/title, ExifTool, OIIO picture conversion, RAW development explicitly upstream. Existing ffprobe inventory is not MediaInfo. Local VapourSynth script engine exists (97); compare standalone template/export UI before adding anything. G4 remains open; no new download installer. |
+| 24–29, 596–629 | P07: MediaInfo text/JSON; MKVToolNix identify/remux/extract/title; ExifTool report/copy operations; VapourSynth template/FFmpeg output; OIIO info/conversion and RAW development. Existing Toolbox controls and binary Y4M driver reused; in-place edit and script execution require confirmation. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48472205576) exercised all six, including synthetic DNG→PNG/EXR; full real-media format matrix and owner GUI acceptance remain P14. No new installer. |
 | 30, 641–654 | EXR float32/DPX10 implemented (40); upstream half EXR, DPX16, TIFF16/PNG16, trim/start numbering need comparison against current image sequence paths. |
 | 31, 655–666 | Four proxy codecs verified (12); burn-in timecode explicitly deferred in ToolkitMedia.cs:238. Existing no-overwrite rule retained; do not silently overwrite. |
 | 32–36, 673–740 | Audio/video sync, multicam, editor, transitions and keyframes evidenced (43–50); check remaining behavior combinations against source, not blanket gaps. |
@@ -94,7 +94,7 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | Huge32K.cs | R | Inspect algorithms and dependencies before scope classification |
 | HwMonitor.cs | E | LocalHeif/LocalHardwareMonitor; 101–102 |
 | Installers.cs | R | Preserve baseline; audit conventional deltas; no new AI/network |
-| Integrations.cs | R | Local script and metadata routes; G4 |
+| Integrations.cs | E | P07 closed; local helper actions and standalone VapourSynth |
 | Kandinsky.cs | X | New AI/network excluded; inspect mixed conventional features |
 | LosslessTools.cs | E | HdrTools/LosslessTools/VerifiedMkv; 1,35–39,99,110,116 |
 | Loudness.cs | E | Loudness/LoudnessProduction; 18 |

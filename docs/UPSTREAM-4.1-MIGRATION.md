@@ -1,14 +1,13 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P06, [0a509b9a10b7](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/0a509b9a10b79c9320435ed27ba64eef01ccb0d9), 17/18 initial push CI passed; chapter-title and mdta preservation corrected, [specialized CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48467488227) passed. Next: P07.
+Branch: `test/upstream-4.1-lite`. Last verified: P07, [00393b8e4387](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/00393b8e4387377aec8ca7ecdacae2bd47a286f3), [specialized Windows CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48472205576) passed (build/package, STA, all six live helpers). Next: P08.
 
-Completed: P01–P06. Remaining: P07–P14 (8 groups). Groups include review items, not necessarily new implementations.
+Completed: P01–P07. Remaining: P08–P14 (7 groups). Groups include review items, not necessarily new implementations.
 
 ## Remaining checklist
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P07 | Review/port | Toolbox #24–29 local MediaInfo/MKVToolNix/ExifTool/OIIO/RAW and standalone VapourSynth actions; existing local helpers, no new installers. |
 | P08 | Open | Toolbox #30–31 missing upstream image sequence choices and proxy timecode; reuse current output paths. |
 | P09 | Open | Toolbox #37 mask-to-main-filter handoff; reuse existing mask implementation. |
 | P10 | Review/port | Toolbox P and #32–36,39–42,47–50: compare exact missing local editor/Pipeline/benchmark/recovery/plugin/preset/QC actions, close equivalent entries; no network/CLI/AI. |
