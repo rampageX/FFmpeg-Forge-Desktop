@@ -499,7 +499,7 @@ namespace FFmpegForge
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
                                 Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"||preset=="vhs"),
                                     "DVD, anime, compressed and progressive VHS Restoration presets without stabilization are enabled.");
-                                if(preset=="vhs")Require(i.Field=="progressive"&&!i.Interlaced&&!r.TimingChanged,"VHS temporal repair requires progressive original-rate input.");
+                                if(preset=="vhs")Require(i.Field=="progressive"&&!i.Interlaced&&!r.TimingChanged&&start==0&&Math.Abs(duration-i.Duration)<0.000001&&!r.GeometryChanged&&r.V.Count==0&&r.Cache==null,"VHS temporal repair requires progressive full-source original-rate input as the first video node.");
                                 Require(i.Field=="progressive"||i.Interlaced||r.Deinterlaced,"Restoration requires known field order.");
                                 var restore=new RestoreSettings {Enabled=true,Strength=n.Int("str",1)};
                                 Restoration.ApplyPreset(restore,preset);

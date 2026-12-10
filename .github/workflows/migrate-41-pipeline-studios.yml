@@ -591,7 +591,7 @@ jobs:
                   Output(studio,ll," (studios)");Output(studio,ss," (studio baseline)");
                   var sp=Plan(studio,input,dir);
                   Check(sp.Count==2&&sp[0].Arguments.Contains("deblock=")&&sp[0].Arguments.Contains("lutrgb=")&&sp[0].Arguments.Contains("lut3d=")&&!sp[1].Arguments.Contains("-vf"),"Studio composition or isolation");
-                  rr.P["src"]="0";Reject(()=>Plan(studio,input,dir),"complex VHS preset");rr.P["src"]="1";
+                  rr.P["src"]="0";Reject(()=>Plan(studio,input,dir),"trimmed temporal VHS preset");rr.P["src"]="1";
                   rr.P["stab"]="1";Reject(()=>Plan(studio,input,dir),"stabilization");rr.P["stab"]="0";
                   ll.P["mix"]="50";Check(Plan(studio,input,dir)[0].Arguments.Contains("blend=all_expr"),"Partial LUT missing blend");ll.P["mix"]="100";
                   ll.P["file"]=Path.Combine(dir,"missing.cube");Reject(()=>Plan(studio,input,dir),"missing LUT");ll.P["file"]=lut;
@@ -605,6 +605,13 @@ jobs:
                   string hashes="-select_streams v:0 -show_packets -show_data_hash sha256 -show_entries packet=data_hash -of csv=p=0 ";
                   var changed=Fx.Probe(hashes+Fx.Q(sp[0].Destination));var original=Fx.Probe(hashes+Fx.Q(sp[1].Destination));
                   Check(!string.IsNullOrWhiteSpace(changed)&&!string.IsNullOrWhiteSpace(original)&&changed!=original,"Studio filters did not change encoded video");
+                  var vh=new Pipeline();var vs=vh.Add("source",0,0);var vr=vh.Add("restore",0,0,"src","0","str","1");vh.Link(vs,vr);
+                  Output(vh,vr," (VHS traditional)");
+                  var vp=Plan(vh,input,dir);
+                  Check(vp.Count==1&&vp[0].Arguments.Contains("tmedian=radius=1")&&vp[0].Arguments.Contains("grayworld"),"VHS preset graph");
+                  PipelineExec.Execute(vp,null,Console.WriteLine,()=>false);
+                  Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(vp[0].Destination)).Contains("nb_read_frames=100"),"VHS full-source frame count");
+                  Console.WriteLine("PASS: actual progressive full-source conventional VHS preset");
                   var cp=new Pipeline();var cs=cp.Add("source",0,0);
                   var eqc=cp.Add("ffmpeg",0,0,"chain","eq=contrast=1.08");cp.Link(cs,eqc);
                   var cn=cp.Add("cache",0,0);cp.Link(eqc,cn);
