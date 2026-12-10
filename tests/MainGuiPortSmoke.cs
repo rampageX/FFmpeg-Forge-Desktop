@@ -52,10 +52,10 @@ class MainGuiPortSmoke {
             Check(list.Items.Count==1&&((LocalSettingsSearch.Hit)list.Items[0]).Filter=="loudnorm","Search selection");d.Close();
         }
         double rate=0; string fpsError;
-        int rc=Runner.Run(Runner.FFmpeg,"-hide_banner -nostdin -loglevel error -progress pipe:1 -nostats -re -f lavfi -i testsrc2=size=160x90:rate=25:duration=1.2 -f null -",1.2,x=>{},x=>{},()=>false,out fpsError,x=>{if(x>0)rate=x;});
+        int rc=Runner.Run(Runner.FFmpeg,"-hide_banner -nostdin -loglevel error -progress pipe:1 -nostats -re -f lavfi -i testsrc2=size=160x90:rate=25:duration=1.2 -f null -",1.2,progress=>{},line=>{},()=>false,out fpsError,fps=>{if(fps>0)rate=fps;});
         Check(rc==0&&rate>0,"Actual FFmpeg encoding FPS: "+fpsError);
         string still=Path.Combine(root,"scope.png");
-        using(var img=new System.Drawing.Bitmap(32,24)){img.SetPixel(0,0,System.Drawing.Color.Red);img.Save(still,System.Drawing.Imaging.ImageFormat.Png);}
+        using(var img=new System.Drawing.Bitmap(32,24)){using(var g=System.Drawing.Graphics.FromImage(img))g.Clear(System.Drawing.Color.Red);img.Save(still,System.Drawing.Imaging.ImageFormat.Png);}
         using(var preview=new PreviewWindow()){
             preview.Show();Application.DoEvents();
             var flags=BindingFlags.Instance|BindingFlags.NonPublic;
