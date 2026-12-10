@@ -1,9 +1,9 @@
-name: Forge Lite 4.1 migration - P07 local integrations source audit
+name: Forge Lite 4.1 migration - P07 local integrations
 
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['.github/workflows/migrate-41-integrations.yml']
+    paths: ['src/Integrations.cs','src/ToolboxForm.cs','tools/forge_media.py','tools/forge_vpy.py','tests/IntegrationsSmoke.cs','build.bat','.github/workflows/migrate-41-integrations.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,30 +34,53 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Read exact P07 source and local helper entry points
+      - name: Build portable candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing STA UI regression
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare optional local helpers in CI only
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/Integrations.cs') })
-          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
-          $root = $dirs[0].FullName
-          $files = @(Get-ChildItem (Join-Path $root src) -File -Filter '*.cs')
-          if ($files.Count -ne 73) { throw 'Source count mismatch' }
-          $names = [string[]]@($files.Name)
-          [Array]::Sort($names, [StringComparer]::Ordinal)
-          $manifest = -join ($names | ForEach-Object { "$_`t$((Get-FileHash (Join-Path $root "src/$_") -Algorithm SHA256).Hash.ToLowerInvariant())`n" })
-          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($manifest))).ToLowerInvariant()
-          if ($hash -ne '0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a') { throw 'Source manifest mismatch' }
-          function Show-Source($path, $first, $last) {
-            $lines = @(Get-Content -LiteralPath $path)
-            for ($i=$first; $i -le [Math]::Min($last,$lines.Count); $i++) {
-              Write-Output ("P07 {0}:{1}: {2}" -f (Split-Path $path -Leaf),$i,$lines[$i-1])
-            }
-          }
-          Show-Source (Join-Path $root 'src/Integrations.cs') 1 10000
-          Show-Source (Join-Path $root 'src/ToolboxForm.cs') 590 635
-          $helpers = @(Get-ChildItem $root -Recurse -File -Filter '*.py' | Where-Object { $_.Name -match '(?i)(media|raw|oiio|exif|vapour|vpy)' })
-          foreach ($f in $helpers) {
-            if ($f.Length -le 65536) { Show-Source $f.FullName 1 10000 }
-            else { Write-Output ("P07 HELPER {0} ({1} bytes)" -f $f.Name,$f.Length) }
-          }
+          $sandbox = Join-Path $env:RUNNER_TEMP 'P07 & toolbox'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          New-Item -ItemType File (Join-Path $sandbox 'portable.txt') | Out-Null
+          python -m venv (Join-Path $sandbox 'Tools/venv')
+          if ($LASTEXITCODE -ne 0) { throw 'Media venv failed' }
+          & (Join-Path $sandbox 'Tools/venv/Scripts/python.exe') -m pip install --disable-pip-version-check pymediainfo OpenImageIO rawpy tifffile
+          if ($LASTEXITCODE -ne 0) { throw 'Media packages failed' }
+          python -m venv (Join-Path $sandbox 'QTGMC/venv')
+          if ($LASTEXITCODE -ne 0) { throw 'QTGMC venv failed' }
+          & (Join-Path $sandbox 'QTGMC/venv/Scripts/python.exe') -m pip install --disable-pip-version-check 'vapoursynth==81' 'vapoursynth-bestsource==23'
+          if ($LASTEXITCODE -ne 0) { throw 'VapourSynth dependency failed' }
+          choco install mkvtoolnix exiftool -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'MKVToolNix/ExifTool dependency failed' }
+          'C:/ProgramData/chocolatey/bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Actual local helper smoke tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'P07 & toolbox'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'Missing FFmpeg' }
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'IntegrationsSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/IntegrationsSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Smoke compilation failed' }
+          & $exe $ff.FullName $sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'P07 smoke failed' }

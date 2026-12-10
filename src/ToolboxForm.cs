@@ -233,9 +233,12 @@ namespace FFmpegForge
             if (t.Open != null) { t.Open(this, host, files.SelectedItem as string ?? files.Items.Cast<string>().FirstOrDefault()); return; }
             string m = t.Missing != null ? t.Missing() : null;
             if (m != null) { Log(m); return; }
-            if (!File.Exists(Runner.FFmpeg) || !File.Exists(Runner.FFprobe)) { Log("FFmpeg was not found (main window > FFmpeg location…)."); return; }
             var c = Ctx();
+            bool standalone = new[]{"24","25","26","28","29"}.Contains(t.No) || (t.No=="27" && String.IsNullOrWhiteSpace(c.S("script")));
+            if (!standalone && (!File.Exists(Runner.FFmpeg) || !File.Exists(Runner.FFprobe))) { Log("FFmpeg was not found (main window > FFmpeg location…)."); return; }
             if (t.Input != "none" && c.Files.Count == 0) { Log("Add a file first (Add files…, From the queue, or drag files onto the list)."); return; }
+            if (t.No=="25" && c.I("op")==3 && MessageBox.Show(this,"Set the title in place? This modifies the original MKV files.","MKVToolNix",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return;
+            if (t.No=="27" && !String.IsNullOrWhiteSpace(c.S("script")) && MessageBox.Show(this,"Run this local script with your account permissions? Review it first.\n"+c.S("script"),"VapourSynth",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return;
             busy = true; cancel = false; bRun.Enabled = false; bCancel.Enabled = true; bar.Value = 0;
             Log("— " + t.Name);
             var sw = Stopwatch.StartNew();
@@ -305,6 +308,17 @@ namespace FFmpegForge
             if(j.IsHdr || j.Is10Bit || j.PixFmt!="yuv420p") throw new InvalidOperationException("This visual analysis is currently calibrated for SDR 8-bit yuv420p.");
             return j;
         }
+        static void IntegrationTools(List<TTool> l)
+        {
+            const string C = "Integrations";
+            l.Add(new TTool { Cat = C, No = "24", Name = "MediaInfo", Desc = "The full MediaInfo report (MediaInfoLib through pymediainfo): every technical property of every track, as text or JSON.", Input = "media", Missing = () => Integrations.MediaInfoReady ? null : "Install pymediainfo in local Tools/venv.", Run = Integrations.MediaInfoReport }.Add(TParam.Pick("fmt", "Report", 0, "Text", "JSON")));
+            l.Add(new TTool { Cat = C, No = "25", Name = "MKVToolNix", Desc = "Uses your MKVToolNix installation: track list (mkvmerge -J), lossless remux to MKV, extract all tracks / attachments / chapters (mkvextract), set the title in place (modifies original, confirmation required).", Missing = () => Integrations.MkvMerge != null ? null : "MKVToolNix not found in Program Files, Tools or PATH.", Run = Integrations.MkvAction }.Add(TParam.Pick("op", "Operation", 0, "Track list (mkvmerge -J)", "Remux to MKV (mkvmerge)", "Extract every track + chapters + attachments", "Set the title in place (mkvpropedit)")).Add(TParam.Text("title", "Title (for mkvpropedit)")));
+            l.Add(new TTool { Cat = C, No = "26", Name = "ExifTool", Desc = "Phil Harvey's ExifTool: read every tag (EXIF, XMP, IPTC, QuickTime, maker notes), remove GPS location, remove writable metadata (retains orientation and color tags), or copy the metadata of another file — on pictures and videos.", Input = "media", Missing = () => Integrations.ExifTool != null ? null : "ExifTool not found in Tools or PATH.", Run = Integrations.ExifAction }.Add(TParam.Pick("op", "Operation", 0, "Read every tag (report)", "Remove GPS location (copy)", "Remove all metadata (copy)", "Copy the metadata of another file (copy)")).Add(TParam.File("src", "Metadata source file", "All files|*.*")));
+            l.Add(new TTool { Cat = C, No = "27", Name = "VapourSynth", Desc = "Runs a VapourSynth script (.vpy) and encodes its output with FFmpeg. The script gets the selected video as 'src' (BestSource is installed with QTGMC). Leave the script empty to create a template next to the video.", Run = Integrations.VpyAction }.Add(TParam.File("script", "Script (.vpy)", "VapourSynth scripts|*.vpy;*.py")).Add(TParam.Pick("enc", "Encode", 0, "H.264 MP4 (CRF 16)", "H.265 10-bit MKV", "FFV1 lossless MKV", "ProRes 422 HQ MOV")));
+            l.Add(new TTool { Cat = C, No = "28", Name = "OpenImageIO", Desc = "OpenImageIO (Academy Software Foundation): detailed picture information, and conversion between EXR, TIFF, DPX, PNG, JPEG, HDR, PSD (read), JPEG 2000, WebP… with the bit depth you choose.", Input = "image", Missing = () => Integrations.OiioReady ? null : "Install OpenImageIO in local Tools/venv.", Run = Integrations.OiioReport }.Add(TParam.Pick("to", "Operation", 0, "Information only", "Convert to OpenEXR", "Convert to TIFF", "Convert to PNG", "Convert to JPEG", "Convert to DPX", "Convert to WebP", "Convert to Radiance HDR")).Add(TParam.Pick("bits", "Bit depth", 0, "Keep", "8-bit", "16-bit", "16-bit half float", "32-bit float")));
+            l.Add(new TTool { Cat = C, No = "29", Name = "Advanced RAW pictures", Desc = "Develops camera RAW files (CR2/CR3, NEF, ARW, DNG, RAF, ORF, RW2… through LibRaw / rawpy): camera or automatic white balance, exposure, highlight recovery, demosaicing algorithm, 16-bit TIFF / PNG or linear EXR. Batch: add many files.", Input = "image", Missing = () => Integrations.RawReady ? null : "Install rawpy and OpenImageIO in local Tools/venv.", Run = Integrations.RawDevelop }.Add(TParam.Pick("wb", "White balance", 0, "As shot (camera)", "Automatic", "Daylight (none)")).Add(TParam.Num("ev", "Exposure (EV)", -4, 4, 0, 0.25, 2)).Add(TParam.Pick("hl", "Highlights", 2, "Clip", "Unclip", "Blend", "Rebuild")).Add(TParam.Pick("demosaic", "Demosaicing", 0, "AHD", "DCB", "VNG", "PPG", "Linear")).Add(TParam.Pick("out", "Output", 0, "16-bit TIFF", "16-bit PNG", "Linear OpenEXR (half)", "JPEG (preview)")).Add(TParam.Bool("half", "Half size (fast)")));
+        }
+
         public static List<TTool> All(){return All(false);}
         public static List<TTool> All(bool includePluginApply)
         {
@@ -356,6 +370,7 @@ namespace FFmpegForge
             }});
             l.Add(new TTool {Cat="Metadata",No="22",Name="MKV / MP4 chapter editor",Desc="Edit chapter starts, ends and titles; OGM/YouTube/FFmetadata import and export. Verified copy without re-encoding.",Open=(w,h,f)=>{using(var d=new ChapterEditorForm(f))d.ShowDialog(w);}});
             l.Add(new TTool {Cat="Metadata",No="23",Name="Advanced metadata editor",Desc="Edit supported global and track text tags and default/forced flags in MKV/MP4/MOV. Verified copy; preserves encoded media.",Input="media",Open=(w,h,f)=>{using(var d=new MetadataEditorForm(f))d.ShowDialog(w);}});
+            IntegrationTools(l);
             const string M="Media outputs";
             l.Add(new TTool {Cat=M,No="15",Name="VR 180 / 360 projection",Desc="Explicit projection conversion using FFmpeg v360. Tagged progressive SDR MKV; audio copied; no spherical playback metadata is authored. Output width divisible by 96.",Run=SpatialVideo.Vr}
                 .Add(TParam.Pick("mode","Projection",0,SpatialVideo.VrKinds)).Add(TParam.Num("yaw","Yaw (degrees)",-180,180,0)).Add(TParam.Num("pitch","Pitch (degrees)",-90,90,0)).Add(TParam.Num("fov","Horizontal FOV",30,150,100)).Add(TParam.Num("w","Output width",96,7680,1920,96)).Add(TParam.Pick("enc","Output codec",0,"H.264 CRF17","FFV1 lossless")).Add(TParam.Bool("tofilters","Add to conversion filters (no export)",false)));
