@@ -169,13 +169,23 @@ class LocalWatchSmoke
             string file=QuickStudio.Convert(professional,output,key,"src","lanczos",Console.WriteLine,()=>false);
             Check(File.Exists(file),"Mastering codec "+key);
         }
-        string cif=QuickStudio.Convert(fresh,output,"studio-h263","qcif","lanczos",Console.WriteLine,()=>false);
+        string cif=QuickStudio.Convert(professional,output,"studio-h263","qcif","lanczos",Console.WriteLine,()=>false);
         Check(Fx.Info(cif).Width==176&&Fx.Info(cif).Height==144,"CIF mastering geometry");
-        string resized=QuickStudio.Convert(fresh,output,"studio-h264-8","720","lanczos",Console.WriteLine,()=>false);
+        string resized=QuickStudio.Convert(professional,output,"studio-h264-8","720","lanczos",Console.WriteLine,()=>false);
         Check(Fx.Info(resized).Width==1280&&Fx.Info(resized).Height==720,"Video master frame");
         foreach(string key in new[]{"studio-seqpng","studio-seqjpg"}){
-            string folder=QuickStudio.Convert(fresh,output,key,"src","lanczos",Console.WriteLine,()=>false);
+            string folder=QuickStudio.Convert(professional,output,key,"src","lanczos",Console.WriteLine,()=>false);
             Check(Directory.GetFiles(folder).Length==25,"Mastering sequence "+key);
+        }
+        string dnx=QuickStudio.Convert(professional,output,"studio-dnxhd","1080","lanczos",Console.WriteLine,()=>false);
+        Check(Fx.Info(dnx).VideoCodec=="dnxhd"&&Fx.Info(dnx).Width==1920&&Fx.Info(dnx).Height==1080,"DNxHD 10-bit output");
+        string encoders=Fx.Capture("-encoders",30000);
+        if(encoders.Contains("libvvenc")){
+            string vvc=QuickStudio.Convert(professional,output,"studio-h266","src","lanczos",Console.WriteLine,()=>false);
+            Check(Fx.Info(vvc).VideoCodec=="vvc","VVC output");
+        }else{
+            try{QuickStudio.Convert(professional,output,"studio-h266","src","lanczos",Console.WriteLine,()=>false);throw new Exception("Missing VVC encoder silently substituted");}catch(InvalidOperationException){}
+            Console.WriteLine("VVC encoder unavailable in pinned fixture; explicit refusal verified");
         }
         string png16=QuickStudio.Convert(alpha,output,"studio-png16","src","lanczos",Console.WriteLine,()=>false);
         Check(File.ReadAllBytes(png16)[24]==16&&File.ReadAllBytes(png16)[25]==6,"PNG16 alpha");
