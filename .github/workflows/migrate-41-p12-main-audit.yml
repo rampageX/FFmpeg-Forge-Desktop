@@ -34,39 +34,29 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Review pinned inherited deltas and remaining main GUI entries
+      - name: Read only outstanding P12 source bodies
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference=$false
           $src=Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter MainForm.cs | Select-Object -First 1
           if(!$src){throw 'MainForm.cs missing'}
           $up=$src.DirectoryName
-          $base='4a585bd2c56bbb5115373767d30a829a03cd3fa0'
-          git fetch --no-tags --depth=1 origin $base
-          if($LASTEXITCODE -ne 0){throw 'Baseline fetch failed'}
-          $old=Join-Path $env:RUNNER_TEMP 'p12-baseline'
-          New-Item -ItemType Directory -Force $old | Out-Null
-          git archive --format=zip "--output=$old/baseline.zip" $base src
-          if($LASTEXITCODE -ne 0){throw 'Baseline archive failed'}
-          Expand-Archive "$old/baseline.zip" "$old/base" -Force
-          foreach($f in @('AudioTracks.cs','DiscRip.cs','Filters.cs','Qtgmc.cs','RipForm.cs','Controls.cs','Design216.cs','Formats.cs','Engine.cs','MainForm.cs','Preview.cs','Program.cs')){
-            $diff=@(git -c core.quotepath=false diff --no-index --ignore-space-at-eol --no-color --unified=2 -- "$old/base/src/$f" "$up/$f")
-            if($LASTEXITCODE -gt 1){throw "Diff failed: $f"}
-            Write-Output ("P12_DIFF_COUNT {0}: {1}" -f $f,$diff.Count)
-            if($f -in @('MainForm.cs','Engine.cs','Controls.cs','Design216.cs','Formats.cs','Preview.cs','Program.cs')){
-              foreach($l in $diff){if($l -match '^@@|^\+(?!\+\+).*(public |private |static |new FlatBtn|new ToolStripMenuItem|\.Click|new Choice|V\("|A\("|I\("|case "|\.Add\(|Text\s*=|Label\s*=|CheckBox|ComboBox|MenuItem|Settings|GpuEncoders|Vulkan|ForceVideoArgs|\.Checked)'){Write-Output ("P12_DELTA {0}: {1}" -f $f,$l)}}
-            }else{
-              foreach($l in $diff){Write-Output ("P12_DIFF {0}: {1}" -f $f,$l)}
-            }
+          $patterns=@{
+            'MainForm.cs'='cbBurn|cbTc|txtMeta|MetaArgs|BurnSubs|ApeEngine|HasCover|Timecode|BurnSubsFile|timecode|\\.Fps\\s*=|LastFps'
+            'Engine.cs'='BurnSubs|Timecode|HasCover|cover\\.jpg|CoverArt|LastFps|ApeEngine|fps='
+            'Formats.cs'='ApeEngine|\\bape\\b|MLP in Matroska'
+            'AudioTracks.cs'='Cover|Timecode'
           }
-          foreach($f in @('Ape.cs','OptiPulsar.cs','Optix.cs','VeFx.cs','AboutForm.cs','AppInfo.cs','Design41.cs','SearchBox.cs','MainFormTools.cs')){
+          foreach($f in ($patterns.Keys | Sort-Object)){
             $lines=@(Get-Content "$up/$f")
-            Write-Output ("P12_MODULE {0}: {1}" -f $f,$lines.Count)
+            $selected=[System.Collections.Generic.SortedSet[int]]::new()
             for($i=0;$i -lt $lines.Count;$i++){
-              if($i -lt 24 -or $lines[$i] -match '^\s*(?:(?:public|private|protected|internal|static|sealed|partial|async|override|virtual)\s+)+(?:[^;{]+\s+)?\w+\s*\(|new FlatBtn|new ToolStripMenuItem|\.Click\s*\+=|Text\s*=\s*"'){
-                Write-Output ("P12_ENTRY {0}:{1}: {2}" -f $f,($i+1),$lines[$i].Trim())
+              if($lines[$i] -match $patterns[$f]){
+                for($k=[Math]::Max(0,$i-14);$k -le [Math]::Min($lines.Count-1,$i+14);$k++){[void]$selected.Add($k)}
               }
             }
+            foreach($k in $selected){Write-Output ("P12_REMAIN {0}:{1}: {2}" -f $f,($k+1),$lines[$k])}
           }
+          $lines=@(Get-Content "$up/Ape.cs")
+          for($i=0;$i -lt $lines.Count;$i++){Write-Output ("P12_REMAIN Ape.cs:{0}: {1}" -f ($i+1),$lines[$i])}
           $global:LASTEXITCODE=0
