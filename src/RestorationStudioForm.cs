@@ -123,7 +123,7 @@ namespace FFmpegForge
             var n = new List<string>();
             var r = Get();
             n.Add("Treatments: " + r.Summary() + ".");
-            if(r.Stabilize)n.Add("Smart stabilisation: two-pass libvidstab at conversion, tagged progressive Rec.709 8-bit MKV, full source only. Still-frame preview excludes stabilisation.");
+            if(r.Stabilize)n.Add("Smart stabilisation: two-pass libvidstab at conversion, tagged progressive Rec.709 8-bit MKV, full source only. Film spot/dust repair, deflicker and colour correction can be combined. Still-frame preview excludes stabilisation.");
             n.Add("Conversion: SDR 8-bit; VHS, spot repair, dust, chromatic aberration, colour correction, deblock, deflicker, denoise, moire, deband, grain and same-rate bwdif. Temporal spot repair requires progressive full-source original-rate input. Tagged progressive Rec.709 10-bit: denoise/deband only with HEVC/AV1/FFV1. PQ/HLG: denoise/deband only, new MKV, full source without HDR mastering/dynamic metadata; source and output scanned. Tagged 10-bit denoise/deband preview uses the native signal, then converts for display (Hable for PQ/HLG). Unsupported combinations block conversion.");
             notes.Text = string.Join(" ", n.ToArray());
         }

@@ -73,8 +73,8 @@ namespace FFmpegForge
             if(s.Format.Ext!="mkv"||s.Overwrite||s.CoverMode!=0||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||LoudnessProduction.Active(s))
                 return "Two-pass stabilisation currently requires new MKV, original resolution/rate and full duration, without cover or measured loudness.";
             var r=s.Restore;
-            if(r.Vhs||r.Deblock||r.Deflicker||r.Repair||r.Dust||r.Color||r.ChromaAb||r.Moire)
-                return "Stabilisation currently combines with denoise, deband and grain; disable other restoration filters.";
+            if(r.Vhs||r.Deblock||r.ChromaAb||r.Moire)
+                return "Stabilisation supports film spot/dust repair, deflicker, colour correction, denoise, deband and grain; disable incompatible treatments.";
             return null;
         }
         public static string Prepared(Job j,ConvSettings s)
@@ -98,7 +98,10 @@ namespace FFmpegForge
             s.StabTransform=path;
             try{
                 string demux=Formats.ExtOf(j.Path)=="mkv"?"matroska":"mov";
-                string vf="vidstabdetect=shakiness="+new[]{4,6,8}[s.Restore.Strength]+":accuracy=12:result='"+path.Replace("\\","/").Replace(":","\\:")+"'";
+                var before=s.Clone();before.Restore=s.Restore.Clone();
+                before.Restore.Stabilize=false;before.Restore.Denoise=false;before.Restore.Moire=false;before.Restore.ChromaAb=false;before.Restore.Color=false;before.Restore.Deband=false;
+                string prefix=Restoration.PreChain(j,before,null);
+                string vf=(String.IsNullOrEmpty(prefix)?"":prefix+",")+"vidstabdetect=shakiness="+new[]{4,6,8}[s.Restore.Strength]+":accuracy=12:result='"+path.Replace("\\","/").Replace(":","\\:")+"'";
                 string help=Fx.Capture("-hide_banner -h filter=vidstabdetect",20000);
                 if(help!=null&&help.Contains("fileformat")&&help.Contains("ascii"))vf+=":fileformat=ascii";
                 string args="-hide_banner -nostdin -xerror -loglevel error -progress pipe:1 -nostats -protocol_whitelist file -f "+demux+" -i "+Fx.Q(j.Path)+" -map 0:v:0 -an -sn -dn -vf "+Fx.Q(vf)+" -fps_mode passthrough -f null -";

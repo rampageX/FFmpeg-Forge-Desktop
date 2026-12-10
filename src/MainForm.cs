@@ -1219,8 +1219,9 @@ namespace FFmpegForge
                         if(preview.ShowDialog(this)!=DialogResult.OK)return;
                         string reason;var plan=AutoPilotProduction.Create(j,f.Report,preview.Result,j.SettingsFor(Snapshot()),out reason);
                         if(plan==null){MessageBox.Show(this,reason,"AutoPilot — repair not applied",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
-                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged. Conversion will not start automatically.","AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged."+(f.ConvertNow?"\nStart conversion of this file only.":"\nConversion will not start automatically."),"AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
                         j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);SaveSessionQueue();
+                        if(f.ConvertNow)BeginInvoke((Action)(()=>StartConversion(j)));
                     }
                 }
             });
@@ -2549,7 +2550,8 @@ namespace FFmpegForge
         }
 
         void UpdatePauseButton(){btnPause.Text=pauseRequested?"Resume":"Pause";btnPause.Icon=pauseRequested?"play":"pause";}
-        void StartConversion()
+        void StartConversion(){StartConversion(null);}
+        void StartConversion(Job only)
         {
             if (running) return;
             if(localWatch!=null&&localWatch.Busy){Log("A local quick conversion is running.",Theme.Accent1);return;}
@@ -2571,7 +2573,8 @@ namespace FFmpegForge
             if(ColorProduction.Active(s)) Log("Color Studio grade "+s.Grade.Name+" enabled for this queue.",Theme.Accent1);
             if(AudioLabProduction.Active(s))Log("Audio Lab enabled for this queue: "+s.AudioLab.Summary(),Theme.Accent1);
             if(LoudnessProduction.Active(s))Log("Measured linear loudness enabled; first pass per file, verified output.",Theme.Accent1);
-            var targets = (list.SelectedItems.Count > 1 ? list.SelectedItems.Cast<ListViewItem>() : list.Items.Cast<ListViewItem>()).ToArray();
+            var targets = (only!=null?list.Items.Cast<ListViewItem>().Where(it=>ReferenceEquals(it.Tag,only)):list.SelectedItems.Count > 1 ? list.SelectedItems.Cast<ListViewItem>() : list.Items.Cast<ListViewItem>()).ToArray();
+            if(targets.Length==0)return;
             var jobs = targets.Select(it=>(Job)it.Tag).ToList();
             foreach(var job in jobs)
             {

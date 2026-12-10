@@ -186,6 +186,17 @@ jobs:
                       Reject(j,st,sto);
                   }finally{StabilizationProduction.Cleanup(st);}
                   Reject(stj,st,sto);
+                  foreach(string preset in new[]{"film","super8"}){
+                      var film=S();film.Restore=new RestoreSettings{Enabled=true};Restoration.ApplyPreset(film.Restore,preset);
+                      string fo=Path.Combine(dir,"Stabilised "+preset+".mkv");
+                      StabilizationProduction.Prepare(stj,film,()=>false,null);
+                      try{
+                          string fc=Build(stj,film,fo);Check(fc.Contains("vidstabtransform=")&&fc.Contains("tmedian=")&&fc.IndexOf("tmedian=")<fc.IndexOf("vidstabtransform="),"Film cleanup order");
+                          Run(stj,film,fo);StabilizationProduction.Verify(stj,film,fo,()=>false);
+                          Check(Hash(fo,"0:a:0","-vn -c:a pcm_s16le")==Hash(stsrc,"0:a:0","-vn -c:a pcm_s16le"),"Film audio identity");
+                      }finally{StabilizationProduction.Cleanup(film);}
+                  }
+                  Console.WriteLine("PASS: Super8/film presets with two-pass motion analysis on the same restored frames");
                   Console.WriteLine("PASS: SDR/HDR regressions plus actual two-pass libvidstab, filtered frame count, audio identity, no deshake fallback, source isolation and cancellation");
               }
           }

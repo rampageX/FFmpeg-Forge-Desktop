@@ -342,7 +342,7 @@ namespace FFmpegForge
             r.StabilizationAvailable=!r.Interlaced&&StabilizationProduction.SourceCheck(job)==null;
             if(re.Stabilize||r.StabilizationAvailable)
                 r.Steps.Add(new AutoPilotStep("stab","Two-pass stabilisation",
-                    r.StabilizationAvailable?"Optional libvidstab; full source/native size and rate/new MKV. Only denoise, deband and grain may accompany it. Still preview excludes motion correction.":"Source is outside the supported progressive Rec.709 8-bit route.",true));
+                    r.StabilizationAvailable?"Optional libvidstab; full source/native size and rate/new MKV. Compatible progressive film repair may accompany it. Still preview excludes motion correction.":"Source is outside the supported progressive Rec.709 8-bit route.",true));
             re.Stabilize=false;
             r.Notes = (r.Interlaced ? "Interlaced source" : "Progressive source") + (r.Mono ? ", black & white" : "") +
                       (r.Noise >= 60 ? ", heavy noise" : r.Noise >= 35 ? ", noticeable noise" : "") + (r.Compression >= 60 ? ", strong compression" : "") +
@@ -454,7 +454,8 @@ namespace FFmpegForge
         readonly Job job;
         readonly Panel body;
         readonly Label status;
-        readonly FlatBtn bApply;
+        readonly FlatBtn bApply,bConvert;
+        public bool ConvertNow;
         readonly List<CheckBox> stepChecks = new List<CheckBox>();
         Image thumbImage;
         protected override void OnFormClosed(FormClosedEventArgs e) { cancel = true; if (thumbImage != null) thumbImage.Dispose(); base.OnFormClosed(e); }
@@ -471,9 +472,11 @@ namespace FFmpegForge
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Side, Padding = new Padding(Theme.S(18), Theme.S(12), Theme.S(18), Theme.S(12)) };
             bApply = new FlatBtn("Review repair preview") { Dock = DockStyle.Right, Width = Theme.S(210), Enabled = false, Primary = true };
             var bClose = new FlatBtn("Close") { Dock = DockStyle.Left, Width = Theme.S(110) };
-            foot.Controls.Add(bApply); foot.Controls.Add(bClose);
+            bConvert = new FlatBtn("Apply and convert") { Dock = DockStyle.Right, Width = Theme.S(150), Enabled=false };
+            foot.Controls.Add(bConvert); foot.Controls.Add(bApply); foot.Controls.Add(bClose);
             bClose.Click += (s, e) => Close();
             bApply.Click += (s, e) => { Collect(); DialogResult = DialogResult.OK; Close(); };
+            bConvert.Click += (s,e)=>{Collect();ConvertNow=true;DialogResult=DialogResult.OK;Close();};
             body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(Theme.S(18)) };
             status = new Label { Dock = DockStyle.Top, Height = Theme.S(30), ForeColor = Theme.Muted, Text = "Analysing " + Path.GetFileName(job.Path) + "…", TextAlign = ContentAlignment.MiddleLeft };
             Controls.Add(body); Controls.Add(foot);
@@ -554,7 +557,7 @@ namespace FFmpegForge
             stack.Add(tgt);
             for (int i = stack.Count - 1; i >= 0; i--) body.Controls.Add(stack[i]);
             body.ResumeLayout(true);
-            bApply.Enabled = true;
+            bApply.Enabled = true; bConvert.Enabled=true;
         }
 
         static byte[] ReadAll(Stream s) { using (var m = new MemoryStream()) { s.CopyTo(m); return m.ToArray(); } }
