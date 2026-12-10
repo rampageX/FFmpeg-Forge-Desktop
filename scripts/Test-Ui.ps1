@@ -463,32 +463,40 @@ finally {
 if (-not $emptySettings.ContainsKey('ui_rip_bounds')) { throw 'RIP bounds not saved' }
 Write-Host 'PASS: DVD RIP window remembers geometry in the same settings dictionary'
 
-# Transient ContextMenuStrip lifecycle: exercise the framework's item-click
-# close path and the ordinary dismiss path, not just menu construction.
-$menuHelper = $asm.GetType('FFmpegForge.TransientMenu', $true)
-$registerMenu = $menuHelper.GetMethod('DisposeAfterClose', [Reflection.BindingFlags]'Static,NonPublic')
-$onItemClicked = [System.Windows.Forms.ToolStripDropDown].GetMethod('OnItemClicked', [Reflection.BindingFlags]'Instance,NonPublic')
-$menuOwner = New-Object System.Windows.Forms.Form
-try {
-    $menuOwner.Show()
-    foreach ($mode in @('item','dismiss','item','dismiss')) {
-        $menu = New-Object System.Windows.Forms.ContextMenuStrip
-        try {
-            $item = $menu.Items.Add('Test action')
-            [void]$registerMenu.Invoke($null, @($menuOwner,$menu))
-            $menu.Show($menuOwner, [System.Drawing.Point]::new(10,10))
-            if (-not $menu.Visible) { throw 'Transient menu failed to open' }
-            if ($mode -eq 'item') {
-                $eventArgs = [System.Windows.Forms.ToolStripItemClickedEventArgs]::new($item)
-                [void]$onItemClicked.Invoke($menu, @($eventArgs))
-            } else {
-                $menu.Close([System.Windows.Forms.ToolStripDropDownCloseReason]::AppClicked)
+# Exercise the framework's actual menu close path using typed .NET arguments.
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System;
+using System.Reflection;
+using System.Drawing;
+using System.Windows.Forms;
+public static class TransientMenuSmoke
+{
+    public static void Run(Assembly assembly)
+    {
+        var register = assembly.GetType("FFmpegForge.TransientMenu", true).GetMethod("DisposeAfterClose", BindingFlags.Static | BindingFlags.NonPublic);
+        var onItemClicked = typeof(ToolStripDropDown).GetMethod("OnItemClicked", BindingFlags.Instance | BindingFlags.NonPublic);
+        using (var owner = new Form())
+        {
+            owner.Show();
+            foreach (bool click in new bool[] { true, false, true, false })
+            {
+                using (var menu = new ContextMenuStrip())
+                {
+                    var item = menu.Items.Add("Test action");
+                    register.Invoke(null, new object[] { owner, menu });
+                    menu.Show(owner, new Point(10, 10));
+                    if (!menu.Visible) throw new Exception("Transient menu failed to open");
+                    if (click) onItemClicked.Invoke(menu, new object[] { new ToolStripItemClickedEventArgs(item) });
+                    else menu.Close(ToolStripDropDownCloseReason.AppClicked);
+                    if (menu.Visible) throw new Exception("Transient menu failed to close");
+                    if (menu.IsDisposed) throw new Exception("Menu disposed before WinForms close returned");
+                    Application.DoEvents();
+                    if (!menu.IsDisposed) throw new Exception("Menu was not disposed after UI dispatch");
+                }
             }
-            if ($menu.Visible) { throw "Transient menu did not close: $mode" }
-            if ($menu.IsDisposed) { throw "Menu disposed before WinForms close returned: $mode" }
-            [System.Windows.Forms.Application]::DoEvents()
-            if (-not $menu.IsDisposed) { throw "Menu was not disposed after UI dispatch: $mode" }
-        } finally { if (-not $menu.IsDisposed) { $menu.Dispose() } }
+        }
     }
-} finally { $menuOwner.Dispose() }
+}
+'@
+[TransientMenuSmoke]::Run($asm)
 Write-Host 'PASS: transient menu item click and dismissal finish before deferred disposal'
