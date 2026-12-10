@@ -8,6 +8,15 @@ namespace FFmpegForge
     public static class ColorProduction
     {
         public static bool Active(ConvSettings s){return s.Grade!=null&&s.Grade.Enabled&&!s.Grade.IsNeutral;}
+        public static bool HdrLightActive(ConvSettings s){return s.Grade!=null&&s.Grade.Enabled&&(s.Grade.HdrMaxCll!=0||s.Grade.HdrMaxFall!=0);}
+        public static string HdrLightCheck(Job j,ConvSettings s){
+            if(!HdrLightActive(s))return null;
+            var g=s.Grade;
+            if(g.HdrMaxCll<1||g.HdrMaxCll>10000||g.HdrMaxFall<1||g.HdrMaxFall>g.HdrMaxCll)return "Invalid MaxCLL / MaxFALL."; 
+            if(!HdrStudioProduction.Tagged(j)||j.ColorTransfer!="smpte2084"||s.Format==null||s.Format.Kind!=MediaKind.Video||s.Format.Dynamic||s.Format.Ext!="mkv"||(s.VCodec=="auto"?s.Format.VCodec:s.VCodec)!="h265")return "Writing MaxCLL / MaxFALL requires tagged PQ 10-bit video and software HEVC (x265) MKV output.";
+            if(!g.IsNeutral||s.SmartResume||s.SmartCrop||s.SmartDedup||s.SeqExport!=0||s.CoverMode!=0||s.Overwrite||s.KeepVideo||s.ResW!=0||s.ResH!=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||j.TimelineTrim!=null||s.SdrHdr!=0||RestorationProduction.Active(s)||LoudnessProduction.Active(s)||s.RtxActive||s.ScaleActive||s.OptiEnabled||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled)||AudioTracks.Active(s)||s.Deint!=0||s.Rotate!=0||!String.IsNullOrWhiteSpace(s.FilterComplex)||!String.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0||s.Filters.Any(f=>f.Enabled&&f.Kind=='V')||s.BurnSubs>=0)return "HDR light metadata writing requires an unchanged PQ signal, native size/rate, full source, and no separate video treatments.";
+            return null;
+        }
         static bool Between(double v,double lo,double hi){return v>=lo&&v<=hi;}
         public static bool Tagged10(Job j){return j.PixFmt=="yuv420p10le"&&j.ColorSpace=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorPrimaries=="bt709"&&(j.ColorRange=="tv"||j.ColorRange=="mpeg")&&j.FieldOrder=="progressive";}
         public static bool Codec10(string key){return new[]{"h265","av1","nvh265","nvav1","ffv1"}.Contains(key);}
@@ -30,7 +39,7 @@ namespace FFmpegForge
             // interpretation, with FFmpeg's normal signal peak inference.
             return "zscale=pin=2020:tin="+j.ColorTransfer+":min=2020_ncl:rin=limited:t=linear:npl=100,format=gbrpf32le,zscale=p=709,tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p10le,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL";
         }
-        public static bool Keep10(Job j,ConvSettings s){return (Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s)||(Managed(s)&&j.PixFmt=="yuv420p10le");}
+        public static bool Keep10(Job j,ConvSettings s){return HdrLightActive(s)||(Tagged10(j)&&(Active(s)||RestorationProduction.Active(s)))||HdrStudioProduction.Active(j,s)||(Managed(s)&&j.PixFmt=="yuv420p10le");}
         public static string SdrSpace(Job j){
             if(j==null||!j.Probed||j.FieldOrder!="progressive"||(j.PixFmt!="yuv420p"&&j.PixFmt!="yuv420p10le")||(j.ColorRange!="tv"&&j.ColorRange!="mpeg")||j.ColorTransfer!="bt709")return null;
             if(j.ColorPrimaries=="bt709"&&j.ColorSpace=="bt709")return "709";
@@ -112,6 +121,7 @@ namespace FFmpegForge
         }
         public static string Check(Job j,ConvSettings s)
         {
+            if(HdrLightActive(s))return HdrLightCheck(j,s);
             if(!Active(s))return null;
             var g=s.Grade;
             if(s.Format==null||s.Format.Kind!=MediaKind.Video||j.Kind!=MediaKind.Video||!j.Probed||!j.HasVideo)

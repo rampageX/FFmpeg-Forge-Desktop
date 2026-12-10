@@ -648,10 +648,10 @@ namespace FFmpegForge
             bClear.Click += (s, e) => { G.MatchLut = null; ReloadAll(); };
             reloaders.Add(() => lbl.Text = string.IsNullOrEmpty(G.MatchLut) ? "No colour match" : "Colour match active");
             Head(p, "HDR — MaxCLL / MaxFALL");
-            Note(p, "Measures the brightest pixel (MaxCLL) and the brightest frame average (MaxFALL) in nits on 60 frames of an HDR10 / HLG video. The values can be written into H.265 encodes (HDR10 static metadata).");
+            Note(p, "Measures the brightest pixel (MaxCLL) and the brightest frame average (MaxFALL) in nits on 60 frames of an HDR10 / HLG video. Sampled estimates, not a full-source measurement. Write into software HEVC MKV for unchanged PQ sources; HLG is measurement only.");
             var bMeas = Add(p, new FlatBtn("Measure this video") { Height = Theme.S(32) });
             var hdrLbl = Add(p, new Label { Height = Theme.S(26), ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleLeft });
-            var chkWrite = Add(p, new CheckBox { Enabled = false, Text = "MaxCLL / MaxFALL (measurement only in this build)", ForeColor = Theme.Text, Height = Theme.S(26) });
+            var chkWrite = Add(p, new CheckBox { Enabled = job.ColorTransfer=="smpte2084", Text = "Write MaxCLL / MaxFALL into H.265 encodes", ForeColor = Theme.Text, Height = Theme.S(26) });
             bMeas.Click += (s, e) =>
             {
                 var measuredGrade = G; hdrLbl.Text = "Measuring…";
@@ -659,7 +659,7 @@ namespace FFmpegForge
                 {
                     int cll, fall; string err;
                     bool ok = ColorGrade.MeasureHdr(job, 60, () => IsDisposed, pr => { try { BeginInvoke((Action)(() => hdrLbl.Text = "Measuring… " + (int)(pr * 100) + " %")); } catch { } }, out cll, out fall, out err);
-                    try { BeginInvoke((Action)(() => { if (ok) { measuredGrade.HdrMaxCll = cll; measuredGrade.HdrMaxFall = fall; hdrLbl.Text = "MaxCLL " + cll + " nits · MaxFALL " + fall + " nits"; chkWrite.Checked = true; } else hdrLbl.Text = err; })); } catch { }
+                    try { BeginInvoke((Action)(() => { if (ok) { if(job.ColorTransfer=="smpte2084"){measuredGrade.HdrMaxCll=cll;measuredGrade.HdrMaxFall=fall;if(G==measuredGrade)chkWrite.Checked=true;} if(G==measuredGrade)hdrLbl.Text = "MaxCLL " + cll + " nits · MaxFALL " + fall + " nits"; } else hdrLbl.Text = err; })); } catch { }
                 }) { IsBackground = true }.Start();
             };
             chkWrite.CheckedChanged += (s, e) => { if (!chkWrite.Checked) { G.HdrMaxCll = 0; G.HdrMaxFall = 0; } };

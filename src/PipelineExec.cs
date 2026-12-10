@@ -869,6 +869,15 @@ namespace FFmpegForge
             Require(!result.Any||!mapped&&transfer=="smpte2084","Unexpected static HDR side data in the selected signal.");
             return result.Frames;
         }
+        internal static long InspectPqLight(string path,string codec,Func<bool> cancel,out string master,out string light)
+        {
+            path=AdvancedRecovery.RequireLocalResource(path);
+            string ext=Formats.ExtOf(path);
+            Require(new[]{"mkv","mp4","mov","m4v"}.Contains(ext),"HDR light metadata requires local MKV/MP4/MOV input.");
+            var result=VerifyDeep(path,ext=="mkv"?"matroska":"mov","yuv420p10le","bt2020nc","bt2020","smpte2084","tv",codec,cancel);
+            Require(result.NativeMaster==null,"Native AV1 mastering display is not admitted for this metadata route.");
+            master=result.Master;light=result.Light;return result.Frames;
+        }
         static StaticHdr VerifyDeep(string path,string demux,string pix,string matrix,string prim,string transfer,string range,string codec,Func<bool> cancel)
         {
             Cancel(cancel);

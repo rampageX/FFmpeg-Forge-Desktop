@@ -76,7 +76,7 @@ namespace FFmpegForge
         public AudioLabSettings AudioLab;
         public int LoudnessTarget=-1;
         public double LoudnessGain=double.NaN;
-        internal string HdrStudioPath;
+        internal string HdrStudioPath,HdrStudioMaster;
         internal long HdrStudioSize, HdrStudioFrames;
         internal DateTime HdrStudioWrite;
         internal string StabTransform, StabSource;
@@ -421,8 +421,9 @@ namespace FFmpegForge
                             string pix=va.Contains("_nvenc")?"p010le":"yuv420p10le";
                             va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                         }
+                        if(ColorProduction.HdrLightActive(s))va+=" -x265-params "+Q("hdr10=1:repeat-headers=1"+(s.HdrStudioMaster==null?"":":master-display="+s.HdrStudioMaster)+":max-cll="+s.Grade.HdrMaxCll.ToString(CultureInfo.InvariantCulture)+","+s.Grade.HdrMaxFall.ToString(CultureInfo.InvariantCulture));
                         post.Add(va);
-                        if(HdrStudioProduction.Active(job,s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");
+                        if(HdrStudioProduction.Active(job,s)||ColorProduction.HdrLightActive(s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");
                         else if(ColorProduction.Managed(s))post.Add("-color_primaries "+ColorProduction.OutputPrimaries(s)+" -color_trc bt709 -colorspace "+ColorProduction.OutputMatrix(s)+" -color_range tv");
                         else if(keep10||!string.IsNullOrEmpty(grade)||StabilizationProduction.Active(s))post.Add("-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv");
                     }

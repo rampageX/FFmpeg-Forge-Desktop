@@ -260,6 +260,18 @@ jobs:
                           }
                           tm.VCodec="ffv1";
                           Console.WriteLine("PASS: main Color Studio static HDR10 to SDR, FFV1 reference pixels, HEVC/AV1 tags and no obsolete metadata");
+                          var light=S();light.VCodec="h265";light.Grade=new GradeSettings{Enabled=true,HdrMaxCll=850,HdrMaxFall=320};
+                          string lightOut=Path.Combine(dir,"Measured light HEVC.mkv");
+                          Reject(mj,light,lightOut);HdrStudioProduction.Prepare(mj,light,()=>false);
+                          string lc=Build(mj,light,lightOut);
+                          Check(lc.Contains("max-cll=850,320")&&lc.Contains("master-display=")&&lc.Contains("yuv420p10le"),"HDR light arguments");
+                          Run(mj,light,lightOut);HdrStudioProduction.Verify(mj,light,lightOut,()=>false);
+                          Check(Fx.Info(lightOut).ColorTransfer=="smpte2084","HDR light output PQ");
+                          string metadata=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=max_content,max_average -of default=nw=1 "+Fx.Q(lightOut));
+                          Check(metadata.Contains("max_content=850")&&metadata.Contains("max_average=320"),"Actual HEVC light metadata");
+                          light.VCodec="av1";Reject(mj,light,lightOut);
+                          light.VCodec="h265";light.Grade.HdrMaxFall=900;Reject(mj,light,lightOut);
+                          Console.WriteLine("PASS: Color Studio MaxCLL/MaxFALL actual x265 write, preserved mastering display and frame count");
                       }
                       try{HdrStudioProduction.Prepare(hj2,tm,()=>true);throw new Exception("Cancelled HDR scan accepted");}catch(OperationCanceledException){}
                   }
