@@ -15,7 +15,8 @@ class MainGuiPortSmoke {
         string p=Path.Combine(root,"output-"+(key=="auto"?f.VCodec??f.ACodec:key)+"-"+Guid.NewGuid().ToString("N")+"."+f.Ext);
         double expected;string error;string args=CommandBuilder.Build(j,s,p,out expected,out error);
         Check(args!=null,"Build "+f.Label+": "+error);Console.WriteLine(args);
-        Run(args);return p;
+        Check(args.StartsWith("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats "),"Unexpected main command prefix");
+        Run(args.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));return p;
     }
     [STAThread] static void Main(string[] args){
         Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");string root=args[1];
