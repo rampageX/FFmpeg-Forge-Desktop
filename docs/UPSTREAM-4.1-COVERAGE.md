@@ -14,6 +14,45 @@ Evidence: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop
 | G4 | Integrations.cs:87,94,108,118,163,203 (MediaInfo, OIIO, RAW, MKVToolNix, ExifTool, VapourSynth) | Audit actual equivalent functionality before opening implementation tasks. Named entries absent in targeted current files do not prove absence of functionality. Locally installed helpers only; no new network install workflow. |
 | G5 | QuickConvert.cs and batches 117–118 | Compare exact remaining resolution/codec variants, not a blanket expansion. |
 
+## 2026-12-10 — second reconciliation pass
+
+Reviewed runtime HEAD unchanged since 119. Actual Git tree comparison at 5ea0e1e057273fd8feb50b1e3d6af7f9e8463ec5: Lite v2.3.5 has 29 src C# files; current has 95; 22 original files have identical Git blob SHA, seven changed (Compression, Engine, Formats, MainForm, Preview, Program, Rtx), zero removed. This proves file retention, not behavioral parity. All 16 push workflows on implementation 1f252988f29a352d5b643e73d7c525f31cab72a0 were independently queried and confirmed completed/success. It is not the full owner acceptance matrix.
+
+Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48447265730/job/148814090154), source 2c1bed7799838996c7943bddbe801f7c0cb90bed, with 296 LOCAL_AUDIT, 121 LITE_AUDIT, 366 QUICK_AUDIT lines. Use this instead of the older audit for detailed Toolbox/QuickConvert entries; compare against current source, not its older Lite snapshot.
+
+### Toolbox registration reconciliation (upstream ToolboxForm.cs)
+
+| Upstream tool number / entry | Current evidence and remaining gap |
+|---|---|
+| 1, lines 340–349 | Batch 119 verified export/measure; missing add-to-main-filter action. Keep distinct from G1 per-source automatic processing; reuse the same measurement core. |
+| 2, 351–381 | Scene CSV and EDL exist (10,14); per-scene pictures missing. |
+| 3, 383–392 | Frame-exact FFV1 split exists (14); keyframe-aligned stream-copy split missing. H.264 route needs comparison, not a new scene detector. |
+| 4–5, 394–409 | Silence editing and duplicate removal exist (111–113); compare remaining parameters; G2 covers main queue. |
+| 6–11, 434–475 | AI subject/background/vehicle detection excluded. Distinguish conventional fixed blurred-background reframing, classical OpenCV face fallback and CSRT manual object tracking (#10) from AI detection; inspect source/dependencies before deciding scope. No new AI runtime. |
+| 12, 476 | Interactive visual chroma key (key picker, similarity, softness, despill and background preview); not present in current Toolbox registrations; sticker colorkey is not equivalent. |
+| 13–14, 477–490 | Depth Anything and depth-driven 2D→3D excluded. |
+| 15–20, 506–568 | VR, stereo, animations, stickers, contact sheet, thumbnails exist (12,41–42); compare interleaved stereo, PNG sheet and representative-frame avoidance behavior; do not duplicate core. |
+| 21–23, 575–589 | Smart chapters and MKV chapter/tag editing exist (11,39,111–112,116); MP4 chapter write/edit, chapter import/export syntax and advanced track/global metadata review; use verified copy. |
+| 24–29, 596–629 | Local MediaInfo report, MKVToolNix track/remux/extract/title, ExifTool, OIIO picture conversion, RAW development explicitly upstream. Existing ffprobe inventory is not MediaInfo. Local VapourSynth script engine exists (97); compare standalone template/export UI before adding anything. G4 remains open; no new download installer. |
+| 30, 641–654 | EXR float32/DPX10 implemented (40); upstream half EXR, DPX16, TIFF16/PNG16, trim/start numbering need comparison against current image sequence paths. |
+| 31, 655–666 | Four proxy codecs verified (12); burn-in timecode explicitly deferred in ToolkitMedia.cs:238. Existing no-overwrite rule retained; do not silently overwrite. |
+| 32–36, 673–740 | Audio/video sync, multicam, editor, transitions and keyframes evidenced (43–50); check remaining behavior combinations against source, not blanket gaps. |
+| 37, 741 | Mask export verified (49); add-to-main-filter action missing (current ToolboxForm.cs:378). |
+| P, 748 | Local Pipeline exists; compare remaining local node/UI actions. |
+| 38, 749 | AI model comparison excluded; do not introduce AI engines. |
+| 39–42, 750–753 | Benchmark, resume, recovery, cache exist (51–71,93,95); separate owner acceptance. |
+| 43–46, 754–757 | Distributed/server/REST/CLI excluded. |
+| 47–48, 758–759 | Local data-only plugins and presets verified (74–76); compare trusted external local executable support; online catalog excluded. |
+| 49–50, 761–771 | Technical report and broadcast screening exist (13); compare measurable requirements; no claim of formal certification. |
+
+### QuickConvert delta (G5)
+
+Actual QuickConvert.cs:101–120,144–165,180–192: upstream adds mastering codec families and selectable size tiers. Current LocalWatchFolders.cs:23–58 has 36 explicit quick profiles and LocalQuickShell.cs grouped selectors. Missing or not yet evidenced in QuickConvert (not necessarily in main conversion): 10-bit H.264/HEVC/AV1 mastering, H.266, ProRes 4444 XQ, lossless HEVC 4:2:2/4:4:4, DNxHD, H.263, HuffYUV, MagicYUV, PNG/JPEG sequences, PNG16, codec-dependent resolution selectors (original/720/1080/4K/8K/16K/22K/32K and H.263 CIF family). Main/pipeline equivalents must be reused. Compare conventional scaling choices separately; no new AI upscaling. No blind Cartesian product of codecs, sizes and filters; respect actual encoder and input limits. Do not interpret old UI maximums as a mandate for unsupported hardware/huge test fixtures.
+
+### Still open before resuming
+
+Exact source-level deltas of inherited modules, remaining Pipeline node/UI registrations, local integrations, and classification of mixed/ambiguous modules. The new audit is evidence only; no new feature batch, no runtime changes, no release. Do not claim a functional completion percentage.
+
 ## All 73 upstream modules
 
 E = evidenced equivalent exists for some routes; B = baseline counterpart; G = concrete gap; R = more source review needed; X = excluded new function category, not deletion of existing Lite code. E/B do not imply parity. Mixed modules need feature-level review.
