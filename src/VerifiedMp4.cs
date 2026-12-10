@@ -105,7 +105,8 @@ namespace FFmpegForge
                     // Match the verified MKV route: ffmetadata stores chapter times only.
                     // FFmpeg treats a final escaped backslash as line continuation in titles.
                     for(int k=0;k<target.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+target[k].Title));
-                    if(edits.Count>0)args.Append(" -movflags +use_metadata_tags");
+                    // Preserve arbitrary existing mdta keys even for a chapter-only write.
+                    args.Append(" -movflags +use_metadata_tags");
                     foreach(var t in edits.Where(t=>FlagName(t.Key)==null))args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                     for(int i=0;i<streams.Count;i++){
                         var flags=Dispositions(streams[i],i,edits).Where(x=>Convert.ToString(x.Value)=="1").Select(x=>x.Key).ToArray();
