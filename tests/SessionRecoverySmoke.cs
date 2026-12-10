@@ -671,7 +671,8 @@ public static class SessionRecoverySmoke
         Check(loud.Settings["normalize"]=="0"&&loud.Settings["measured_loudness"]=="0","Measured loudness mapping");
         Reject(()=>LocalPresets.ParseLegacy(legacy+"outdir=C:\\unsafe\n"));
         Reject(()=>LocalPresets.ParseLegacy(legacy+"quality=1\n"));
-        Reject(()=>LocalPresets.ParseLegacy(legacy.Replace("vcodec = h264","vcodec = h265bd10")));
+        Check(LocalPresets.ParseLegacy(legacy.Replace("vcodec = h264","vcodec = h265bd10")).Settings["video_codec"]=="h265bd10","New supported mastering codec mapping");
+        Reject(()=>LocalPresets.ParseLegacy(legacy.Replace("vcodec = h264","vcodec = missing-encoder")));
         string pzip=Path.Combine(root,"preset plugin.zip");
         WritePluginZip(pzip,"plugin.ini","name=Plugin preset\ntype=preset\ncategory=Local\n[settings]\nquality=2\n");
         var pp=LocalPlugins.InstallZip(lib,pzip);Check(!pp.Enabled&&pp.Preset.Settings["quality"]=="Balanced","Inline upstream preset plugin");
