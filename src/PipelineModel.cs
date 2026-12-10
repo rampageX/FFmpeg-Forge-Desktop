@@ -222,7 +222,7 @@ namespace FFmpegForge
                 // engines (separate pass, lossless intermediate)
                 T("qtgmc", "QTGMC", "Engines", CFf, "QTGMC deinterlacing (existing local VapourSynth installation). Full tagged Rec.709 interlaced 25 fps MKV, first processing node; no bwdif fallback.").Engine = true;
                 l[l.Count - 1].Add(TParam.Pick("mode", "Rate", 0, "Double rate (50 / 60p)", "Same rate (25 / 30p)")).Add(TParam.Pick("order", "Field order", 0, "Automatic", "Top field first", "Bottom field first"));
-                var rest = T("restore", "Restoration Studio", "Engines", CFf, "Single-pass DVD, anime and compressed restoration; other presets and stabilization are pending.");
+                var rest = T("restore", "Restoration Studio", "Engines", CFf, "Single-pass DVD, anime, compressed and progressive VHS restoration; multi-pass presets retain the existing main Restoration route limits.");
                 rest.Add(TParam.Pick("src", "Source", 1, Restoration.SourceNames.Skip(1).Take(7).ToArray())).Add(TParam.Pick("str", "Strength", 1, "Light", "Balanced", "Strong")).Add(TParam.Bool("stab", "Stabilise"));
                 var vs=T("vapoursynth","VapourSynth script","Code",CCode,"Trusted local code. src is the incoming clip; set_output(0) must keep size, format and frame rate. Blank runtime uses the existing local QTGMC environment.");
                 vs.Engine=true;vs.Add(new TParam{Key="code",Label="Script",Kind="code",DefS="clip = src\nclip.set_output(0)\n"}).Add(TParam.File("runtime","Local Python (optional)","Python|python.exe;python3.exe"));

@@ -80,6 +80,22 @@ class MainGuiPortSmoke {
         j.OwnSettings=null;var shared=j.SettingsFor(common);
         Check(shared.Format==common.Format&&shared.VCodec=="h264","Common settings restored");
         Console.WriteLine("PASS: per-file format selection, independent filter snapshot, actual MKA output and unlock");
+        var repairFormat=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1");
+        string repairSource=Path.Combine(root,"repair-source.mkv");
+        Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -f lavfi -i sine=sample_rate=48000:duration=2 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s24le "+Fx.Q(repairSource));
+        var repairJob=Fx.Info(repairSource);
+        foreach(string name in new[]{"Repair","Dust","ChromaAb","Color"}){
+            var rs=new ConvSettings{Format=repairFormat,VCodec="ffv1",ACodec="copy",Restore=new RestoreSettings{Enabled=true,AutoDeint=false,Strength=2}};
+            typeof(RestoreSettings).GetField(name).SetValue(rs.Restore,true);
+            string ro=Path.Combine(root,"repair-"+name+".mkv"),re;double rd;
+            string ra=CommandBuilder.Build(repairJob,rs,ro,out rd,out re);
+            Check(ra!=null,"Restoration "+name+": "+re);
+            Run(ra.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
+            Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(ro)).Contains("nb_read_frames=50"),"Restoration "+name+" frame count");
+            string pcmCheck="-map 0:a:0 -c:a pcm_s24le -f hash -hash sha256 -";
+            Check(Fx.Capture("-v error -i "+Fx.Q(repairSource)+" "+pcmCheck).Trim()==Fx.Capture("-v error -i "+Fx.Q(ro)+" "+pcmCheck).Trim(),"Restoration "+name+" audio identity");
+        }
+        Console.WriteLine("PASS: upstream spot repair, dust, chromatic aberration and automatic colour correction actual main exports");
         string subs=Path.Combine(root,"Captions & (test).srt");
         File.WriteAllText(subs,"1\r\n00:00:00,000 --> 00:00:01,000\r\nTEST BURN\r\n");
         string subSource=Path.Combine(root,"text-source.mkv");

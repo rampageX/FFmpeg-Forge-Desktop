@@ -34,8 +34,10 @@ namespace FFmpegForge
             if((ColorProduction.Tagged10(j)||hdr)&&(!ColorProduction.Codec10(codec)||r.Vhs||r.Deblock||r.Deflicker||r.Moire||r.Grain>=2))
                 return "10-bit restoration supports denoise/deband and HEVC/AV1/FFV1 only; other repair filters and grain addition remain gated.";
             if(r.Stabilize){string reason=StabilizationProduction.Check(j,s);if(reason!=null)return reason;}
-            if(r.Repair||r.Dust||r.ChromaAb||r.Color)
-                return "Temporal spot repair, chromatic aberration and automatic colour repair are preview-only for now.";
+            if((r.Repair||r.Dust||r.ChromaAb||r.Color)&&(ColorProduction.Tagged10(j)||hdr||j.PixFmt!="yuv420p"))
+                return "Temporal spot repair, chromatic aberration and automatic colour correction require SDR 8-bit.";
+            if((r.Repair||r.Dust)&&(j.IsInterlaced||j.FpsNum<=0||j.FpsDen<=0||s.Fps!=0||s.TrimStart>0||s.TrimEnd>0||s.SmartDedup))
+                return "Temporal spot repair requires progressive full-source video at its original frame rate.";
             if(j.IsInterlaced&&!r.AutoDeint)
                 return "Enable Restoration automatic deinterlacing for interlaced sources.";
             return null;

@@ -70,10 +70,10 @@ namespace FFmpegForge
                    "[" + l + "m0]tmedian=radius=1[" + l + "m];[" + l + "m]split[" + l + "m1][" + l + "m2];" +
                    "[" + l + "p0]tpad=start=1:start_mode=clone[" + l + "p];" +
                    "[" + l + "n0]trim=start_frame=1,setpts=PTS-STARTPTS,tpad=stop=1:stop_mode=clone[" + l + "n];" +
-                   "[" + l + "p][" + l + "n]blend=all_expr='abs(A-B)'[" + l + "d1];" +
+                   "[" + l + "p][" + l + "n]blend=all_expr='abs(A-B)':shortest=1[" + l + "d1];" +
                    "[" + l + "c]split[" + l + "c1][" + l + "c2];" +
-                   "[" + l + "c1][" + l + "m1]blend=all_expr='abs(A-B)'[" + l + "d2];" +
-                   "[" + l + "d2][" + l + "d1]blend=all_expr='if(gt(A," + t + ")*lt(B," + t2 + "),255,0)'[" + l + "k];" +
+                   "[" + l + "c1][" + l + "m1]blend=all_expr='abs(A-B)':shortest=1[" + l + "d2];" +
+                   "[" + l + "d2][" + l + "d1]blend=all_expr='if(gt(A," + t + ")*lt(B," + t2 + "),255,0)':shortest=1[" + l + "k];" +
                    "[" + l + "c2][" + l + "m2][" + l + "k]maskedmerge";
         }
 

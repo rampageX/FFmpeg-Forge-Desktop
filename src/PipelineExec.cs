@@ -497,13 +497,13 @@ namespace FFmpegForge
                             case "autocrop":AutoCrop(r);break;
                             case "restore":
                                 string preset=Restoration.SourceKeys[1+n.Int("src",1)];
-                                Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"),
-                                    "Only DVD, anime and compressed Restoration presets without stabilization are enabled.");
+                                Require(!n.Bool("stab",false)&&(preset=="dvd"||preset=="anime"||preset=="compressed"||preset=="vhs"),
+                                    "DVD, anime, compressed and progressive VHS Restoration presets without stabilization are enabled.");
+                                if(preset=="vhs")Require(i.Field=="progressive"&&!i.Interlaced&&!r.TimingChanged,"VHS temporal repair requires progressive original-rate input.");
                                 Require(i.Field=="progressive"||i.Interlaced||r.Deinterlaced,"Restoration requires known field order.");
                                 var restore=new RestoreSettings {Enabled=true,Strength=n.Int("str",1)};
                                 Restoration.ApplyPreset(restore,preset);
-                                Require(!restore.Repair&&!restore.Dust&&!restore.Color&&!restore.Stabilize&&!restore.ChromaAb,
-                                    "Restoration preset requires an unsupported complex or multipass filter.");
+                                Require(!restore.Stabilize,"Restoration preset requires a separate stabilization pass.");
                                 if(i.Interlaced&&!r.Deinterlaced){r.V.Add("bwdif=mode=send_frame:parity=auto:deint=all");r.Deinterlaced=true;}
                                 var restoreSettings=new ConvSettings {Restore=restore};
                                 var clean=Restoration.PreChain(new Job {Width=i.W,Height=i.H},restoreSettings,null);

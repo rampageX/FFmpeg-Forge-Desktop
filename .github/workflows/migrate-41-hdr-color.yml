@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - HDR to SDR color management
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/ColorProduction.cs','src/RestorationProduction.cs','src/MainForm.cs','src/ColorStudioForm.cs','src/PipelineExec.cs','.github/workflows/migrate-41-hdr-color.yml']
+    paths: ['src/Engine.cs','src/ColorProduction.cs','src/RestorationProduction.cs','src/MainForm.cs','src/ColorStudioForm.cs','src/PipelineExec.cs','.github/workflows/migrate-41-hdr-color.yml']
   workflow_dispatch:
 
 permissions:
