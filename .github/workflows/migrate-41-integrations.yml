@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - P07 local integrations
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/Integrations.cs','src/ToolboxForm.cs','tools/forge_media.py','tools/forge_vpy.py','tests/IntegrationsSmoke.cs','build.bat','.github/workflows/migrate-41-integrations.yml']
+    paths: ['src/Integrations.cs','src/ToolboxForm.cs','tools/forge_media.py','tools/forge_vpy.py','tests/IntegrationsSmoke.cs','tests/p07-dng-fixture.py','build.bat','.github/workflows/migrate-41-integrations.yml']
   workflow_dispatch:
 
 permissions:
@@ -77,6 +77,8 @@ jobs:
           $sandbox = Join-Path $env:RUNNER_TEMP 'P07 & toolbox'
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { throw 'Missing FFmpeg' }
+          & (Join-Path $sandbox 'Tools/venv/Scripts/python.exe') tests/p07-dng-fixture.py (Join-Path $sandbox 'fixture.dng')
+          if ($LASTEXITCODE -ne 0) { throw 'DNG fixture failed' }
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           $exe = Join-Path $sandbox 'IntegrationsSmoke.exe'
           $assembly = Join-Path $sandbox 'FFmpegForge.exe'

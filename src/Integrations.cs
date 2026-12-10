@@ -44,7 +44,7 @@ namespace FFmpegForge
             {
                 foreach (var p in new[] { Path.Combine(ColorTools.Root, "exiftool", "exiftool.exe"), Path.Combine(AppPaths.AppDir, "exiftool.exe"), Path.Combine(ColorTools.Root, "exiftool", "exiftool") })
                     if (File.Exists(p)) return p;
-                return Which(AppPaths.IsWindows ? "exiftool.exe" : "exiftool");
+                return Which("exiftool.exe");
             }
         }
 
@@ -55,13 +55,13 @@ namespace FFmpegForge
                 var c = new List<string> { Path.Combine(ColorTools.Root, "mkvtoolnix"), Path.Combine(AppPaths.AppDir, "mkvtoolnix") };
                 foreach (var pf in new[] { Environment.GetEnvironmentVariable("ProgramFiles"), Environment.GetEnvironmentVariable("ProgramFiles(x86)") })
                     if (!string.IsNullOrEmpty(pf)) c.Add(Path.Combine(pf, "MKVToolNix"));
-                foreach (var d in c) if (File.Exists(Path.Combine(d, AppPaths.IsWindows ? "mkvmerge.exe" : "mkvmerge"))) return d;
-                string w = Which(AppPaths.IsWindows ? "mkvmerge.exe" : "mkvmerge");
+                foreach (var d in c) if (File.Exists(Path.Combine(d, "mkvmerge.exe"))) return d;
+                string w = Which("mkvmerge.exe");
                 return w != null ? Path.GetDirectoryName(w) : null;
             }
         }
-        public static string MkvMerge { get { string d = MkvDir; return d == null ? null : Path.Combine(d, AppPaths.IsWindows ? "mkvmerge.exe" : "mkvmerge"); } }
-        static string MkvTool(string n) { string d = MkvDir; return d == null ? null : Path.Combine(d, AppPaths.IsWindows ? n + ".exe" : n); }
+        public static string MkvMerge { get { string d = MkvDir; return d == null ? null : Path.Combine(d, "mkvmerge.exe"); } }
+        static string MkvTool(string n) { string d = MkvDir; return d == null ? null : Path.Combine(d, n + ".exe"); }
 
         static string Which(string exe)
         {

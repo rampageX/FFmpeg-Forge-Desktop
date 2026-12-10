@@ -30,6 +30,8 @@ class IntegrationsSmoke {
         File.WriteAllText(vpy,"clip=core.std.BlankClip(width=128,height=96,format=vs.YUV420P8,length=50,fpsnum=25,fpsden=1)\nclip.set_output()\n");
         Run("27",v,"script",vpy,"enc",2);
         Check(Toolbox.All().Single(t=>t.No=="29").P.Count==6,"RAW options");
-        Console.WriteLine("PASS: six P07 registrations; MediaInfo, MKVToolNix, ExifTool, OIIO and VapourSynth live smoke");
+        Run("29",Path.Combine(d,"fixture.dng"),"wb",1,"out",1);
+        Run("29",Path.Combine(d,"fixture.dng"),"wb",1,"out",2);
+        Console.WriteLine("PASS: six P07 registrations; MediaInfo, MKVToolNix, ExifTool, OIIO, RAW and VapourSynth live smoke");
     }
 }
