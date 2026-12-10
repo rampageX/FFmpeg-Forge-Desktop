@@ -35,3 +35,7 @@ Lite 2.3.5 uses only the Graphite Aurora palette from the upstream 3.0.1 Git tag
 ## Migration completion and acceptance
 
 Owner instruction: continue all outstanding local-only migration work without per-batch confirmation; batch IDs are audit references, not acceptance gates. Do not declare parity on the basis of compilation or a partial CI matrix. Preserve actual unsupported-route failures and distinguish physical GPU/visual owner acceptance from software fixture verification. Consolidate remaining source comparison, implementation and regression work before delivering one owner acceptance package. Existing release/merge restrictions remain.
+
+## Migration continuity (2026-12-10)
+
+The short UPSTREAM-4.1-MIGRATION.md control sheet is the active task source; UPSTREAM-4.1-CI-HISTORY.md is historical evidence, not a work queue. On resume inspect live HEAD, active CI and relevant source before selecting work. Do not reload the full history by default. Require a named upstream gap or reproducible defect before implementation; separate supported route limits from missing features and owner acceptance. Update current status and evidence together; documentation-only commits are not migration batches. No scheduled development or branch mutations; automation is CI monitoring only. Finish with consolidated Windows regression/package and owner acceptance, not an arbitrary batch target.
