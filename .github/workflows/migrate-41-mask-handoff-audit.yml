@@ -1,0 +1,50 @@
+name: Forge Lite 4.1 migration - P09 exact source audit
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/migrate-41-mask-handoff-audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-p09-audit
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Inspect upstream graphic mask handoff
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter EditorForms.cs | Select-Object -First 1
+          if (!$src) { throw 'EditorForms.cs missing' }
+          $lines = @(Get-Content $src.FullName)
+          $hit = Select-String -Path $src.FullName -Pattern 'class MaskEditorForm' | Select-Object -First 1
+          if (!$hit) { throw 'Mask editor missing' }
+          for ($i=$hit.LineNumber; $i -le [Math]::Min($lines.Count,$hit.LineNumber+250); $i++) { Write-Output ("P09 EditorForms.cs:{0}: {1}" -f $i,$lines[$i-1]) }
+          $root=$src.DirectoryName
+          foreach($f in Get-ChildItem $root -Filter '*.cs'){
+            Select-String -Path $f.FullName -Pattern 'AddVideoFilter|MaskEditorForm|MaskArgs|MaskGraph' | ForEach-Object { Write-Output ("P09 {0}:{1}: {2}" -f $f.Name,$_.LineNumber,$_.Line) }
+          }
