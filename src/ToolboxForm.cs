@@ -230,10 +230,11 @@ namespace FFmpegForge
         {
             if (busy || cur == null) return;
             var t = cur;
-            if (t.Open != null) { t.Open(this, host, files.SelectedItem as string ?? files.Items.Cast<string>().FirstOrDefault()); return; }
+            if (t.Open != null) { try{t.Open(this, host, files.SelectedItem as string ?? files.Items.Cast<string>().FirstOrDefault());}catch(Exception ex){Log("Error: "+ex.Message);} return; }
             string m = t.Missing != null ? t.Missing() : null;
             if (m != null) { Log(m); return; }
             var c = Ctx();
+            if(t.No=="33"&&c.B("editor")){if(!c.B("copies")){Log("Opening the aligned editor requires retained lossless copies.");return;}c.V["timeline"]=true;}
             bool standalone = new[]{"24","25","26","28","29"}.Contains(t.No) || (t.No=="27" && String.IsNullOrWhiteSpace(c.S("script")));
             if (!standalone && (!File.Exists(Runner.FFmpeg) || !File.Exists(Runner.FFprobe))) { Log("FFmpeg was not found (main window > FFmpeg location…)."); return; }
             if (t.Input != "none" && c.Files.Count == 0) { Log("Add a file first (Add files…, From the queue, or drag files onto the list)."); return; }
@@ -281,6 +282,7 @@ namespace FFmpegForge
                         busy = false; bRun.Enabled = true; bCancel.Enabled = false; bar.Value = cancel || failed ? 0 : 1;
                         foreach (var o in c.Outputs.Distinct()) { if (!outputs.Items.Contains(o)) outputs.Items.Insert(0, o); Log("→ " + o); }
                         Log(cancel ? "Cancelled." : failed ? "Failed; see log." : "Finished in " + secs.ToString("0.0") + " s.");
+                        if(!cancel&&!failed&&t.No=="33"&&c.B("editor"))try{string project=c.Outputs.Single(x=>Path.GetFileName(x)=="aligned.forgetimeline");MultitrackForm.OpenAligned(project,host);}catch(Exception ex){Log("Open aligned timeline: "+ex.Message);}
                     }));
                 }
                 catch { }
@@ -291,6 +293,7 @@ namespace FFmpegForge
 
     public static partial class Toolbox
     {
+        static void OpenMainModule(IToolHost h,IWin32Window w,string id){var m=h as MainForm;if(m==null)throw new InvalidOperationException("Open this tool from the main conversion window.");m.OpenToolboxModule(id,w);}
         static string Save(TCtx c,string path,string tag,string ext,string content)
         {
             Toolkit.CheckCancel(c.Cancel);
@@ -393,10 +396,10 @@ namespace FFmpegForge
             l.Add(new TTool {Cat=SY,No="32",Name="Automatic audio / video sync",Desc="Camera MKV first, separate mono/stereo audio recording second. FFT onset correlation; reject ambiguous matches. Replace or add aligned FLAC, copy video without truncation. Constant offset only.",Input="multi",RunAll=AudioSync.Sync}
                 .Add(TParam.Pick("mode","Result",0,"Replace camera audio","Add as first track; keep camera audio")).Add(TParam.Num("win","Analysis window (s)",5,300,120,5)).Add(TParam.Num("lag","Maximum offset (s)",0.1,120,30,0.1,1)));
             l.Add(new TTool {Cat=SY,No="33",Name="Multi-camera sync",Desc="2-9 camera MKVs, reference first. Export offsets, optional lossless common-interval copies, 60s multiview and editable camera-cut timeline. Copies require matching tagged Rec.709 CFR and single 48kHz PCM16/FLAC16 audio. Audio sample precision; nearest video frame with residual reported. No clock drift correction.",Input="multi",RunAll=AudioSync.Multicam}
-                .Add(TParam.Num("win","Analysis window (s)",5,300,120,5)).Add(TParam.Num("lag","Maximum offset (s)",0.1,120,30,0.1,1)).Add(TParam.Bool("copies","Aligned lossless copies",true)).Add(TParam.Bool("mosaic","Multiview check (up to 60s)",true)).Add(TParam.Bool("timeline","Create multicam timeline (requires copies)",false)));
-            l.Add(new TTool {Cat=SY,No="34",Name="Multitrack editing",Desc="Frame-based video and audio tracks, move, trim, split, mute, explicit gain, undo, project files and verified FFV1/FLAC render. Local tagged Rec.709 CFR MKV; same-track transitions, fades and clip-local keyframes available.",Input="none",Open=(w,h,f)=>{var ed=new MultitrackForm(h);ed.Show();}});
-            l.Add(new TTool {Cat=SY,No="35",Name="Video transitions",Desc="Open the multitrack editor and select Transition / fade. Fourteen explicit same-track overlap transitions, black fades and matching rendered preview. Audio gains remain explicit.",Input="none",Open=(w,h,f)=>{var ed=new MultitrackForm(h);ed.Show();}});
-            l.Add(new TTool {Cat=SY,No="36",Name="Keyframe parameter animation",Desc="Open the multitrack editor and select Keyframes. Animate opacity, fit scale, XY offset and volume with linear or smooth cubic interpolation. Visual keyframes and same-track transitions cannot be combined yet.",Input="none",Open=(w,h,f)=>{var ed=new MultitrackForm(h);ed.Show();}});
+                .Add(TParam.Num("win","Analysis window (s)",5,300,120,5)).Add(TParam.Num("lag","Maximum offset (s)",0.1,120,30,0.1,1)).Add(TParam.Bool("copies","Aligned lossless copies",true)).Add(TParam.Bool("mosaic","Multiview check (up to 60s)",true)).Add(TParam.Bool("timeline","Create multicam timeline (requires copies)",false)).Add(TParam.Bool("editor","Open aligned timeline in editor (requires copies)",false)));
+            l.Add(new TTool {Cat=SY,No="34",Name="Multitrack editing",Desc="Frame-based video and audio tracks, move, trim, split, mute, explicit gain, undo, project files and verified FFV1/FLAC render. Local tagged Rec.709 CFR MKV; same-track transitions, fades and clip-local keyframes available.",Input="none",Open=(w,h,f)=>{MultitrackForm.OpenFromToolbox(h,f,null);}});
+            l.Add(new TTool {Cat=SY,No="35",Name="Video transitions",Desc="Open the multitrack editor and select Transition / fade. Fourteen explicit same-track overlap transitions, black fades and matching rendered preview. Audio gains remain explicit.",Input="none",Open=(w,h,f)=>{MultitrackForm.OpenFromToolbox(h,f,"transitions");}});
+            l.Add(new TTool {Cat=SY,No="36",Name="Keyframe parameter animation",Desc="Open the multitrack editor and select Keyframes. Animate opacity, fit scale, XY offset and volume with linear or smooth cubic interpolation. Visual keyframes and same-track transitions cannot be combined yet.",Input="none",Open=(w,h,f)=>{MultitrackForm.OpenFromToolbox(h,f,"keyframes");}});
             l.Add(new TTool {Cat=SY,No="37",Name="Graphic mask editor",Desc="Draw rectangles, ellipses and polygons, feather/invert, nine local effects and frame range. Verified MKV export with copied audio. Tagged SDR CFR; export or add to the main conversion filters.",Open=(w,h,f)=>{using(var ed=new MaskEditorForm(f,h))ed.ShowDialog(w);}});
             l.Add(new TTool {Cat="Quality control",No="51",Name="Measured technical report",Desc="Full-file black/freeze/silence and loudness analysis. SDR 8-bit video, first audio track. Missing metrics explicitly marked.",Input="media",Run=(c,f)=>ToolkitQc.Report(c,f,false)}
                 .Add(TParam.Pick("fmt","Format",2,"HTML","JSON","HTML + JSON")).Add(TParam.Bool("measure","Decode and measure",true)));
@@ -406,6 +409,11 @@ namespace FFmpegForge
             l.Add(new TTool {Cat="Performance",No="39",Name="CPU / GPU benchmark",Desc="18 fixed upstream encoder, scaling and decoder tests; 1080p or 4K generated video. Explicit hardware routes, verified frame counts, cancellable, saved history.",Input="none",Open=(w,h,f)=>{using(var d=new BenchmarkForm())d.ShowDialog(w);}});
             l.Add(new TTool {Cat="Performance",No="40",Name="Resumable encoding",Desc="Encode in verified 60-second segments. Cancel and rerun the same source/settings to resume. Tagged Rec.709 8-bit or BT.2020 PQ/HLG 10-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1, or NVENC/QSV/AMF H.264/HEVC/AV1; optional verified audio stream copy. HDR only FFV1/x265/SVT-AV1 or HEVC/AV1 NVENC; Static HDR10 metadata: x265 only; dynamic HDR side data refused. No hardware fallback.",Run=ResumeEncoding.Export}.Add(TParam.Pick("enc","Encoder",0,"FFV1 lossless","x264 CRF23","x265","SVT-AV1","NVENC H.264","NVENC HEVC","NVENC AV1","QSV H.264","QSV HEVC","QSV AV1","AMF H.264","AMF HEVC","AMF AV1")).Add(TParam.Bool("copyaudio","Copy all existing audio tracks without encoding",false))); 
             l.Add(new TTool {Cat="Performance",No="40b",Name="Manage interrupted encodes",Desc="List saved resume states, segment counts and sizes. Delete selected or all inactive checkpoints with explicit confirmation. Active encodes, source and final output files are protected.",Input="none",Open=(w,h,f)=>{using(var d=new ResumeStateForm())d.ShowDialog(w);}});
+            l.Add(new TTool{Cat="Performance",No="P",Name="Forge Pipeline Studio",Desc="Local node editor, templates, branches, outputs and JSON workflows.",Input="none",Open=(w,h,f)=>{var m=h as MainForm;if(m!=null)m.OpenToolboxModule("P",w);else using(var d=new PipelineStudioForm(h))d.ShowDialog(w);}});
+            l.Add(new TTool{Cat="Performance",No="41",Name="Projects / automatic saving",Desc="Save/open local projects, restore the last autosave and configure automatic saving.",Input="none",Open=(w,h,f)=>OpenMainModule(h,w,"41")});
+            l.Add(new TTool{Cat="Performance",No="42",Name="Smart cache management",Desc="Review cache usage, clean inactive sessions and configure cleanup policy.",Input="none",Open=(w,h,f)=>OpenMainModule(h,w,"42")});
+            l.Add(new TTool{Cat="Plugins",No="47",Name="Local plugins",Desc="Manage locally installed plugins.",Input="none",Open=(w,h,f)=>{using(var d=new LocalPluginForm(LocalPlugins.Root))d.ShowDialog(w);}});
+            l.Add(new TTool{Cat="Plugins",No="48",Name="Local preset center",Desc="Browse, apply, save, import and export local presets.",Input="none",Open=(w,h,f)=>OpenMainModule(h,w,"48")});
             var pluginErrors=new List<string>();
             try{l.AddRange(LocalPlugins.Tools(LocalPlugins.Root,pluginErrors,includePluginApply));}catch(Exception ex){pluginErrors.Add(ex.Message);}
             if(pluginErrors.Count>0){string note=String.Join("; ",pluginErrors.ToArray());l.Add(new TTool{Cat="Plugins",Name="Plugin library warnings",Desc=note,Input="none",Open=(w,h,f)=>{using(var d=new LocalPluginForm(LocalPlugins.Root))d.ShowDialog(w);}});}

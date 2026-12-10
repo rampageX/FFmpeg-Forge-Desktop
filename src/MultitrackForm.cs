@@ -139,7 +139,7 @@ namespace FFmpegForge
             AddButton("Open…",()=>Safe(OpenProject));AddButton("Save…",()=>Safe(SaveProject));
             AddButton("Transition / fade…",()=>Safe(EditTransition));
             AddButton("Keyframes…",()=>Safe(EditKeyframes));
-            AddButton("Preview frame",()=>PreviewFrame());AddButton("Render…",()=>ChooseRender());
+            AddButton("Preview frame",()=>PreviewFrame());AddButton("Preview 5 s",()=>PreviewClip());AddButton("Render…",()=>ChooseRender());AddButton("Help",()=>ShowHelp(null));
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg};
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(315)));
             preview=new PictureBox{Dock=DockStyle.Fill,BackColor=Color.Black,SizeMode=PictureBoxSizeMode.Zoom};
@@ -231,6 +231,31 @@ namespace FFmpegForge
             p.Tracks.Insert(t,new MtTrack{Video=video,Name=(video?"V":"A")+(p.Tracks.Count(x=>x.Video==video)+1)});
             if(video)foreach(var c in p.Clips)c.Track++;
             Commit(p,-1,t);
+        }
+        public static void OpenFromToolbox(IToolHost host,string path,string topic){
+            var ed=new MultitrackForm(host);ed.Show();
+            if(!String.IsNullOrEmpty(path))ed.ImportInitial(path);
+            if(topic!=null)ed.ShowHelp(topic);
+        }
+        public static void OpenAligned(string path,IToolHost host){
+            var ed=new MultitrackForm(host);
+            try{ed.LoadFrom(path);ed.Show();ed.Seek(0);}catch{ed.Dispose();throw;}
+        }
+        public void ImportInitial(string path){
+            var p=Project;
+            Work(()=>{
+                var j=Fx.Info(path);
+                if(!j.Probed||(!j.HasVideo&&!j.HasAudio))throw new InvalidOperationException("Readable timeline media required.");
+                int track=j.HasVideo?1:2;
+                if(j.HasVideo&&j.FpsDen>0&&j.FpsNum%j.FpsDen==0&&new[]{24,25,30,50,60}.Contains(j.FpsNum/j.FpsDen))p.Fps=j.FpsNum/j.FpsDen;
+                if(j.HasVideo&&j.Width>=16&&j.Height>=16&&j.Width<=4096&&j.Height<=4096&&j.Width%2==0&&j.Height%2==0&&(long)j.Width*j.Height<=16777216){p.W=j.Width;p.H=j.Height;}
+                int index=Append(p,new[]{path},track,0,()=>cancel);
+                return ()=>Commit(p,index,track);
+            });
+        }
+        public void ShowHelp(string topic){
+            string help=topic=="transitions"?"Overlap two clips on the same video track; select the second clip and use Transition / fade. Audio gains remain explicit.":topic=="keyframes"?"Select a clip, open Keyframes, then set clip-local frame, property and value. Choose linear or smooth interpolation. Visual keyframes cannot be combined with transitions.":"Add media, drag clips to move or trim, S to split, Del to delete, Ctrl+Z to undo. Use Transition / fade and Keyframes for clip effects. Preview frame or render a five-second clip with sound. Save a local timeline or render lossless MKV.";
+            MessageBox.Show(this,help,"Multitrack editor",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
         static int Append(MtProject p,string[] paths,int track,int at,Func<bool> cancel){
             if(track<0||track>=p.Tracks.Count)throw new InvalidOperationException("Select a compatible track.");
@@ -417,6 +442,18 @@ namespace FFmpegForge
                 Toolkit.CheckCancel(c.Cancel);if(rc!=0||!File.Exists(png))throw new InvalidOperationException("Preview decode failed: "+err);
                 using(var b=new Bitmap(png))return new Bitmap(b);
             }finally{try{File.Delete(tmp);}catch{}try{File.Delete(png);}catch{}}
+        }
+        public static string RenderPreviewClip(MtProject p,int frame,string output,TCtx c){
+            if(frame<0||frame>=p.Frames)throw new InvalidOperationException("Playhead outside the timeline.");
+            return MultitrackRender.RenderRange(p,output,c,frame,Math.Min(5*p.Fps,p.Frames-frame));
+        }
+        void PreviewClip(){
+            var p=Project;int frame=timeline.Playhead;
+            Work(()=>{
+                string output=Path.Combine(CacheStore.TempDir("mtpreview"),Guid.NewGuid().ToString("N")+".mkv");
+                RenderPreviewClip(p,frame,output,new TCtx{Cancel=()=>cancel,Log=Log});
+                return ()=>{Log("Preview clip: "+output);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(output){UseShellExecute=true});};
+            });
         }
         void PreviewFrame(){var p=Project;int frame=timeline.Playhead;Work(()=>{
             var image=RenderPreview(p,frame,new TCtx{Cancel=()=>cancel,Log=Log});

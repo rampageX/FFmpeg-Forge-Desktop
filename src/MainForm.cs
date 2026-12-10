@@ -1258,6 +1258,15 @@ namespace FFmpegForge
                 if (f.ShowDialog(this) == DialogResult.OK) { liteGrades = f.Versions; liteGradeCurrent = f.Current; liteGradeEnabled=f.ApplyToConversion; Log("Color Studio grade "+liteGrades[liteGradeCurrent].Name+(liteGradeEnabled?" enabled for conversion":" kept for preview only"),Theme.Accent1); }
         }
 
+        internal void OpenToolboxModule(string id,IWin32Window owner)
+        {
+            if(running)throw new InvalidOperationException("Conversion is running.");
+            if(id=="P"){if(ReadyForLiteTool())using(var f=new PipelineStudioForm(this,liteGrades))f.ShowDialog(owner);return;}
+            if(id=="41"){using(var f=CreateProjectsDialog())f.ShowDialog(owner);return;}
+            if(id=="42"){using(var f=new CacheForm(CachePolicy.Read(settings),SaveCachePolicy))f.ShowDialog(owner);return;}
+            if(id=="48"){using(var f=new LocalPresetForm(LocalPresets.Root,CaptureLocalPreset,ApplyLocalPreset))f.ShowDialog(owner);return;}
+            throw new InvalidOperationException("Unknown toolbox module.");
+        }
         bool ReadyForLiteTool()
         {
             if (running) return false;

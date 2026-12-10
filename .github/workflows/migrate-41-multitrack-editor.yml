@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - multitrack editor
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MultitrackForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
+    paths: ['src/MultitrackForm.cs','src/PipelineStudio.cs','src/ToolboxForm.cs','.github/workflows/migrate-41-multitrack-editor.yml']
   workflow_dispatch:
 
 permissions:
@@ -150,6 +150,19 @@ jobs:
                       }
                       ed.Close();
                   }
+                  string pv=MultitrackForm.RenderPreviewClip(restored,5,Path.Combine(dir,"preview-range.mkv"),C());
+                  var pvVideo=Raw(pv,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"preview-range.yuv"));
+                  var pvAudio=Raw(pv,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"preview-range.pcm"));
+                  Check(pvVideo.SequenceEqual(ov.Skip(5*size))&&pvAudio.SequenceEqual(oa.Skip(5*spf*4)),"Range preview differs from full video/audio");
+                  foreach(string no in new[]{"P","41","42","47","48"})Check(Toolbox.All().Single(x=>x.No==no).Open!=null,"Toolbox entry "+no);
+                  Check(Toolbox.All().Single(x=>x.No=="33").P.Any(x=>x.Key=="editor"),"Multicam editor option");
+                  using(var studio=new PipelineStudioForm(null)){
+                      studio.Show();Application.DoEvents();
+                      var graph=PipelineTemplates.Templates()[0];Check(studio.ImportClipboardJson(graph.ToJson()),"Local clipboard graph import");
+                      Check(!studio.ImportClipboardJson("not JSON"),"Bad clipboard accepted");
+                      studio.Close();
+                  }
+                  Console.WriteLine("PASS: P10 local Toolbox launchers, multicam editor option, exact five-second-or-shorter video/audio preview, local Pipeline JSON import");
                   Check(!Directory.GetFiles(dir,".forge-project-*").Any(),"Project temporary leaked");
                   Console.WriteLine("PASS: STA editor import, trim, actual mouse drag, split, undo, save/replace/open, rendered frame preview, actual output and resized timeline painting");
                   Console.WriteLine("PASS: project roundtrip, split, black gaps, top-layer precedence, exact FFV1 pixels, stereo sample-level explicit gain mix, unsafe overlap and overwrite rejection");

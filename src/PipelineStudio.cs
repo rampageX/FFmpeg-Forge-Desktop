@@ -272,6 +272,8 @@ namespace FFmpegForge
             tb("Templates ▾", () => TemplatesMenu());
             tb("Open…", Open);
             tb("Save…", () => Save(false));
+            tb("Local library ▾",CommunityMenu);
+            tb("Manage cache…",()=>{if(busy)return;var m=host as MainForm;if(m!=null)m.OpenToolboxModule("42",this);else Log("Use the main window Cache management to clean inactive cache sessions.");});
 
             tb("+ Node ▾", () => { var pn = canvas.Pan; AddMenu(new PointF((canvas.Width / 2 - pn.X) / canvas.Zoom, (canvas.Height / 2 - pn.Y) / canvas.Zoom)); });
             tb("Group", GroupSelection);
@@ -449,8 +451,9 @@ namespace FFmpegForge
             {
                 Directory.CreateDirectory(CommunityDir);
                 string f = Path.Combine(CommunityDir, safe + ".forgepipe");
+                if(File.Exists(f)&&MessageBox.Show(this,"Replace "+Path.GetFileName(f)+"?","Local pipeline library",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
                 File.WriteAllText(f, P.ToJson(), new UTF8Encoding(false)); path = f;
-                Log("Saved in the community folder: " + f + " — share this file (JSON) or publish it in a catalogue.");
+                Log("Saved in the local pipeline library: " + f);
                 try { Process.Start("explorer.exe", "/select,\"" + f + "\""); } catch { }
                 return;
             }
@@ -477,6 +480,26 @@ namespace FFmpegForge
 
         void Show(ContextMenuStrip m) { m.Closed += (sender,e) => m.Dispose(); m.Show(Cursor.Position); }
 
+        public bool ImportClipboardJson(string json){
+            if(busy||String.IsNullOrEmpty(json)||json.Length>1048576){Log("Invalid or oversized pipeline JSON.");return false;}
+            string error;var p=Pipeline.FromJson(json,out error);
+            if(p==null){Log(error);return false;}
+            SetPipeline(p,null);if(error!=null)Log("! "+error);WarnCode(p);return true;
+        }
+        void CommunityMenu(){
+            if(busy)return;
+            var m=DarkMenu2();
+            m.Items.Add("Save to local library…",null,(s,e)=>Save(true));
+            m.Items.Add("Open local library folder",null,(s,e)=>{try{Directory.CreateDirectory(CommunityDir);Process.Start("explorer.exe",Fx.Q(CommunityDir));}catch(Exception ex){Log(ex.Message);}});
+            m.Items.Add("Import clipboard JSON",null,(s,e)=>{if(Clipboard.ContainsText()&&Confirm())ImportClipboardJson(Clipboard.GetText());});
+            m.Items.Add("Copy JSON",null,(s,e)=>{Clipboard.SetText(P.ToJson());Log("Pipeline copied.");});
+            if(Directory.Exists(CommunityDir)){
+                foreach(var f in Directory.GetFiles(CommunityDir,"*.forgepipe").OrderBy(x=>x).Take(30)){
+                    string file=f;m.Items.Add(Path.GetFileNameWithoutExtension(file),null,(s,e)=>{if(Confirm())LoadFile(file);});
+                }
+            }
+            Show(m);
+        }
         void TemplatesMenu()
         {
             var m = DarkMenu2();
@@ -653,6 +676,10 @@ namespace FFmpegForge
                 var b = new FlatBtn("Edit the node's grade in Color Studio…") { Dock = DockStyle.Top, Height = Theme.S(34), Primary = true, Margin = new Padding(0, Theme.S(8), 0, 0) };
                 b.Click += (s, e) => EditGrade(n);
                 add(new Panel { Dock = DockStyle.Top, Height = Theme.S(8), BackColor = Theme.Panel }); add(b);
+            }
+            if(n.Type=="python"){
+                var reset=new FlatBtn("Reset to the template"){Dock=DockStyle.Top,Height=Theme.S(32)};
+                reset.Click+=(s,e)=>{Snapshot();n.P["code"]=t0.Params.First(x=>x.Key=="code").DefS;ShowNode();canvas.Invalidate();};add(reset);
             }
             inspector.ResumeLayout();
             loading = false;
