@@ -187,9 +187,9 @@ namespace FFmpegForge
                 }
             }
         }
-        public static ImageInfo ProbeOpaqueStill(string path,out string demux){
+        public static ImageInfo ProbeOpaqueStill(string path,out string demux,long maxPixels=33554432){
             if(!ImageDemuxers.TryGetValue(Formats.ExtOf(path),out demux))throw new InvalidOperationException("HEIC input supports PNG, JPEG, BMP and static WebP.");
-            RejectAnimation(path,demux);var image=ImageProbe(path,demux);
+            RejectAnimation(path,demux);var image=ImageProbe(path,demux,maxPixels);
             if(image.Alpha||!new[]{"rgb24","bgr24","gray","gray8","yuv420p","yuv422p","yuv444p","yuvj420p","yuvj422p","yuvj444p","gbrp"}.Contains(image.Pixel))throw new InvalidOperationException("HEIC requires an opaque non-indexed 8-bit image.");
             return image;
         }

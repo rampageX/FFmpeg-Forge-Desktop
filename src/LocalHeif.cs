@@ -30,8 +30,8 @@ namespace FFmpegForge
         static Box Child(byte[] b,Box x,string t,int skip=0){return One(Boxes(b,x.Data+skip,x.End),t);}
         static byte[] Slice(byte[] b,int p,int n){Need(n>=0&&p>=0&&p<=b.Length-n,"invalid extent");var a=new byte[n];Buffer.BlockCopy(b,p,a,0,n);return a;}
         static byte[] Read(string p){var f=new FileInfo(p);Need(f.Exists&&f.Length>=8&&f.Length<=64*1024*1024,"intermediate missing or exceeds 64 MiB");return File.ReadAllBytes(p);}
-        public static void Wrap(string mp4,string output,int w,int h,int transfer){
-            Need(w>=2&&h>=2&&w%2==0&&h%2==0&&(long)w*h<=33554432&&(transfer==1||transfer==13),"invalid still dimensions/transfer");
+        public static void Wrap(string mp4,string output,int w,int h,int transfer,long maxPixels=33554432){
+            Need(w>=2&&h>=2&&w%2==0&&h%2==0&&(long)w*h<=maxPixels&&(transfer==1||transfer==13),"invalid still dimensions/transfer");
             var b=Read(mp4);var top=Boxes(b,0,b.Length);var mdat=One(top,"mdat");
             var mdia=Child(b,Child(b,One(top,"moov"),"trak"),"mdia");
             var handler=Child(b,mdia,"hdlr");Need(handler.End-handler.Data>=12&&Encoding.ASCII.GetString(b,handler.Data+8,4)=="vide","not a video track");
@@ -70,11 +70,11 @@ namespace FFmpegForge
             if(j.IsHdr||s.SdrHdr!=0||s.RtxActive||s.ScaleActive||s.DnEnabled||s.CaiEnabled||s.Seed!=null&&s.Seed.Enabled||s.Vision!=null&&s.Vision.Enabled||s.SmartResume||s.Overwrite||s.Deint!=0||s.ExtractMode!=0||s.SeqExport!=0||s.KeepVideo||s.ExtraAudio.Count>0||s.ExtraInputs.Count>0||s.Filters.Any(x=>x.Enabled)||!String.IsNullOrWhiteSpace(s.CustomArgs)||!String.IsNullOrWhiteSpace(s.FilterComplex)||ColorProduction.Active(s)||RestorationProduction.Active(s)||AudioLabProduction.Active(s)||LoudnessProduction.Active(s))return "HEIC: use ordinary still-image resolution, rotation and quality only; no overwrite, HDR, advanced filters or engines.";
             return null;
         }
-        public static void Encode(string input,string output,int quality,int width,int height,int scaleMode,int rotate,Action<string> log,Func<bool> cancel){
+        public static void Encode(string input,string output,int quality,int width,int height,int scaleMode,int rotate,Action<string> log,Func<bool> cancel,GpuEncoders.Encoder gpu=null){
             input=AdvancedRecovery.RequireLocalResource(input);AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);AdvancedRecovery.RequireLocalResource(Runner.FFprobe);
             string dir=LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(output),false);
             Need(Path.GetExtension(output).Equals(".heic",StringComparison.OrdinalIgnoreCase)&&!File.Exists(output)&&!Directory.Exists(output),"choose a new .heic output");
-            string demux;var source=LocalQuickConvert.ProbeOpaqueStill(input,out demux);Need(source.Width%2==0&&source.Height%2==0,"even dimensions required");
+            string demux;var source=LocalQuickConvert.ProbeOpaqueStill(input,out demux,gpu==null?33554432:268000000);Need(source.Width%2==0&&source.Height%2==0,"even dimensions required");
             var src=new FileInfo(input);long length=src.Length;DateTime stamp=src.LastWriteTimeUtc;
             string info=Fx.Probe("-protocol_whitelist file -f "+demux+" -select_streams v:0 -show_streams -show_entries stream=color_primaries,color_transfer,color_space:stream_side_data=side_data_type -of json "+Fx.Q(input));
             var root=MiniJson.Parse(info) as Dictionary<string,object>;object raw;var streams=root!=null&&root.TryGetValue("streams",out raw)?raw as List<object>:null;Need(streams!=null&&streams.Count==1,"cannot read colour tags");
@@ -91,9 +91,14 @@ namespace FFmpegForge
             try{
                 Toolkit.CheckCancel(cancel);string error;
                 string args="-protocol_whitelist file -f "+demux+" -i "+Fx.Q(input)+" -map 0:v:0 -vf "+Fx.Q(String.Join(",",chain.ToArray()))+" -frames:v 1 -an -sn -dn -c:v libx265 -preset medium -crf "+Math.Max(0,Math.Min(51,(int)Math.Round(51-Math.Max(1,Math.Min(100,quality))*0.44)))+" -pix_fmt yuv420p -tag:v hvc1 -x265-params "+Fx.Q("keyint=1:bframes=0:repeat-headers=0:pools=2:colorprim=bt709:transfer="+tn+":colormatrix=bt709:range=limited")+" -color_primaries bt709 -color_trc "+tn+" -colorspace bt709 -color_range tv -movflags +write_colr -map_metadata -1 -f mp4";
+                if(gpu!=null){
+                    if(!String.IsNullOrEmpty(gpu.Vf))chain.Add(gpu.Vf);
+                    args=(gpu.Vulkan?Scaling.VulkanArgs:"")+"-protocol_whitelist file -f "+demux+" -i "+Fx.Q(input)+" -map 0:v:0 -vf "+Fx.Q(String.Join(",",chain.ToArray()))+
+                        " -frames:v 1 -an -sn -dn "+gpu.Args+" -g 1 -tag:v hvc1 -color_primaries bt709 -color_trc "+tn+" -colorspace bt709 -color_range tv -movflags +write_colr -map_metadata -1 -f mp4";
+                }
                 int rc=Fx.Run(args+" "+Fx.Q(mp4),1,null,log,cancel,out error);Toolkit.CheckCancel(cancel);Need(rc==0,"HEVC encode failed: "+error);
                 var e=Fx.Info(mp4);Need(e.Probed&&e.VideoCodec=="hevc"&&e.PixFmt=="yuv420p"&&e.ColorSpace=="bt709"&&e.ColorPrimaries=="bt709"&&e.ColorTransfer==tn&&e.ColorRange=="tv","encoded colour tags differ: "+e.VideoCodec+"/"+e.PixFmt+"/"+e.ColorSpace+"/"+e.ColorPrimaries+"/"+e.ColorTransfer+"/"+e.ColorRange);
-                Wrap(mp4,tmp,e.Width,e.Height,transfer);Toolkit.CheckCancel(cancel);src.Refresh();Need(src.Exists&&src.Length==length&&src.LastWriteTimeUtc==stamp,"source changed");LocalQuickConvert.LocalDirectory(dir,false);File.Move(tmp,output);
+                Wrap(mp4,tmp,e.Width,e.Height,transfer,gpu==null?33554432:268000000);Toolkit.CheckCancel(cancel);src.Refresh();Need(src.Exists&&src.Length==length&&src.LastWriteTimeUtc==stamp,"source changed");LocalQuickConvert.LocalDirectory(dir,false);File.Move(tmp,output);
             }finally{foreach(string p in new[]{mp4,tmp})if(File.Exists(p))File.Delete(p);}
         }
     }

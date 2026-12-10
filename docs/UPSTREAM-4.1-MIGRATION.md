@@ -8,7 +8,7 @@ Completed: P01–P10. Remaining: P11–P14 (4 groups). Groups include review ite
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P11 | Partial | [Pinned QuickConvert/Engine/Huge32K audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48483756180); mastering codec/resolution chooser and PNG32K streaming writer port submitted, awaiting Windows CI. Verify exact supported routes and physical GPU/huge sizes at P14; no AI or new watch configuration. |
+| P11 | Partial | [Pinned QuickConvert/Engine/Huge32K audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48483756180); mastering codec/resolution chooser and PNG32K streaming writer passed [CPU/GUI CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48484775900); [exact family audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48484775887) identified 9 GPU-only presets, now connected to the pinned shared GPU selector; final CI pending. Verify exact supported routes and physical GPU/huge sizes at P14; no AI or new watch configuration. |
 | P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
 | P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance. No main merge or release without approval. |

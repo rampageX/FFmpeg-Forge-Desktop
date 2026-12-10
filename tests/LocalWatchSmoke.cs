@@ -165,13 +165,13 @@ class LocalWatchSmoke
         QuickStudio.Geometry("studio-png16","720",160,144,out mw,out mh,out fw,out fh);
         Check(mw==800&&mh==720,"Still fit without padding");
         using(var dialog=new QuickStudioSizeForm("studio-h264-10")){dialog.Show();System.Windows.Forms.Application.DoEvents();Check(dialog.SizeKey=="src"&&dialog.ModelKey=="lanczos","Actual size chooser");dialog.Close();}
-        foreach(string key in new[]{"studio-h264-10","studio-h265-10","studio-av1","studio-hevc422","studio-hevc444","studio-huffyuv","studio-magicyuv","studio-prores-xq"}){
+        foreach(string key in new[]{"studio-av1","studio-hevc422","studio-hevc444","studio-huffyuv","studio-magicyuv","studio-dnxhr","studio-dnxhr444"}){
             string file=QuickStudio.Convert(professional,output,key,"src","lanczos",Console.WriteLine,()=>false);
             Check(File.Exists(file),"Mastering codec "+key);
         }
         string cif=QuickStudio.Convert(professional,output,"studio-h263","qcif","lanczos",Console.WriteLine,()=>false);
         Check(Fx.Info(cif).Width==176&&Fx.Info(cif).Height==144,"CIF mastering geometry");
-        string resized=QuickStudio.Convert(professional,output,"studio-h264-8","720","lanczos",Console.WriteLine,()=>false);
+        string resized=QuickStudio.Convert(professional,output,"studio-hevc422","720","lanczos",Console.WriteLine,()=>false);
         Check(Fx.Info(resized).Width==1280&&Fx.Info(resized).Height==720,"Video master frame");
         foreach(string key in new[]{"studio-seqpng","studio-seqjpg"}){
             string folder=QuickStudio.Convert(professional,output,key,"src","lanczos",Console.WriteLine,()=>false);
@@ -186,6 +186,17 @@ class LocalWatchSmoke
         }else{
             try{QuickStudio.Convert(professional,output,"studio-h266","src","lanczos",Console.WriteLine,()=>false);throw new Exception("Missing VVC encoder silently substituted");}catch(InvalidOperationException){}
             Console.WriteLine("VVC encoder unavailable in pinned fixture; explicit refusal verified");
+        }
+        string[] gpuPresets={"studio-h264-8","studio-h264-10","studio-h265-8","studio-h265-10","studio-prores-hq","studio-prores-xq","studio-ffv1","studio-avif","studio-heic"};
+        Check(QuickStudio.Profiles.Count(p=>QuickStudio.GpuFamily(p.Key)!=null)==gpuPresets.Length&&gpuPresets.All(k=>QuickStudio.GpuFamily(k)!=null),"Pinned GPU family mapping");
+        var hw=GpuEncoders.Find("h264-10",0);
+        if(hw==null){
+            bool refused=false;try{QuickStudio.Convert(professional,output,"studio-h264-10","src","lanczos",Console.WriteLine,()=>false);}catch(InvalidOperationException ex){refused=ex.Message.Contains("No CPU fallback");}
+            Check(refused,"GPU-only preset silently fell back to software");
+            Console.WriteLine("PASS: unavailable 10-bit H.264 GPU explicitly refused; physical GPU routes remain P14");
+        }else{
+            string result=QuickStudio.Convert(professional,output,"studio-h264-10","src","lanczos",Console.WriteLine,()=>false);
+            Check(Fx.Info(result).VideoCodec=="h264"&&Fx.Info(result).PixFmt=="yuv420p10le","Actual GPU mastering output");
         }
         string png16=QuickStudio.Convert(alpha,output,"studio-png16","src","lanczos",Console.WriteLine,()=>false);
         Check(File.ReadAllBytes(png16)[24]==16&&File.ReadAllBytes(png16)[25]==6,"PNG16 alpha");

@@ -25,14 +25,14 @@ namespace FFmpegForge
         static Entry V(string k,string l,string ext,string c,string a,int max,string expected,string pixel){return new Entry(k,l,MediaKind.Video,ext,c,a,max,expected,pixel);}
         static Entry I(string k,string l,string ext,string c,int max,string expected,string pixel){return new Entry(k,l,MediaKind.Image,ext,c,null,max,expected,pixel);}
         static readonly Entry[] Entries={
-            V("h264-8","Mastering · H.264 8-bit (CPU)","mp4","h264","alac",15360,"h264","yuv420p"),
-            V("h264-10","Mastering · H.264 10-bit (CPU)","mp4","h264","alac",15360,"h264","yuv420p10le"),
-            V("h265-8","Mastering · HEVC 8-bit (CPU)","mp4","h265","alac",15360,"hevc","yuv420p"),
-            V("h265-10","Mastering · HEVC 10-bit (CPU)","mp4","h265","alac",15360,"hevc","yuv420p10le"),
+            V("h264-8","Mastering · H.264 8-bit (GPU)","mp4","h264","alac",15360,"h264","yuv420p"),
+            V("h264-10","Mastering · H.264 10-bit (GPU)","mp4","h264","alac",15360,"h264","yuv420p10le"),
+            V("h265-8","Mastering · HEVC 8-bit (GPU)","mp4","h265","alac",15360,"hevc","yuv420p"),
+            V("h265-10","Mastering · HEVC 10-bit (GPU)","mp4","h265","alac",15360,"hevc","yuv420p10le"),
             V("h266","Mastering · VVC 10-bit (QP 0)","mp4","libvvenc","alac",15360,"vvc","yuv420p10le"),
-            V("prores-hq","Mastering · ProRes 422 HQ","mov","prores","pcm24",21504,"prores","yuv422p10le"),
-            V("prores-xq","Mastering · ProRes 4444 XQ (alpha)","mov","prores_4444xq","pcm24",21504,"prores","yuva444p10le"),
-            V("ffv1","Mastering · FFV1 lossless","mkv","ffv1","flac",15360,"ffv1",null),
+            V("prores-hq","Mastering · ProRes 422 HQ (GPU)","mov","prores","pcm24",21504,"prores","yuv422p10le"),
+            V("prores-xq","Mastering · ProRes 4444 XQ (GPU)","mov","prores_4444xq","pcm24",21504,"prores","yuva444p10le"),
+            V("ffv1","Mastering · FFV1 lossless (GPU)","mkv","ffv1","flac",15360,"ffv1",null),
             V("av1","Mastering · AV1 10-bit (SVT-AV1)","mp4","av1","alac",7680,"av1","yuv420p10le"),
             V("hevc422","Mastering · HEVC 4:2:2 10-bit lossless","mkv","h265","flac",7680,"hevc","yuv422p10le"),
             V("hevc444","Mastering · HEVC 4:4:4 10-bit lossless","mkv","h265","flac",7680,"hevc","yuv444p10le"),
@@ -47,9 +47,9 @@ namespace FFmpegForge
             I("png8","Mastering · PNG 8-bit","png","png",30720,"png","rgb24"),
             I("png16","Mastering · PNG 16-bit","png","png",30720,"png","rgb48be"),
             I("jpeg","Mastering · JPEG (best quality)","jpg","mjpeg",21504,"mjpeg","yuvj444p"),
-            I("avif","Mastering · AVIF","avif","libaom-av1",21504,"av1","yuv444p"),
+            I("avif","Mastering · AVIF (GPU)","avif","libaom-av1",21504,"av1","yuv444p"),
             I("webp","Mastering · WebP lossless","webp","libwebp",15360,"webp","bgra"),
-            I("heic","Mastering · HEIC","heic","libx265",15360,"hevc","rgb24")
+            I("heic","Mastering · HEIC (GPU)","heic","libx265",15360,"hevc","rgb24")
         };
         static readonly SizeChoice[] Sizes={
             new SizeChoice("src","Original size",0,0),new SizeChoice("720","720p — 1280 × 720",1280,720),
@@ -70,6 +70,11 @@ namespace FFmpegForge
         public static LocalQuickConvert.Profile[] Profiles {get{return Entries.Select(e=>e.Profile).ToArray();}}
         static Entry Get(string key){var e=Entries.FirstOrDefault(x=>x.Profile.Key==key);Need(e!=null,"Unknown mastering preset.");return e;}
         public static LocalQuickConvert.Profile Find(string key){return Profiles.FirstOrDefault(x=>x.Key==key);}
+        public static string GpuFamily(string key){
+            Get(key);string family=key.Substring(7);
+            if(family=="heic")return "hevc-image";if(family=="avif")return "av1-image";
+            return new[]{"h264-8","h264-10","h265-8","h265-10","prores-hq","prores-xq","ffv1"}.Contains(family)?family:null;
+        }
         public static SizeChoice[] SizesFor(string key){
             var e=Get(key);
             if(key=="studio-h263")return Cif.Reverse().ToArray();
@@ -102,10 +107,9 @@ namespace FFmpegForge
             return chain+",setsar=1";
         }
         static string VideoArgs(Entry e,int w,int h,bool alpha,string sourcePixel){
-            string key=e.Profile.Key;string preset=Math.Max(w,h)>=7680?"medium":"slow";
+            string key=e.Profile.Key;
+            Need(GpuFamily(key)==null,"GPU mastering family cannot fall back to CPU.");
             switch(key){
-                case "studio-h264-8":case "studio-h264-10":return "-c:v libx264 -preset "+preset+" -crf 16 -profile:v "+(key.EndsWith("10")?"high10":"high")+" -pix_fmt "+e.Pixel+" -x264-params aq-mode=3:deblock=-1,-1";
-                case "studio-h265-8":case "studio-h265-10":return "-c:v libx265 -preset "+preset+" -crf 17 -profile:v "+(key.EndsWith("10")?"main10":"main")+" -pix_fmt "+e.Pixel+" -x265-params aq-mode=3:psy-rd=2.0:psy-rdoq=1.0:deblock=-1,-1 -tag:v hvc1";
                 case "studio-h266":return "-c:v libvvenc -preset medium -qp 0 -pix_fmt yuv420p10le";
                 case "studio-av1":return CommandBuilder.VideoArgs("av1",new ConvSettings{QualityIdx=0,PresetIdx=Math.Max(w,h)>=7680?3:4},"mp4").Replace("-pix_fmt yuv420p","-pix_fmt yuv420p10le");
                 case "studio-hevc422":case "studio-hevc444":return "-c:v libx265 -preset fast -x265-params lossless=1:log-level=error -pix_fmt "+e.Pixel;
@@ -113,8 +117,6 @@ namespace FFmpegForge
                 case "studio-h263":return "-c:v h263 -qmin 1 -q:v 1 -pix_fmt yuv420p";
                 case "studio-huffyuv":return "-c:v huffyuv -pix_fmt yuv422p";
                 case "studio-magicyuv":return "-c:v magicyuv -pix_fmt yuv420p";
-                case "studio-ffv1":return CommandBuilder.VideoArgs("ffv1",new ConvSettings{},"mkv")+" -pix_fmt "+sourcePixel;
-                case "studio-prores-xq":return CommandBuilder.VideoArgs(e.Profile.Codec,new ConvSettings{},"mov");
                 case "studio-seqpng":return "-c:v png -pix_fmt "+(alpha?"rgba":"rgb24");
                 case "studio-seqjpg":return "-c:v mjpeg -qmin 1 -qmax 1 -q:v 1 -pix_fmt yuvj444p";
                 default:return CommandBuilder.VideoArgs(e.Profile.Codec,new ConvSettings{QualityIdx=0,PresetIdx=4},e.Profile.Ext);
@@ -130,7 +132,6 @@ namespace FFmpegForge
                 case "studio-png16":return "-c:v png -pix_fmt "+(alpha?"rgba64be":"rgb48be")+" -f image2 -update 1";
                 case "studio-jpeg":return "-c:v mjpeg -qmin 1 -qmax 1 -q:v 1 -pix_fmt yuvj444p -f image2 -update 1";
                 case "studio-webp":return "-c:v libwebp -lossless 1 -quality 100 -compression_level 6 -pix_fmt bgra -f webp";
-                case "studio-avif":return "-c:v libaom-av1 -still-picture 1 -cpu-used 6 -crf 12 -pix_fmt yuv444p -f avif";
                 default:throw new InvalidOperationException("Unknown still mastering preset.");
             }
         }
@@ -178,13 +179,28 @@ namespace FFmpegForge
             Need(!alpha||(image?(key=="studio-png8"||key=="studio-png16"||key=="studio-webp"):(key=="studio-prores-xq"||key=="studio-ffv1"||key=="studio-seqpng")),"Selected codec cannot retain source transparency.");
             Need(!huge||key=="studio-png8"||key=="studio-png16"||key=="studio-seqpng","32K is PNG only.");
             int w,h,fw,fh;Geometry(key,size,sw,sh,out w,out h,out fw,out fh);
+            if(key=="studio-avif"||key=="studio-heic"){w-=w%2;h-=h%2;fw=w;fh=h;Need(w>=2&&h>=2,"HEIC/AVIF requires even dimensions.");}
             if(!image){Need(w%2==0&&h%2==0,"Selected video codec requires even dimensions.");}
             if(huge){w-=w%2;h-=h%2;fw-=fw%2;fh-=fh%2;Need(w>0&&h>0&&fw>0&&fh>0,"Invalid 32K geometry.");}
             if(key=="studio-dnxhd")Need(fpsNum==25*fpsDen,"Pinned DNxHD 90/185 Mb/s presets require 25 fps; other rates are not silently converted.");
             if(!huge)Need((long)w*h<=268000000,"Selected size exceeds FFmpeg frame-size limit.");
             int tw=huge?w/2:w,th=huge?h/2:h,tfw=huge?fw/2:fw,tfh=huge?fh/2:fh;
+            string family=GpuFamily(key);GpuEncoders.Encoder encoder=null;
+            if(family!=null){
+                Toolkit.CheckCancel(cancel);encoder=GpuEncoders.Find(family,0);Toolkit.CheckCancel(cancel);
+                Need(encoder!=null,"No working GPU encoder for "+p.Label+". "+GpuEncoders.Requirement(family)+" No CPU fallback.");
+                if(log!=null)log("Selected hardware: "+encoder.Name);
+            }
             bool vk;string vf=Scale(model,sw,sh,tw,th,tfw,tfh,fpsNum,fpsDen,image,size!="src",out vk);
-            string input=(vk?Scaling.VulkanArgs:"")+"-xerror -protocol_whitelist file -f "+demux+" -noautorotate -i "+Fx.Q(path)+" -map 0:v:0";
+            if(image&&size=="src"&&(key=="studio-avif"||key=="studio-heic")&&(w!=sw||h!=sh))vf="crop="+w+":"+h;
+            if(encoder!=null&&key!="studio-heic"){
+                string evf=encoder.Vf;
+                if(key=="studio-prores-xq"&&alpha)evf=evf.Replace("format=yuv444p10le","format=yuva444p10le");
+                if(key=="studio-ffv1")evf="format="+pix+","+evf;
+                if(key=="studio-avif")vf+=(vf==""?"":",")+"format=yuv420p";
+                if(!String.IsNullOrEmpty(evf))vf+=(vf==""?"":",")+evf;
+            }
+            string input=((vk||encoder!=null&&encoder.Vulkan&&key!="studio-heic")?Scaling.VulkanArgs:"")+"-xerror -protocol_whitelist file -f "+demux+" -noautorotate -i "+Fx.Q(path)+" -map 0:v:0";
             string name=Path.GetFileNameWithoutExtension(path)+" (quick "+key.Substring(7)+" "+size+")";
             string dest=Path.Combine(directory,name+(seq?"":"."+p.Ext));
             Need(!File.Exists(dest)&&!Directory.Exists(dest),"Output exists: "+dest);
@@ -206,16 +222,16 @@ namespace FFmpegForge
                 }else if(image&&key=="studio-heic"){
                     Need(!alpha,"HEIC requires opaque input.");
                     string source=path;
-                    if(size!="src"){
+                    if(vf!=""){
                         pre=Path.Combine(directory,".forge-"+Guid.NewGuid().ToString("N")+".png");
                         Run(input+" -vf "+Fx.Q(vf)+" -frames:v 1 -an -sn -dn -c:v png -pix_fmt rgb24 -f image2 -update 1 "+Fx.Q(pre),1,log,cancel);source=pre;
                     }
-                    LocalHeif.Encode(source,tmp,90,0,0,0,0,log,cancel);
+                    LocalHeif.Encode(source,tmp,90,0,0,0,0,log,cancel,encoder);
                 }else{
                     string args=input+(vf==""?"":" -vf "+Fx.Q(vf))+" -sn -dn -map_chapters -1";
-                    if(image)args+=" -frames:v 1 -an "+ImageArgs(e,alpha)+" "+Fx.Q(tmp);
+                    if(image)args+=" -frames:v 1 -an "+(key=="studio-avif"?encoder.Args+" -f avif":ImageArgs(e,alpha))+" "+Fx.Q(tmp);
                     else{
-                        args+=" -fps_mode passthrough "+VideoArgs(e,w,h,alpha,pix);
+                        args+=" -fps_mode passthrough "+(encoder==null?VideoArgs(e,w,h,alpha,pix):encoder.Args+(key=="studio-h265-8"||key=="studio-h265-10"?" -tag:v hvc1":""));
                         if(seq)args+=" -an -start_number 1 -f image2 "+Fx.Q(Path.Combine(tmp.Replace("%","%%"),"frame_%06d."+p.Ext));
                         else args+=(audioCount==0?" -an":" -map 0:a:0 "+CommandBuilder.AudioArgs(p.Audio,0))+
                             " -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709"+(p.Ext=="mp4"?" -movflags +faststart":"")+" "+Fx.Q(tmp);
@@ -237,7 +253,8 @@ namespace FFmpegForge
                         var v=ss.Single(x=>S(x,"codec_type")=="video");
                         Need(S(v,"codec_name")==e.Expected&&N(v,"width")==w&&N(v,"height")==h&&(model=="fsr3"?N(v,"nb_read_frames")>frames:N(v,"nb_read_frames")==frames),"Output codec, dimensions or frame count mismatch.");
                         if(key=="studio-prores-xq")Need(S(v,"profile")=="XQ"&&(!alpha||Alpha(S(v,"pix_fmt"))),"ProRes XQ profile or alpha mismatch.");
-                        else if(e.Pixel!=null)Need(S(v,"pix_fmt")==e.Pixel,"Selected output pixel format was not retained: "+S(v,"pix_fmt"));
+                        else if(key=="studio-ffv1")Need(S(v,"pix_fmt")==pix,"FFV1 source pixel format not retained.");
+                        else if(e.Pixel!=null)Need(S(v,"pix_fmt")==e.Pixel||key=="studio-h264-8"&&encoder!=null&&encoder.Args.Contains("-pix_fmt yuv444p")&&S(v,"pix_fmt")=="yuv444p","Selected output pixel format was not retained: "+S(v,"pix_fmt"));
                         if(audioCount>0){var a=ss.Single(x=>S(x,"codec_type")=="audio");Need(S(a,"codec_name")==(p.Audio=="pcm24"?"pcm_s24le":p.Audio),"Audio codec mismatch.");}
                     }
                 }
@@ -269,7 +286,7 @@ namespace FFmpegForge
             layout.Controls.Add(new Label{Text="Resolution",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,0);layout.Controls.Add(sizes,1,0);
             layout.Controls.Add(new Label{Text="Scaler",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,1);layout.Controls.Add(models,1,1);
             var hint=new Label{Text="Video fits the selected frame; still images keep their aspect ratio. No encoder fallback.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};layout.Controls.Add(hint,0,2);layout.SetColumnSpan(hint,2);
-            sizes.SelectedIndexChanged+=(s,e)=>{models.Items.Clear();models.Items.AddRange(QuickStudio.ScalersFor(preset,SizeKey));models.SelectedIndex=0;models.Enabled=SizeKey!="src";};
+            sizes.SelectedIndexChanged+=(s,e)=>{models.Items.Clear();models.Items.AddRange(QuickStudio.ScalersFor(preset,SizeKey));models.SelectedIndex=SizeKey=="src"?0:Math.Max(0,Array.IndexOf(QuickStudio.ScalersFor(preset,SizeKey),"fsr"));models.Enabled=SizeKey!="src";};
             sizes.Items.AddRange(QuickStudio.SizesFor(preset));sizes.SelectedIndex=0;
             var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
             var ok=new FlatBtn("Continue"){Width=Theme.S(105),Height=Theme.S(30),Primary=true};ok.Click+=(s,e)=>{DialogResult=DialogResult.OK;Close();};
