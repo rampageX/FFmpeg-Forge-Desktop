@@ -43,7 +43,7 @@ namespace FFmpegForge
         NumericUpDown nuNvCrf; Label lblNvCrf, lblNvCrfHint;
         ResPicker resVideo, resImage;
         NumericUpDown nuVBitrate, nuStill;
-        CheckBox chkSubs, chkPreview, chkResumable;
+        CheckBox chkSubs, chkPreview, chkResumable, chkAutoCrop, chkDedup;
         PreviewWindow previewWin;
         // Scale (Échelle)
         TableLayoutPanel secScale, secOpti, secDn;
@@ -417,6 +417,11 @@ namespace FFmpegForge
             chkPreview.Checked = true;
             AddRow(secVideo, null, chkPreview);
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
+            chkAutoCrop=Check("Remove black bars automatically (detected per file)");
+            chkDedup=Check("Drop duplicate frames (VFR, sound kept in sync)");
+            AddRow(secVideo,null,chkAutoCrop); AddRow(secVideo,null,chkDedup);
+            tips.SetToolTip(chkAutoCrop,"Measure each source using the existing black-bar detector before encoding.");
+            tips.SetToolTip(chkDedup,"FFmpeg mpdecimate with original timestamps; use Original frame rate.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
             AddRow(secVideo,null,chkResumable);
             tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit or BT.2020 PQ/HLG 10-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1 or NVIDIA NVENC / Intel QSV / AMD AMF, optional explicit audio stream copy, no additional processing. HDR: FFV1/x265/SVT-AV1 or HEVC/AV1 NVENC only; Static HDR10 metadata: x265 only; dynamic HDR side data refused. No live preview; unsupported options fail explicitly. Segmented encoding uses independent GOPs; H.264/HEVC disable B-frames. Global metadata is not retained.");
@@ -2195,6 +2200,8 @@ namespace FFmpegForge
         {
             var s = new ConvSettings();
             s.SmartResume=chkResumable.Checked && category==MediaKind.Video;
+            s.SmartCrop=chkAutoCrop.Checked && category==MediaKind.Video;
+            s.SmartDedup=chkDedup.Checked && category==MediaKind.Video;
             s.Restore=liteRestore.Clone();
             s.AudioLab=liteAudio.Clone();
             s.LoudnessTarget=liteLoudnessTarget;
@@ -2432,6 +2439,17 @@ namespace FFmpegForge
                 string autoError;s=SourceTrim.ForJob(job,queueSettings,out autoError);
                 if(s!=null)s=AutoPilotProduction.ForJob(job,s,out autoError);
                 if(s==null){job.Status=StError;job.Error=autoError;fail++;UI(()=>{Log("✗ Per-file settings: "+Path.GetFileName(job.Path)+": "+autoError,Theme.Error);RefreshRow(job);});continue;}
+
+                if(SmartProcessing.Active(job,s)){
+                    try{
+                        if(s.SmartCrop)UI(()=>statusLbl.Text="Measuring black bars — "+Path.GetFileName(job.Path));
+                        s=SmartProcessing.Prepare(job,s,()=>cancelRequested);
+                        string note=s.SmartCrop ? (s.SmartCropExpression??"No black bars.") : null;
+                        if(note!=null)UI(()=>Log("   Smart Crop: "+note,Theme.Muted));
+                        if(s.SmartDedup)UI(()=>Log("   Smart Dedup: drop repeated frames, preserve timestamps (VFR).",Theme.Muted));
+                    }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>RefreshRow(job));continue;}
+                    catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string why=ex.Message;UI(()=>{Log("✗ Smart processing: "+why,Theme.Error);RefreshRow(job);});continue;}
+                }
 
                 if(s.Format.VCodec=="heic"){
                     job.Status=StConverting;job.Started=DateTime.Now;job.Progress=0;
@@ -3467,6 +3485,8 @@ namespace FFmpegForge
             chkVision.Checked = gi("vn_on", 0) == 1;
             chkPreview.Checked = gi("preview", 1) == 1;
             chkResumable.Checked = gi("smart_resume",0)==1;
+            chkAutoCrop.Checked = gi("smart_crop",0)==1;
+            chkDedup.Checked = gi("smart_dedup",0)==1;
             { int vs = gi("vn_scale", 2); cbVisionScale.SelectedIndex = vs == 1 ? 0 : vs == 3 ? 2 : vs == 4 ? 3 : vs == 8 ? 4 : 1; }
             cbVisionEngine.SelectedIndex = Math.Max(0, Math.Min(1, gi("vn_engine", 0)));
             if (gi("vn_cpu", 0) == 1) chkVisionCpu.Checked = true; else chkVisionGpu.Checked = true;
@@ -3483,6 +3503,8 @@ namespace FFmpegForge
             settings["vn_on"] = chkVision.Checked ? "1" : "0";
             settings["preview"] = chkPreview.Checked ? "1" : "0";
             settings["smart_resume"] = chkResumable.Checked ? "1" : "0";
+            settings["smart_crop"] = chkAutoCrop.Checked ? "1" : "0";
+            settings["smart_dedup"] = chkDedup.Checked ? "1" : "0";
             settings["vn_scale"] = VisionScale().ToString(CultureInfo.InvariantCulture);
             settings["vn_engine"] = cbVisionEngine.SelectedIndex.ToString();
             settings["vn_cpu"] = chkVisionCpu.Checked ? "1" : "0";
@@ -3918,7 +3940,7 @@ namespace FFmpegForge
         KeyValuePair<string,Control>[] SessionControls()
         {
             string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
-            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
+            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
             return names.Select((n,i)=>new KeyValuePair<string,Control>(n,controls[i])).ToArray();
         }
 

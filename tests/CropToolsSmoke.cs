@@ -27,6 +27,22 @@ class CropToolsSmoke{
   Check(CropTools.Export(apply,src)==null&&host.Filters.SequenceEqual(new[]{m.Expression}),"Crop handoff must add one measured filter, no export");
   apply.Files.Add(src);try{CropTools.Export(apply,src);throw new Exception("Multiple sources admitted for global filter");}catch(InvalidOperationException){}
   Check(host.Filters.Count==1,"Rejected handoff altered filter list");
+  // P02 main route: independent per-file preparation and actual VFR encode.
+  var fmt=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1");
+  var shared=new ConvSettings{Format=fmt,VCodec="ffv1",ACodec="copy",SmartCrop=true,SmartDedup=true,KeepSubs=true};
+  var job=Fx.Info(src);
+  var prepared=SmartProcessing.Prepare(job,shared,()=>false);
+  Check(prepared!=shared&&prepared.SmartCropExpression==m.Expression&&shared.SmartCropExpression==null&&!shared.SmartPrepared,"Per-file crop must not mutate queue settings");
+  string mainOut=Path.Combine(root,"Main smart VFR.mkv"),error;double expected;
+  string command=CommandBuilder.Build(job,prepared,mainOut,out expected,out error);
+  Check(command!=null&&command.Contains("mpdecimate=hi=768:lo=320:frac=0.33,crop=160:100:0:10")&&command.Contains("-fps_mode vfr"),"Main smart command: "+error);
+  Run(command,expected);
+  Check(Fx.Info(mainOut).Height==100&&Math.Abs(Fx.Info(mainOut).Duration-2)<0.01,"Main crop/VFR geometry and audio duration");
+  string pts=Fx.Probe("-v error -select_streams v:0 -show_entries frame=best_effort_timestamp_time -of csv=p=0 "+Fx.Q(mainOut)).Trim();
+  var timestamps=pts.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+  Check(timestamps.Length==2&&Math.Abs(double.Parse(timestamps[1],System.Globalization.CultureInfo.InvariantCulture)-1)<0.01,"Dedup must retain original timestamps: "+pts);
+  for(int i=0;i<2;i++){string aa="-map 0:a:"+i+" -c:a pcm_s16le";Check(Hash(src,aa)==Hash(mainOut,aa),"Main VFR audio samples "+i);}
+  var fixedRate=shared.Clone();fixedRate.Fps=25;Check(SmartProcessing.Check(job,fixedRate,false)!=null,"Fixed frame rate must not silently undo dedup");
   string output=CropTools.Export(C(1),src);
   Check(Fx.Info(output).Width==160&&Fx.Info(output).Height==100&&Math.Abs(Fx.Info(output).Duration-2)<0.002,"Crop output geometry/timing");
   Run("-i "+Fx.Q(src)+" -map 0:v:0 -an -vf crop=160:100:0:10"+enc+Fx.Q(reference),2);
@@ -36,6 +52,7 @@ class CropToolsSmoke{
   string full=Path.Combine(root,"Full frame.mkv");
   Run("-f lavfi -i color=white:size=160x120:rate=25:duration=1 -vf "+Fx.Q(tags)+enc+Fx.Q(full),1);
   Check(CropTools.Export(C(1),full)==null,"No-border source should not export");
+  var next=SmartProcessing.Prepare(Fx.Info(full),shared,()=>false);Check(next.SmartCropExpression==null&&prepared.SmartCropExpression==m.Expression,"Next source must not inherit previous crop");
   apply.Files.Clear();apply.Files.Add(full);Check(CropTools.Export(apply,full)==null&&host.Filters.Count==1,"No-border handoff must not add a filter");
   string black=Path.Combine(root,"All black.mkv");Run("-f lavfi -i color=black:size=160x120:rate=25:duration=1 -vf "+Fx.Q(tags)+enc+Fx.Q(black),1);
   try{CropTools.Export(C(1),black);throw new Exception("Indeterminate black source admitted");}catch(InvalidOperationException){}

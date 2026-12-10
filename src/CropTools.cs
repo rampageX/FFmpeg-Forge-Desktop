@@ -71,4 +71,41 @@ namespace FFmpegForge
             }
         }
     }
+
+    // Main conversion integration only: reuse the Toolbox detector and FFmpeg's upstream dedup filter.
+    public static class SmartProcessing
+    {
+        public static bool Active(Job j,ConvSettings s){
+            return (s.SmartCrop||s.SmartDedup)&&s.Format!=null&&s.Format.Kind==MediaKind.Video&&j.Kind==MediaKind.Video&&j.HasVideo;
+        }
+        public static string Check(Job j,ConvSettings s,bool prepared){
+            if(!Active(j,s))return null;
+            string v=s.VCodec=="auto"?s.Format.VCodec:s.VCodec;
+            if(v=="copy"||s.KeepVideo||s.SeqExport>0||s.SmartResume||AudioTracks.Active(s)||s.Deint>0||s.RtxActive||s.DnEnabled||s.CaiEnabled||(s.Vision!=null&&s.Vision.Enabled)||(s.Seed!=null&&s.Seed.Enabled)||!String.IsNullOrWhiteSpace(s.FilterComplex)||s.ExtraInputs.Count>0)
+                return "Smart processing requires a normal FFmpeg video re-encode, without separate processing stages or a custom graph.";
+            if(new[]{"gif","apng","webpanim"}.Contains(s.Format.VCodec))return "Smart processing is not supported by animated-image output.";
+            if(s.SmartDedup&&(s.Fps>0||!new[]{"mkv","mp4","m4v","mov","webm"}.Contains(s.Format.Ext)||Regex.IsMatch(s.CustomArgs??"",@"(?:^|\s)-(?:r|fps_mode|vsync|vf|filter:v|filter_complex|enc_time_base)(?::\S+)?(?:\s|$)")))
+                return "Smart Dedup requires Original frame rate, VFR-capable MKV/MP4/MOV/WebM and no conflicting custom arguments.";
+            if(prepared&&!s.SmartPrepared)return "Smart processing is prepared per file when conversion starts.";
+            return null;
+        }
+        public static ConvSettings Prepare(Job j,ConvSettings shared,Func<bool> cancel){
+            var s=shared.Clone();s.SmartPrepared=false;s.SmartCropExpression=null;
+            if(!Active(j,s))return s;
+            string error=Check(j,s,false);if(error!=null)throw new InvalidOperationException(error);
+            Toolkit.CheckCancel(cancel);
+            if(s.SmartCrop){
+                string path=AdvancedRecovery.RequireLocalResource(j.Path);
+                string formats=Fx.Probe("-protocol_whitelist file -show_entries format=format_name -of default=nw=1:nk=1 "+Fx.Q(path)).Trim();
+                string demux=formats.Split(',').FirstOrDefault(x=>new[]{"matroska","mov","avi","mpeg","mpegts","webm"}.Contains(x));
+                if(demux==null)throw new InvalidOperationException("Smart Crop: unsupported source demuxer.");
+                s.SmartCropExpression=CropTools.Measure(path,demux,j.Width,j.Height,0,cancel,null).Expression;
+            }
+            Toolkit.CheckCancel(cancel);s.SmartPrepared=true;return s;
+        }
+        public static string Chain(Job j,ConvSettings s){
+            if(!Active(j,s))return null;
+            return String.Join(",",new[]{s.SmartDedup?"mpdecimate=hi=768:lo=320:frac=0.33":null,s.SmartCropExpression}.Where(x=>!String.IsNullOrEmpty(x)).ToArray());
+        }
+    }
 }

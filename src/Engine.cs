@@ -48,6 +48,9 @@ namespace FFmpegForge
     public class ConvSettings
     {
         public bool SmartResume; // explicit segmented encoding, fail closed on unsupported routes
+        public bool SmartCrop, SmartDedup;
+        public bool SmartPrepared { get; internal set; }
+        public string SmartCropExpression { get; internal set; }
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
         public GradeSettings Grade;
         public AudioLabSettings AudioLab;
@@ -169,7 +172,7 @@ namespace FFmpegForge
         /// Builds the FFmpeg argument line. Returns null + error when the conversion is impossible.
         public static string Build(Job job, ConvSettings s, string outPath, out double expected, out string error)
         {
-            expected = 0; error = RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
+            expected = 0; error = SmartProcessing.Check(job,s,true)??RestorationProduction.Check(job,s)??AudioLabProduction.Check(job,s)??LoudnessProduction.Check(job,s);
             if(error!=null)return null;
             error=HdrStudioProduction.Prepared(job,s)??StabilizationProduction.Prepared(job,s);if(error!=null)return null;
             if(LoudnessProduction.Active(s)&&(double.IsNaN(s.LoudnessGain)||double.IsInfinity(s.LoudnessGain)||Math.Abs(s.LoudnessGain)>60)){error="Measured loudness requires a fresh first pass for this source. Start conversion to measure it.";return null;}
@@ -298,9 +301,10 @@ namespace FFmpegForge
                     {
                         bool even = NeedsEven(vkey);
                         string[] rule = FormatRules.Video(Tail(MapCodec(vkey, true)), fmt.Muxer);
-                        vf = Join(rtxChain, rotChain, userV, dnChain, RestorationProduction.BeforeScale(job,s), scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), grade, RestorationProduction.AfterScale(s), rule != null ? rule[0] : null,
+                        vf = Join(SmartProcessing.Chain(job,s), rtxChain, rotChain, userV, dnChain, RestorationProduction.BeforeScale(job,s), scaleChain, ScaleFilter(s, even) ?? (even ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : null), grade, RestorationProduction.AfterScale(s), rule != null ? rule[0] : null,
                             vkey.StartsWith("dnxhr") ? "scale='max(256,trunc(iw/2)*2)':'max(120,trunc(ih/2)*2)'" : null);   // DNxHR minimum 256x120
                         if (fps > 0 && !fromStill) post.Add("-r " + Formats.Rate(fps));
+                        if (SmartProcessing.Active(job,s)&&s.SmartDedup) post.Add("-fps_mode vfr");
                         if (rule != null && rule[2] != null) { post.Add(rule[2]); vkey = "__replaced"; }
                         else if (rule != null) post.Add(rule[1]);
                     }

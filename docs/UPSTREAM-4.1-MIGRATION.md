@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P01 / batch 120, source [61d7ab00845a](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/61d7ab00845ab42c0abf59d96585dd4a71627a33), all 15 push CI passed. [Crop CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48458322192). P01 added measured crop to the existing global conversion filters; no new algorithm. Last next task: P02.
+Branch: `test/upstream-4.1-lite`. Last verified: P01 / batch 120, source [61d7ab00845a](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/61d7ab00845ab42c0abf59d96585dd4a71627a33), all 15 push CI passed. [Crop CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48458322192). P01 added measured crop to the existing global conversion filters; no new algorithm. Active: P02 implementation submitted; Windows CI pending. Not yet closed.
 
 Completed: P01. Remaining: P02–P14 (13 groups). Groups include review items, not necessarily new implementations.
 
@@ -8,7 +8,7 @@ Completed: P01. Remaining: P02–P14 (13 groups). Groups include review items, n
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P02 | Open | Main Smart Crop + Smart Dedup (MainFormTools.cs:97–154); per-file options, default off, existing routes and VFR sound sync. |
+| P02 | CI pending | Main Smart Crop + Smart Dedup (MainFormTools.cs:97–154); per-file options, default off, existing routes and VFR sound sync. |
 | P03 | Open | QualityCheck.cs: optional post-encode VMAF/PSNR/SSIM, default off, no hidden retry. |
 | P04 | Open | Toolbox #2–3 scene pictures and keyframe stream-copy split; reuse existing scene detection. |
 | P05 | Review/port | Toolbox #6–12 conventional reframing/tracking only where independent of excluded AI; visual chroma key; no AI dependencies. |
