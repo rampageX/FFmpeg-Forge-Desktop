@@ -1,0 +1,73 @@
+name: Forge Lite 4.1 migration - P12 official local APE helper
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['src/Ape.cs', 'src/AttachedCover.cs', '.github/workflows/migrate-41-p12-ape.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-p12-ape
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Acquire official signed MAC.exe for isolated CI only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'official-monkeys-audio'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $installer=Join-Path $dir 'installer.exe'
+          Invoke-WebRequest 'https://monkeysaudio.com/x64' -OutFile $installer
+          $sig=Get-AuthenticodeSignature $installer
+          Write-Output ("Official installer SHA256: "+(Get-FileHash $installer -Algorithm SHA256).Hash)
+          Write-Output ("Signer: "+$sig.SignerCertificate.Subject)
+          if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Ashland|Monkey'){throw 'Official installer signature not accepted'}
+          7z x -y "-o$dir/extracted" $installer | Select-Object -Last 10
+          $mac=Get-ChildItem "$dir/extracted" -Recurse -File -Filter MAC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if(!$mac){throw 'Official package does not expose MAC.exe by archive extraction; keep real APE acceptance open'}
+          Write-Output ("MAC.exe SHA256: "+(Get-FileHash $mac.FullName -Algorithm SHA256).Hash)
+          "FORGE_TEST_MAC=$($mac.FullName)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual main conversion and GUI delta smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sandbox=Join-Path $env:RUNNER_TEMP 'P12 local tests'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe=Join-Path $sandbox 'MainGuiPortSmoke.exe'
+          $assembly=Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/MainGuiPortSmoke.cs')
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke compilation failed'}
+          & $exe $ff.FullName $sandbox $env:FORGE_TEST_MAC
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke failed'}
