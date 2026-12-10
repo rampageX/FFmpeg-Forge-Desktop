@@ -92,7 +92,7 @@ namespace FFmpegForge
             if(fmt.Kind!=MediaKind.Video||!VideoNames.TryGetValue(key,out video))return null;
             switch(fmt.Ext){
                 case "mov":case "m4v":case "3gp":case "3g2":if(key!="h264"||fmt.ACodec!="aac")return null;mux=fmt.Ext=="m4v"?"ipod":fmt.Ext;break;
-                case "webm":if((key!="vp9"&&key!="vp8")||fmt.ACodec!="opus")return null;mux="webm";break;
+                case "webm":if((key!="vp9"&&key!="vp8"&&key!="av1")||fmt.ACodec!="opus")return null;mux="webm";break;
                 case "avi":if(key!="mpeg4"||fmt.ACodec!="mp3")return null;mux="avi";break;
                 case "wmv":case "asf":if(key!="wmv2"||fmt.ACodec!="wmav2")return null;mux="asf";break;
                 case "flv":if(key!="h264"||fmt.ACodec!="aac")return null;mux="flv";break;
@@ -681,7 +681,7 @@ namespace FFmpegForge
                     if(r.MotionRate>0||pro)args+=" -fps_mode passthrough";
                     if(pro)args+=" -field_order progressive -color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
                     if(copyAll){
-                        args+=" -c:a copy"+VerifiedMkv.AudioDispositionArgs(path,i.AudioCount).Replace(" 1:s:a:"," 0:s:a:");
+                        args+=" -c:a copy"+VerifiedMkv.AudioDispositionArgs(path,i.AudioCount,0);
                     }else if(encodeAll){
                         args+=" "+CommandBuilder.AudioArgs(fmt.ACodec,n.Int("akbps",0))+AllAudioArgs(path,i.AudioCount,i.Duration,fmt.Ext,fmt.ACodec,r.A,cancel);
                     }else if(i.Channels>0) {

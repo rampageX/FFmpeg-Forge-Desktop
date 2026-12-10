@@ -26,9 +26,21 @@ namespace FFmpegForge
             new Profile("mp4","MP4 / H.264 CPU",MediaKind.Video,"mp4","h264","aac"),
             new Profile("hevc","MP4 / HEVC CPU",MediaKind.Video,"mp4","h265","aac"),
             new Profile("mkv","MKV / FFV1 + FLAC lossless",MediaKind.Video,"mkv","ffv1","flac"),
+            new Profile("mkv-h264","MKV / H.264 + AAC",MediaKind.Video,"mkv","h264","aac"),
+            new Profile("mkv-hevc","MKV / HEVC + AAC",MediaKind.Video,"mkv","h265","aac"),
+            new Profile("mkv-av1","MKV / AV1 + AAC",MediaKind.Video,"mkv","av1","aac"),
             new Profile("webm","WebM / VP9 + Opus",MediaKind.Video,"webm","vp9","opus"),
+            new Profile("webm-av1","WebM / AV1 + Opus",MediaKind.Video,"webm","av1","opus"),
             new Profile("mov","MOV / H.264 + AAC",MediaKind.Video,"mov","h264","aac"),
             new Profile("prores","MOV / ProRes 422 HQ + PCM24",MediaKind.Video,"mov","prores","pcm24"),
+            new Profile("prores-proxy","MOV / ProRes 422 Proxy + PCM24",MediaKind.Video,"mov","prores_proxy","pcm24"),
+            new Profile("prores-lt","MOV / ProRes 422 LT + PCM24",MediaKind.Video,"mov","prores_lt","pcm24"),
+            new Profile("prores-std","MOV / ProRes 422 + PCM24",MediaKind.Video,"mov","prores_std","pcm24"),
+            new Profile("dnxhr-lb","MOV / DNxHR LB + PCM24",MediaKind.Video,"mov","dnxhr_lb","pcm24"),
+            new Profile("dnxhr-sq","MOV / DNxHR SQ + PCM24",MediaKind.Video,"mov","dnxhr_sq","pcm24"),
+            new Profile("dnxhr-hq","MOV / DNxHR HQ + PCM24",MediaKind.Video,"mov","dnxhr","pcm24"),
+            new Profile("dnxhr-hqx","MOV / DNxHR HQX + PCM24",MediaKind.Video,"mov","dnxhr_hqx","pcm24"),
+            new Profile("dnxhr-444","MOV / DNxHR 444 + PCM24",MediaKind.Video,"mov","dnxhr_444","pcm24"),
             new Profile("gif","Video to GIF (15 fps, ≤480px, no audio)",MediaKind.Video,"gif","gif",null),
             new Profile("v-mp3","Video to MP3",MediaKind.Video,"mp3",null,"mp3"),
             new Profile("v-m4a","Video to AAC M4A",MediaKind.Video,"m4a",null,"aac"),
@@ -36,6 +48,7 @@ namespace FFmpegForge
             new Profile("m4a","Audio to AAC M4A",MediaKind.Audio,"m4a",null,"aac"),
             new Profile("flac","Audio to FLAC",MediaKind.Audio,"flac",null,"flac"),
             new Profile("wav","Audio to PCM24 WAV",MediaKind.Audio,"wav",null,"pcm24"),
+            new Profile("wav16","Audio to PCM16 WAV",MediaKind.Audio,"wav",null,"pcm16"),
             new Profile("opus","Audio to Opus",MediaKind.Audio,"opus",null,"opus"),
             new Profile("alac","Audio to ALAC M4A",MediaKind.Audio,"m4a",null,"alac"),
             new Profile("png","Still image to PNG (lossless RGB)",MediaKind.Image,"png","png",null),
@@ -69,7 +82,7 @@ namespace FFmpegForge
             if(p.Kind==MediaKind.Image)return ConvertImage(path,directory,p,log,cancel);
             if(p.Key=="gif")return ConvertGif(path,directory,log,cancel);
             var formats=Formats.All.Where(f=>f.Kind==MediaKind.Video||f.Kind==MediaKind.Audio).ToList();
-            int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"?f.VCodec=="h264":f.VCodec==p.Codec)));
+            int index=formats.FindIndex(f=>!f.Dynamic&&f.Ext==p.Ext&&f.ACodec==p.Audio&&(p.Codec==null?f.Kind==MediaKind.Audio:f.Kind==MediaKind.Video&&(p.Ext=="mp4"||p.Ext=="mkv"&&p.Audio=="aac"?f.VCodec=="h264":p.Ext=="webm"?f.VCodec=="vp9":f.VCodec==p.Codec)));
             if(index<0)throw new InvalidOperationException("Quick preset format unavailable.");
             int codec=p.Codec==null?0:Formats.VideoCodecs.FindIndex(c=>c.Key==p.Codec);
             if(codec<0)throw new InvalidOperationException("Quick preset encoder unavailable.");

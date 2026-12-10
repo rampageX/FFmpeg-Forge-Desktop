@@ -33,6 +33,21 @@ class LocalWatchSmoke
             string movie=LocalQuickConvert.ConvertFile(movieInput,output,key,Console.WriteLine,()=>false);
             var mi=Fx.Info(movie);Check(mi.Probed&&mi.VideoCodec==(key=="mov"?"h264":"prores")&&mi.Width==expectedWidth&&mi.Height==144&&Math.Abs(mi.Duration-1)<0.08,"Quick MOV route "+key);
         }
+        string professional=Path.Combine(root,"ProRes input.mkv");
+        string[] proKeys={"prores-proxy","prores-lt","prores-std","dnxhr-lb","dnxhr-sq","dnxhr-hq","dnxhr-hqx","dnxhr-444"};
+        string[] proProfiles={"Proxy","LT","Standard","DNXHR LB","DNXHR SQ","DNXHR HQ","DNXHR HQX","DNXHR 444"};
+        foreach(string key in proKeys){
+            string file=LocalQuickConvert.ConvertFile(professional,output,key,Console.WriteLine,()=>false);
+            var mi=Fx.Info(file);
+            string inv=Fx.Probe("-select_streams v:0 -show_entries stream=profile -of csv=p=0 "+Fx.Q(file)).Trim();
+            Check(mi.Probed&&mi.VideoCodec==(key.StartsWith("prores")?"prores":"dnxhd")&&mi.AudioCodec=="pcm_s24le"&&mi.Width==320&&mi.Height==144&&String.Equals(inv,proProfiles[Array.IndexOf(proKeys,key)],StringComparison.OrdinalIgnoreCase),"Quick professional "+key+" "+inv);
+        }
+        foreach(string key in new[]{"mkv-h264","mkv-hevc","mkv-av1","webm-av1"}){
+            string file=LocalQuickConvert.ConvertFile(fresh,output,key,Console.WriteLine,()=>false);
+            var mi=Fx.Info(file);
+            Check(mi.Probed&&mi.VideoCodec==(key=="mkv-h264"?"h264":key=="mkv-hevc"?"hevc":"av1")&&mi.AudioCodec==(key=="webm-av1"?"opus":"aac")&&mi.Width==160&&mi.Height==144,"Quick delivery "+key);
+        }
+        Console.WriteLine("PASS: actual eight additional QuickConvert professional profiles, MKV H.264/HEVC/AV1 and WebM AV1");
         string gifInput=Path.Combine(root,"ProRes input.mkv");
         string gif=LocalQuickConvert.ConvertFile(gifInput,output,"gif",Console.WriteLine,()=>false);
         var gi=Fx.Info(gif);Check(gi.Probed&&gi.VideoCodec=="gif"&&!gi.HasAudio&&gi.Width==320&&gi.Height==144&&Math.Abs(gi.Duration-1)<0.11,"Quick GIF route");
@@ -42,6 +57,8 @@ class LocalWatchSmoke
         Check(Fx.Run("-f lavfi -i sine=frequency=880:sample_rate=48000:duration=1 -c:a pcm_s24le "+Fx.Q(wav),1,null,null,()=>false,out err)==0,"Audio fixture");
         string flac=LocalQuickConvert.ConvertFile(wav,output,"flac",Console.WriteLine,()=>false);
         Check(Fx.Info(flac).AudioCodec=="flac","Audio quick output");
+        string pcm16=LocalQuickConvert.ConvertFile(wav,output,"wav16",Console.WriteLine,()=>false);
+        Check(Fx.Info(pcm16).AudioCodec=="pcm_s16le","Explicit PCM16 quick preset");
         using(var service=new LocalWatchFolders(Path.Combine(root,"rules.tsv"),()=>true,Console.WriteLine)){
             service.Configure(new[]{rule});
             Check(service.Rules.Length==1,"Save rules");
