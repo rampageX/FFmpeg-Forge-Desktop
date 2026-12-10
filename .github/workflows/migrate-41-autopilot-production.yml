@@ -82,7 +82,16 @@ jobs:
                   Check(AutoPilot.Analyze(j,Console.WriteLine,()=>true)==null,"Cancelled diagnostic accepted");
                   var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
                   Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");
-                  reviewed.Repair=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Unsupported repair silently skipped");reviewed.Repair=false;
+                  reviewed.Repair=true;
+                  var temporal=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(temporal!=null,why);
+                  j.AutoPilotRepair=temporal;
+                  var temporalSettings=AutoPilotProduction.ForJob(j,s,out why);
+                  string temporalOut=Path.Combine(dir,"temporal-repair.mkv");
+                  Check(temporalSettings!=null&&Build(j,temporalSettings,temporalOut).Contains("tmedian=radius=1"),"Temporal repair not applied");
+                  Run(j,temporalSettings,temporalOut);
+                  Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(temporalOut)).Contains("nb_read_frames=100"),"Temporal repair frame count");
+                  s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed temporal repair accepted");s.TrimStart=-1;
+                  j.AutoPilotRepair=null;reviewed.Repair=false;
                   reviewed.Stabilize=true;s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed stabilisation accepted");s.TrimStart=-1;reviewed.Stabilize=false;
                   reviewed.AutoDeint=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Progressive deinterlace mismatch accepted");reviewed.AutoDeint=false;
                   var plan=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(plan!=null,why);j.AutoPilotRepair=plan;
