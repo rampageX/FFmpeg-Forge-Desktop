@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P02, source [ba8da67d8094](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/ba8da67d80944e599efdae6b70afffd65fadd529), all 9 push CI passed; [crop + VFR](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462267303), [session](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462266938). Two Engine-only workflows passed on the preceding implementation. Next: P03.
+Branch: `test/upstream-4.1-lite`. Last verified: P02, source [ba8da67d8094](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/ba8da67d80944e599efdae6b70afffd65fadd529), all 9 push CI passed; [crop + VFR](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462267303), [session](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462266938). Two Engine-only workflows passed on the preceding implementation. Active: P03 submitted, CI pending.
 
 Completed: P01, P02. Remaining: P03–P14 (12 groups). Groups include review items, not necessarily new implementations.
 
@@ -8,7 +8,7 @@ Completed: P01, P02. Remaining: P03–P14 (12 groups). Groups include review ite
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P03 | Open | QualityCheck.cs: optional post-encode VMAF/PSNR/SSIM, default off, no hidden retry. |
+| P03 | CI pending | QualityCheck.cs: optional post-encode VMAF/PSNR/SSIM, default off, no hidden retry. |
 | P04 | Open | Toolbox #2–3 scene pictures and keyframe stream-copy split; reuse existing scene detection. |
 | P05 | Review/port | Toolbox #6–12 conventional reframing/tracking only where independent of excluded AI; visual chroma key; no AI dependencies. |
 | P06 | Review/port | Toolbox #15–23 specific missing stereo, sheet, thumbnail, MP4 chapter and metadata actions; keep existing equivalent tools. |

@@ -43,7 +43,7 @@ namespace FFmpegForge
         NumericUpDown nuNvCrf; Label lblNvCrf, lblNvCrfHint;
         ResPicker resVideo, resImage;
         NumericUpDown nuVBitrate, nuStill;
-        CheckBox chkSubs, chkPreview, chkResumable, chkAutoCrop, chkDedup;
+        CheckBox chkSubs, chkPreview, chkResumable, chkAutoCrop, chkDedup, chkQualityCheck;
         PreviewWindow previewWin;
         // Scale (Échelle)
         TableLayoutPanel secScale, secOpti, secDn;
@@ -420,6 +420,9 @@ namespace FFmpegForge
             chkAutoCrop=Check("Remove black bars automatically (detected per file)");
             chkDedup=Check("Drop duplicate frames (VFR, sound kept in sync)");
             AddRow(secVideo,null,chkAutoCrop); AddRow(secVideo,null,chkDedup);
+            chkQualityCheck=Check("Check output quality (VMAF / PSNR / SSIM)");
+            AddRow(secVideo,null,chkQualityCheck);
+            tips.SetToolTip(chkQualityCheck,"Optional post-encode comparison to the source. Adds a separate decode pass, not a re-encode. Unavailable or incompatible metrics are reported in the log.");
             tips.SetToolTip(chkAutoCrop,"Measure each source using the existing black-bar detector before encoding.");
             tips.SetToolTip(chkDedup,"FFmpeg mpdecimate with original timestamps; use Original frame rate.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
@@ -2116,7 +2119,7 @@ namespace FFmpegForge
             {
                 if (it.Tag != j) continue;
                 it.SubItems[1].Text = Formats.KindName(j.Kind);
-                it.SubItems[2].Text = j.Info;
+                it.SubItems[2].Text = j.Info + (String.IsNullOrEmpty(j.Quality)?"":"  |  "+j.Quality);
                 it.SubItems[3].Text = j.TimelineTrim!=null ? SourceTrim.Hms(Math.Max(0,j.TimelineTrim.In))+" → "+SourceTrim.Hms(j.TimelineTrim.Out>0?j.TimelineTrim.Out:j.Duration) : j.Kind == MediaKind.Image && !CommandBuilder.IsAnimatedImageSource(j) ? "—" : FmtDur(j.Duration);
                 it.SubItems[4].Text = FmtSize(j.Size);
                 string st = j.Status;
@@ -2202,6 +2205,7 @@ namespace FFmpegForge
             s.SmartResume=chkResumable.Checked && category==MediaKind.Video;
             s.SmartCrop=chkAutoCrop.Checked && category==MediaKind.Video;
             s.SmartDedup=chkDedup.Checked && category==MediaKind.Video;
+            s.CheckQuality=chkQualityCheck.Checked && category==MediaKind.Video;
             s.Restore=liteRestore.Clone();
             s.AudioLab=liteAudio.Clone();
             s.LoudnessTarget=liteLoudnessTarget;
@@ -2408,6 +2412,21 @@ namespace FFmpegForge
 
         bool usePreview;
 
+        void CheckOutputQuality(Job job,ConvSettings s,string output)
+        {
+            // Output is already committed; a skipped, failed or cancelled assessment never changes encode success.
+            if(cancelRequested){UI(()=>Log("   Quality check cancelled; output kept.",Theme.Muted));return;}
+            try{
+                string why=QualityCheck.Skip(job,s,output);
+                if(why!=null){UI(()=>Log("   Quality check skipped: "+why+".",Theme.Muted));return;}
+                UI(()=>{statusLbl.Text="Quality check — "+Path.GetFileName(job.Path);Log("   Quality check: comparing with the source at reference size, 10-bit 4:2:0.",Theme.Muted);});
+                string error;var result=QualityCheck.Run(output,job,s,()=>cancelRequested,out error);
+                if(result==null){UI(()=>Log("   Quality check unavailable: "+error+"; output kept.",Theme.Accent1));return;}
+                job.Quality=result.Summary;
+                UI(()=>{Log("   "+job.Quality,Theme.Success);RefreshRow(job);});
+            }catch(Exception ex){string why=ex.Message;UI(()=>Log("   Quality check failed: "+why+"; output kept.",Theme.Accent1));}
+        }
+
         void Worker(List<Job> jobs, ConvSettings s)
         {
             // Image sequence export: the whole video pipeline renders a lossless 4:4:4 FFV1 file, then every frame of it
@@ -2434,6 +2453,7 @@ namespace FFmpegForge
             {
                 if (cancelRequested) { for (int k = i; k < jobs.Count; k++) jobs[k].Status = StCancelled; break; }
                 var job = jobs[i];
+                job.Quality=null;
                 int index = i;
                 if (!job.Probed && !string.IsNullOrEmpty(Runner.FFprobe)) Runner.Probe(job);
                 string autoError;s=SourceTrim.ForJob(job,queueSettings,out autoError);
@@ -2474,6 +2494,7 @@ namespace FFmpegForge
                         ResumeEncoding.EncodeQueue(ctx,job,s,destination,ResumeEncoding.Root);
                         job.Status=StDone;job.Progress=1;lastOutput=destination;ok++;
                         UI(()=>Log("✓ Verified resumable output: "+Path.GetFileName(destination),Theme.Success));
+                        if(s.CheckQuality)CheckOutputQuality(job,s,destination);
                     }catch(OperationCanceledException){job.Status=StCancelled;UI(()=>Log("   Cancelled; committed segments kept.",Theme.Muted));}
                     catch(Exception ex){job.Status=StError;job.Error=ex.Message;fail++;string why=ex.Message;UI(()=>Log("✗ Resume: "+why,Theme.Error));}
                     UI(()=>RefreshRow(job));continue;
@@ -2965,6 +2986,10 @@ namespace FFmpegForge
                     try { if (File.Exists(job.Output)) size = "  (" + FmtSize(new FileInfo(job.Output).Length) + ")"; } catch { }
                     double secs = jsw.Elapsed.TotalSeconds;
                     UI(() => Log("✓ Done in " + secs.ToString("0.0", CultureInfo.InvariantCulture) + " s" + size, Theme.Success));
+                    if(s.CheckQuality){
+                        if(seq||seqKind>0)UI(()=>Log("   Quality check skipped: image sequence.",Theme.Muted));
+                        else CheckOutputQuality(job,s,outPath);
+                    }
                 }
                 else if (code == -1 || cancelRequested)
                 {
@@ -3487,6 +3512,7 @@ namespace FFmpegForge
             chkResumable.Checked = gi("smart_resume",0)==1;
             chkAutoCrop.Checked = gi("smart_crop",0)==1;
             chkDedup.Checked = gi("smart_dedup",0)==1;
+            chkQualityCheck.Checked = gi("quality_check",0)==1;
             { int vs = gi("vn_scale", 2); cbVisionScale.SelectedIndex = vs == 1 ? 0 : vs == 3 ? 2 : vs == 4 ? 3 : vs == 8 ? 4 : 1; }
             cbVisionEngine.SelectedIndex = Math.Max(0, Math.Min(1, gi("vn_engine", 0)));
             if (gi("vn_cpu", 0) == 1) chkVisionCpu.Checked = true; else chkVisionGpu.Checked = true;
@@ -3505,6 +3531,7 @@ namespace FFmpegForge
             settings["smart_resume"] = chkResumable.Checked ? "1" : "0";
             settings["smart_crop"] = chkAutoCrop.Checked ? "1" : "0";
             settings["smart_dedup"] = chkDedup.Checked ? "1" : "0";
+            settings["quality_check"] = chkQualityCheck.Checked ? "1" : "0";
             settings["vn_scale"] = VisionScale().ToString(CultureInfo.InvariantCulture);
             settings["vn_engine"] = cbVisionEngine.SelectedIndex.ToString();
             settings["vn_cpu"] = chkVisionCpu.Checked ? "1" : "0";
@@ -3939,8 +3966,8 @@ namespace FFmpegForge
         // Stable choice keys and exact labels prevent index-based codec substitution.
         KeyValuePair<string,Control>[] SessionControls()
         {
-            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
-            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
+            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","quality_check","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
+            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,chkQualityCheck,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
             return names.Select((n,i)=>new KeyValuePair<string,Control>(n,controls[i])).ToArray();
         }
 
@@ -4042,6 +4069,7 @@ namespace FFmpegForge
             if(!d.ContainsKey("smart_crop")&&!d.ContainsKey("smart_dedup")){
                 d=new Dictionary<string,string>(d);d.Add("smart_crop","0");d.Add("smart_dedup","0");
             }
+            if(!d.ContainsKey("quality_check")){d=new Dictionary<string,string>(d);d.Add("quality_check","0");}
             bool old=d["schema"]=="forge-conversion-1", catalog=d["schema"]=="forge-conversion-4", advanced=catalog||d["schema"]=="forge-conversion-3";
             SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)+(catalog?3:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);

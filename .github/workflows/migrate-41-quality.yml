@@ -34,14 +34,27 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Read pinned quality implementation
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
         shell: pwsh
         run: |
-          $source = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter QualityCheck.cs | Where-Object { $_.Directory.Name -eq 'src' })
-          if ($source.Count -ne 1) { throw 'Expected exactly one upstream QualityCheck.cs' }
-          $i = 0
-          Get-Content -LiteralPath $source[0].FullName | ForEach-Object { $i++; Write-Output ("QUALITY {0}: {1}" -f $i,$_) }
-          foreach ($name in @('MainForm.cs','Engine.cs','MainFormTools.cs')) {
-            $p = Join-Path $source[0].Directory.FullName $name
-            Select-String -LiteralPath $p -Pattern 'QualityCheck|chkQualityCheck|QualityMetrics|quality_check|qualityCheck|CheckQuality' -Context 2,3 | ForEach-Object { Write-Output $_.ToString() }
-          }
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual reference quality metrics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Quality & tests'
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/QualityCheckSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\QualityCheckSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Quality smoke compilation failed' }
+          & dist/QualityCheckSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Quality smoke failed' }

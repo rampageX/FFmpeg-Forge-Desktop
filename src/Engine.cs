@@ -19,6 +19,7 @@ namespace FFmpegForge
         public double Progress;      // 0..1
         public string Output;
         public string Error;
+        public string Quality;
         public bool HasVideo, HasAudio;
         public string Info = "";
         public int Width, Height;            // first video stream
@@ -49,6 +50,7 @@ namespace FFmpegForge
     {
         public bool SmartResume; // explicit segmented encoding, fail closed on unsupported routes
         public bool SmartCrop, SmartDedup;
+        public bool CheckQuality; // optional post-encode assessment, default off
         public bool SmartPrepared { get; internal set; }
         public string SmartCropExpression { get; internal set; }
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
