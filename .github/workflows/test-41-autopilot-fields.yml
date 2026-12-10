@@ -85,7 +85,7 @@ jobs:
           }
           if ($report.Raw -match 'NaN|Infinity' -or $report.Raw -notmatch 'sigma=' -or $report.Thumb.Length -eq 0) { throw 'Missing/invalid measurements or thumbnail' }
           foreach ($step in $report.Steps) {
-            if ($step.Key -notin @('deint','clean','color','stab')) { throw "Unexpected recommendation: $($step.Key)" }
+            if ($step.Key -notin @('deint','clean','color','stab','scale')) { throw "Unexpected recommendation: $($step.Key)" }
           }
           $likely = $t.GetMethod('LikelyInterlaced',[Reflection.BindingFlags]'Static, NonPublic')
           if ($likely.Invoke($null,[object[]]@([double]47,[double]45,[double]8))) { throw 'Mixed field votes misclassified' }
