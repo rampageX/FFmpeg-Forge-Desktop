@@ -224,6 +224,32 @@ try {
         if ($pages[$i].AutoScroll) { throw 'Compact page unexpectedly scrolls' }
     }
     Write-Host 'PASS: four persistent compact tabs, no encoder reset or reparent on switch'
+    # Screenshot regression: use the actual button font/icon metrics rather than guessed widths.
+    $flatType = $asm.GetType('FFmpegForge.FlatBtn', $true)
+    $fullWidth = $flatType.GetMethod('FullTextWidth', $flags)
+    foreach ($title in @('Add files','Add folder','Remove','Clear all','Rip DVD/BD','Show command','Filter library')) {
+        $button = @($all | Where-Object { $flatType.IsInstanceOfType($_) -and $_.Text -eq $title -and $_.Parent -is [System.Windows.Forms.FlowLayoutPanel] -and $_.Parent.Dock -eq [System.Windows.Forms.DockStyle]::Top }) | Select-Object -First 1
+        if (-not $button) { throw "Missing toolbar button: $title" }
+        if ($button.Width -lt $fullWidth.Invoke($button, $null)) { throw "Toolbar text clipped: $title" }
+    }
+    $media = $mainType.GetField('catVideo', $flags).GetValue($form).Parent
+    $mode = $media.Parent
+    $row = $mode.GetRow($media)
+    if ($media.RowCount -ne 1 -or $media.RowStyles[0].SizeType -ne [System.Windows.Forms.SizeType]::Absolute -or $mode.RowStyles[$row].SizeType -ne [System.Windows.Forms.SizeType]::Absolute) {
+        throw 'Media picker rows must have explicit matching heights'
+    }
+    if ($mode.RowStyles[$row].Height -lt ($media.RowStyles[0].Height + $media.Margin.Vertical)) { throw 'Media picker clipped by parent row' }
+    foreach ($b in $media.Controls) {
+        if ($b.Height -gt $media.RowStyles[0].Height -or $b.Height -le 0) { throw "Media picker button height invalid: $($b.Text)" }
+    }
+    $themeType = $asm.GetType('FFmpegForge.Theme', $true)
+    $boxPath = $themeType.GetMethod('Round').Invoke($null, [object[]]@([System.Drawing.RectangleF]::new(0,0,100,40), [single]12))
+    try { if ($boxPath.PointCount -ne 4 -or -not $boxPath.IsVisible([single]1,[single]1)) { throw 'UI chrome must have square corners' } } finally { $boxPath.Dispose() }
+    $cardType = $asm.GetType('FFmpegForge.CardTable', $true)
+    foreach ($card in @($all | Where-Object { $cardType.IsInstanceOfType($_) })) {
+        if ($null -ne $card.Region) { throw 'Card uses a clipping region' }
+    }
+    Write-Host 'PASS: toolbar text width, media row height, and square shared control chrome'
     $combos = @($all | Where-Object { $comboType.IsInstanceOfType($_) })
     $scroll = @($all | Where-Object { $_ -is [System.Windows.Forms.ScrollableControl] -and $_.AutoScroll })
     Write-Host "Main UI: $mainCount child controls. Scale tool: $($all.Count - $mainCount) child controls."

@@ -202,7 +202,7 @@ namespace FFmpegForge
             var bRip = Btn("Rip DVD/BD", 124); bRip.Gold = true; bRip.Icon = "disc"; bRip.Click += (s, e) => OpenRip();
             tips.SetToolTip(bRip, "Rip a DVD or a Blu-ray (disc drive, VIDEO_TS / BDMV folder or ISO image): choose the titles, audio tracks,\nsubtitles and the video / audio format (MKV copy, MP4 H.264 / H.265 / AV1, FLAC, MP3…).\nDiscs without copy protection only (your own videos, home-made or unprotected discs).");
             bAddF.Width = Theme.S(112); bAddD.Width = Theme.S(112); bRem.Width = Theme.S(90); bClr.Width = Theme.S(90); bCmd.Width = Theme.S(138); bFl.Width = Theme.S(120); bRip.Width = Theme.S(112);
-            foreach (var b in new[] { bAddF, bAddD, bRem, bClr, bRip, bCmd, bFl }) { b.Height = Theme.S(32); b.Margin = new Padding(0, 0, Theme.S(5), Theme.S(4)); toolbar.Controls.Add(b); }
+            foreach (var b in new[] { bAddF, bAddD, bRem, bClr, bRip, bCmd, bFl }) { b.Height = Theme.S(32); b.Width = Math.Max(b.Width, b.FullTextWidth()); b.Margin = new Padding(0, 0, Theme.S(5), Theme.S(4)); toolbar.Controls.Add(b); }
 
             toolbar.AutoSize = true; toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             var listHost = new CardTable { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(Theme.S(6)), ColumnCount = 1, RowCount = 1 };

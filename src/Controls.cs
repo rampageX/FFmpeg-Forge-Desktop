@@ -34,7 +34,17 @@ namespace FFmpegForge
         public static float Scale = 1f;
         public static int S(int px) { return (int)Math.Round(px * Scale); }
 
+        // Shared rectangular chrome for every Forge control. Keep the old
+        // signature so existing Studio painters use the same style automatically.
         public static GraphicsPath Round(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath();
+            if (r.Width > 0 && r.Height > 0) p.AddRectangle(r);
+            return p;
+        }
+
+        // Only icon and logo artwork retains its original silhouette.
+        internal static GraphicsPath ArtworkRound(RectangleF r, float rad)
         {
             var p = new GraphicsPath();
             float d = rad * 2;
@@ -75,7 +85,7 @@ namespace FFmpegForge
         }
     }
 
-    /// Rounded card (settings section): rounded corners by region, cyan title drawn by the section's label.
+    /// Rectangular settings card with a one-pixel border.
     public class CardTable : TableLayoutPanel
     {
         public CardTable()
@@ -84,12 +94,6 @@ namespace FFmpegForge
             BackColor = Theme.Panel;
         }
         public bool Border = true;
-        protected override void OnSizeChanged(EventArgs e)
-        {
-            base.OnSizeChanged(e);
-            if (Width > 2 && Height > 2)
-                using (var p = Theme.Round(new RectangleF(0, 0, Width, Height), Theme.S(12))) Region = new Region(p);
-        }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -102,7 +106,7 @@ namespace FFmpegForge
         }
     }
 
-    /// Rounded flat button with a gradient "Primary" variant and a "Toggled" state.
+    /// Rectangular flat button with a gradient "Primary" variant and a "Toggled" state.
     public class FlatBtn : Control
     {
         bool hover, down;
@@ -124,6 +128,15 @@ namespace FFmpegForge
             ForeColor = Theme.Text;
             BackColor = Color.Transparent;
             Height = Theme.S(34);
+        }
+
+        internal int FullTextWidth()
+        {
+            int textWidth = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty,
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+            float iconSize = string.IsNullOrEmpty(Icon) ? 0 : Math.Min(Height * 0.5f, Theme.S(20));
+            if (iconSize > 0 && Font.Size > 10.5f) iconSize = Math.Min(Height * 0.48f, Theme.S(24));
+            return textWidth + (iconSize > 0 ? (int)Math.Ceiling(iconSize) + Theme.S(10) : 0) + Theme.S(28);
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -261,7 +274,7 @@ namespace FFmpegForge
                 using (var pb = new PathGradientBrush(glow) { CenterColor = Color.FromArgb(70, Theme.Gold), SurroundColors = new[] { Color.FromArgb(0, Theme.Gold) } })
                     g.FillPath(pb, glow);
             }
-            using (var p = Theme.Round(lr, lr.Width * 0.26f))
+            using (var p = Theme.ArtworkRound(lr, lr.Width * 0.26f))
             {
                 using (var b = new LinearGradientBrush(lr, Color.FromArgb(165, 243, 252), Theme.GoldDeep, 50f)) g.FillPath(b, p);
                 using (var hl = new LinearGradientBrush(new RectangleF(lr.X, lr.Y, lr.Width, lr.Height / 2), Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
@@ -540,7 +553,7 @@ namespace FFmpegForge
                         g.DrawLines(pen, new[] { P(12, 2), P(5, 2), P(5, 18), P(16, 18), P(16, 6), P(12, 2), P(12, 6), P(16, 6) });
                         break;
                     case "files":
-                        using (var p = Theme.Round(R(4, 2, 11, 15), 2 * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(4, 2, 11, 15), 2 * u)) g.DrawPath(pen, p);
                         g.DrawLine(pen, P(7, 7), P(12, 7)); g.DrawLine(pen, P(7, 10.5f), P(12, 10.5f)); g.DrawLine(pen, P(7, 14), P(10, 14));
                         g.DrawLine(pen, P(17, 5), P(17, 18)); g.DrawLine(pen, P(17, 18), P(8, 18));
                         break;
@@ -558,7 +571,7 @@ namespace FFmpegForge
                         using (var bb = new Pen(Color.FromArgb(160, 0, 0, 0), 0.9f * u)) { g.DrawLine(bb, P(5, 14.6f), P(8, 11)); g.DrawLine(bb, P(7.3f, 15.8f), P(10, 12)); }
                         break;
                     case "terminal":
-                        using (var p = Theme.Round(R(2, 3.5f, 16, 13), 2.2f * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(2, 3.5f, 16, 13), 2.2f * u)) g.DrawPath(pen, p);
                         g.DrawLines(pen, new[] { P(5.5f, 8), P(8.3f, 10.3f), P(5.5f, 12.6f) }); g.DrawLine(pen, P(10, 13), P(14, 13));
                         break;
                     case "funnel":
@@ -602,12 +615,12 @@ namespace FFmpegForge
                         using (var w = new SolidBrush(Color.FromArgb(14, 20, 30))) { g.FillRectangle(w, R(8.9f, 6.8f, 2.2f, 6)); g.FillEllipse(w, R(8.8f, 14.1f, 2.4f, 2.4f)); }
                         break;
                     case "film":
-                        using (var p = Theme.Round(R(2, 2.5f, 16, 15), 2 * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(2, 2.5f, 16, 15), 2 * u)) g.DrawPath(pen, p);
                         g.DrawLine(thin, P(5.5f, 2.5f), P(5.5f, 17.5f)); g.DrawLine(thin, P(14.5f, 2.5f), P(14.5f, 17.5f)); g.DrawLine(thin, P(5.5f, 10), P(14.5f, 10));
                         foreach (var y in new[] { 5.3f, 8.5f, 11.7f, 14.9f }) { g.FillRectangle(br, R(2.9f, y - 0.6f, 1.6f, 1.2f)); g.FillRectangle(br, R(15.5f, y - 0.6f, 1.6f, 1.2f)); }
                         break;
                     case "video":
-                        using (var p = Theme.Round(R(2, 4, 16, 12), 2.5f * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(2, 4, 16, 12), 2.5f * u)) g.DrawPath(pen, p);
                         g.FillPolygon(br, new[] { P(8.3f, 7.2f), P(13.3f, 10), P(8.3f, 12.8f) });
                         break;
                     case "note":
@@ -615,7 +628,7 @@ namespace FFmpegForge
                         g.FillEllipse(br, R(2.8f, 12.6f, 5.4f, 4.6f)); g.FillEllipse(br, R(11.8f, 11.2f, 5.4f, 4.6f));
                         break;
                     case "image":
-                        using (var p = Theme.Round(R(2, 3, 16, 14), 2 * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(2, 3, 16, 14), 2 * u)) g.DrawPath(pen, p);
                         g.FillEllipse(br, R(5, 5.8f, 3.2f, 3.2f));
                         g.DrawLines(thin, new[] { P(3, 15.5f), P(8.5f, 10.5f), P(11.5f, 13), P(14, 10.8f), P(17.2f, 14) });
                         break;
@@ -628,13 +641,13 @@ namespace FFmpegForge
                         g.DrawLine(pen, P(3, 4), P(3, 14)); g.DrawLine(pen, P(17, 4), P(17, 14));
                         break;
                     case "frame":
-                        using (var p = Theme.Round(R(2.5f, 2.5f, 15, 15), 2.2f * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(2.5f, 2.5f, 15, 15), 2.2f * u)) g.DrawPath(pen, p);
                         g.DrawLines(thin, new[] { P(6.5f, 9.5f), P(6.5f, 6.5f), P(9.5f, 6.5f) });
                         g.DrawLines(thin, new[] { P(13.5f, 10.5f), P(13.5f, 13.5f), P(10.5f, 13.5f) });
                         g.DrawLine(thin, P(7, 13), P(13, 7));
                         break;
                     case "upscale":
-                        using (var p = Theme.Round(R(2.5f, 2.5f, 15, 15), 2.2f * u)) g.DrawPath(thin, p);
+                        using (var p = Theme.ArtworkRound(R(2.5f, 2.5f, 15, 15), 2.2f * u)) g.DrawPath(thin, p);
                         g.DrawLine(pen, P(6.5f, 13.5f), P(13.5f, 6.5f)); g.DrawLines(pen, new[] { P(9, 6.5f), P(13.5f, 6.5f), P(13.5f, 11) });
                         break;
                     case "ai":
@@ -685,7 +698,7 @@ namespace FFmpegForge
                         g.DrawLine(pen, P(6.6f, 12.6f), P(15, 2.5f)); g.DrawLine(pen, P(13.4f, 12.6f), P(5, 2.5f));
                         break;
                     case "chip":
-                        using (var p = Theme.Round(R(4.5f, 4.5f, 11, 11), 1.6f * u)) g.DrawPath(pen, p);
+                        using (var p = Theme.ArtworkRound(R(4.5f, 4.5f, 11, 11), 1.6f * u)) g.DrawPath(pen, p);
                         g.FillRectangle(br, R(8, 8, 4, 4));
                         foreach (var k in new[] { 7.5f, 10f, 12.5f }) { g.DrawLine(thin, P(k, 1.8f), P(k, 4.5f)); g.DrawLine(thin, P(k, 15.5f), P(k, 18.2f)); g.DrawLine(thin, P(1.8f, k), P(4.5f, k)); g.DrawLine(thin, P(15.5f, k), P(18.2f, k)); }
                         break;

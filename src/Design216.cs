@@ -395,6 +395,8 @@ namespace FFmpegForge
                 if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4);
                 int caption = 0x00130E0C;   // COLORREF 0x00BBGGRR: RGB(12, 14, 19), Windows 11 caption colour
                 DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
+                int square = 1; // DWMWCP_DONOTROUND (Windows 11; ignored on older Windows)
+                DwmSetWindowAttribute(hwnd, 33, ref square, 4);
             }
             catch { }
         }

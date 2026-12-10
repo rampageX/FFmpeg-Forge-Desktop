@@ -816,7 +816,7 @@ namespace FFmpegForge
                 foreach (float hy in new[] { stripY + (band - holeH) / 2, stripY + sH - band + (band - holeH) / 2 })
                 {
                     var hr = new RectangleF(hx, hy, holeW, holeH);
-                    using (var p = Theme.Round(hr, holeR))
+                    using (var p = Theme.ArtworkRound(hr, holeR))
                     {
                         using (var b = new SolidBrush(Backdrop)) g.FillPath(b, p);
                         using (var pen = new Pen(Color.FromArgb(55, 0, 0, 0), 1.5f)) g.DrawPath(pen, p);

@@ -46,9 +46,24 @@ namespace FFmpegForge
             var mode = Section("OUTPUT MEDIA");
             var mediaButtons = secFormat.GetControlFromPosition(0,2);
             secFormat.Controls.Remove(mediaButtons);
-            mediaButtons.Height = Theme.S(38);
-            foreach(Control c in mediaButtons.Controls) { c.Font=fSmall; c.Margin=new Padding(0,0,Theme.S(3),0); }
-            AddRow(mode, null, mediaButtons);
+            // The old 52px children no longer fit the compact 38px row.
+            // Give both nested tables an explicit matching row height.
+            var mediaRow = (TableLayoutPanel)mediaButtons;
+            mediaRow.AutoSize = false;
+            mediaRow.Dock = DockStyle.Fill;
+            mediaRow.Height = Theme.S(38);
+            mediaRow.MinimumSize = new Size(0, Theme.S(38));
+            mediaRow.Margin = new Padding(0, 0, 0, Theme.S(4));
+            mediaRow.RowCount = 1;
+            mediaRow.RowStyles.Clear();
+            mediaRow.RowStyles.Add(new RowStyle(SizeType.Absolute, Theme.S(38)));
+            foreach(Control c in mediaRow.Controls)
+            {
+                c.Font=fSmall; c.Height=Theme.S(38);
+                c.Margin=new Padding(0,0,c==catImage?0:Theme.S(3),0);
+            }
+            AddRow(mode, null, mediaRow);
+            mode.RowStyles[mode.GetRow(mediaRow)] = new RowStyle(SizeType.Absolute, Theme.S(42));
             CompactButton(mode, "Output format…", ()=>SelectCompactTab(3));
             video.Controls.Add(mode);
             video.Controls.Add(secVideo);
