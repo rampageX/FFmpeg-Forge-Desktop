@@ -40,7 +40,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -68,7 +68,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $old = (Resolve-Path dist/FFMpegForgeLite.v2.3.5.zip).Path
+          $old = (Resolve-Path dist/FFMpegForgeLite.v3.0.0.zip).Path
           $out = Join-Path $PWD 'dist/P14'
           New-Item -ItemType Directory -Force $out | Out-Null
           $zip = Join-Path $out 'FFmpegForgeLite-4.1-P14-candidate.zip'
@@ -84,7 +84,7 @@ jobs:
             try {
               $writer.WriteLine('FFmpeg Forge Lite - upstream 4.1 local GUI migration, P14 TEST CANDIDATE')
               $writer.WriteLine("Git commit: $env:GITHUB_SHA")
-              $writer.WriteLine('Assembly version remains 2.3.5 until owner approves the official release.')
+              $writer.WriteLine('Assembly version: 3.0.0; this artifact is a CI test candidate, not a release.')
               $writer.WriteLine('Extract the entire ZIP into a NEW directory; run FFmpegForge.exe.')
               $writer.WriteLine('Select your own ffmpeg.exe, with ffprobe.exe alongside it. No FFmpeg binaries are bundled.')
               $writer.WriteLine('Existing Lite helper binaries, models and licenses are retained from the verified 2.3.0 baseline. No new AI, CLI, network, OFX or Photoshop additions.')
@@ -154,7 +154,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -240,7 +240,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -373,7 +373,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -514,7 +514,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -708,7 +708,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -776,7 +776,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |
@@ -1048,7 +1048,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+        run: ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
       - name: Existing full STA regressions
         shell: pwsh
         run: |

@@ -2,7 +2,7 @@ name: Build FFmpeg Forge Lite (Windows)
 
 on:
   push:
-    branches: [main, release/v2.3.5]
+    branches: [main, release/v3.0.0]
     paths:
       - '.github/workflows/build-portable.yml'
       - 'src/**'
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish v2.3.5 to Releases (main branch only)'
+        description: 'Publish v3.0.0 to Releases (main branch only)'
         type: boolean
         required: true
         default: false
@@ -33,13 +33,13 @@ jobs:
         with:
           lfs: false
 
-      - name: Compile v2.3.5 and produce FFMpegForgeLite.v2.3.5.zip
+      - name: Compile v3.0.0 and produce FFMpegForgeLite.v3.0.0.zip
         id: package
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+          ./scripts/Build-Portable.ps1 -Version 3.0.0 -UpstreamTag 2.3.0 -OutputDir dist
 
       - name: WinForms STA smoke tests (including RIP layout)
         shell: pwsh
@@ -56,38 +56,39 @@ jobs:
       - name: Upload candidate for testing
         uses: actions/upload-artifact@v4
         with:
-          name: FFMpegForgeLite.v2.3.5
-          path: dist/FFMpegForgeLite.v2.3.5.zip
+          name: FFMpegForgeLite.v3.0.0
+          path: dist/FFMpegForgeLite.v3.0.0.zip
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish official Lite release (single ZIP only)
-        if: "${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release: FFmpeg Forge Lite 2.3.5'))) }}"
+        if: "${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release: FFmpeg Forge Lite 3.0.0'))) }}"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP_SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
-          $tag = 'v2.3.5'
+          $tag = 'v3.0.0'
           gh release view $tag -R "$env:GITHUB_REPOSITORY" --json tagName 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) { throw "Refusing to overwrite existing tag $tag" }
           $notes = @"
-          FFmpeg Forge Lite 2.3.5 for Windows x64 (.NET Framework 4.x)
+          FFmpeg Forge Lite 3.0.0 for Windows x64 (.NET Framework 4.x)
 
-          Palette-only update based on Lite 2.3.4 and upstream FFmpeg Forge 3.0.1 tagged source.
+          Major local desktop update based on Lite 2.3.5 and the pinned upstream 4.1 release.
 
-          - Graphite Aurora: graphite backgrounds, cyan highlights, indigo actions and refreshed progress gradients.
-          - Apply the palette to the main window, settings, logs, dark controls and DVD/Blu-ray RIP.
-          - Preserve the warm 35 mm filmstrip preview, all existing layouts, processing features and runtime helpers.
-          - No upstream 3.0.1 processing features or AI models imported.
-          - Fix Windows CI smoke-test ZIP extraction using the .NET Framework API; retain all existing regression checks.
-          - Portable ZIP omits FFmpeg/FFprobe/FFplay and retains the approved upstream 2.3.0 helper binaries and licences.
+          - Compact main workspace: fixed navigation, Video / Audio / Processing / Output tabs, independent advanced settings and square Graphite Aurora controls.
+          - Local AutoPilot, Restoration, Color Studio, Audio Lab, Toolbox, Pipeline and Multitrack capabilities, plus batch processing and per-file settings.
+          - Expanded conventional video/audio/image processing, metadata, subtitles, HDR tools, restoration, timeline and local media workflows.
+          - Existing Lite conversion, DVD/Blu-ray RIP and preview functionality retained.
+          - No new AI, CLI, network, OFX or Photoshop features; existing Lite features retained.
+          - Portable ZIP omits FFmpeg/FFprobe/FFplay and retains the verified upstream 2.3.0 helper binaries and licences. Optional engines are configured separately.
 
-          Project owner approved the palette on Windows; CI verifies the package, palette and WinForms regressions.
+          Owner approved the new main UI and authorized release; the consolidated Windows CI matrix passed on the accepted candidate. Physical GPU and specialist routes remain subject to hardware and configured dependencies. External OCIO is limited to self-contained preview/LUT export; arbitrary/resource-linked configs are not supported in production. Multi-pass film restoration is main GUI only.
+
           ZIP SHA256: $env:ZIP_SHA256
 
           Commit: $env:GITHUB_SHA
           "@
           $notes | Out-File -FilePath release-notes.md -Encoding utf8
-          gh release create $tag dist/FFMpegForgeLite.v2.3.5.zip -R "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'FFmpeg Forge Lite v2.3.5' --notes-file release-notes.md
+          gh release create $tag dist/FFMpegForgeLite.v3.0.0.zip -R "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'FFmpeg Forge Lite v3.0.0' --notes-file release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Official release creation failed' }

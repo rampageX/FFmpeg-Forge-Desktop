@@ -1,29 +1,25 @@
-# FFmpeg Forge Lite 2.3.5
+# FFmpeg Forge Lite 3.0.0
 
-Portable Windows converter based on the **official FFmpeg Forge 2.3.0
-release source**, with fixes for dark WinForms controls, responsive
-DVD/Blu-ray ripper layout, responsive settings, HDR10/HLG colour correction and 35 mm filmstrip preview with Pause/Live and review. The 2.3.5 update adopts the Graphite Aurora palette from upstream 3.0.1 without importing new processing features.
+Portable Windows desktop toolkit for video, audio and image conversion and processing. Based on Lite 2.3.5 with conventional local GUI features from upstream 4.1, a compact main workspace and square Graphite Aurora controls.
 
-**Download:** [FFMpegForgeLite.v2.3.5.zip](https://github.com/rampageX/FFmpeg-Forge-Desktop/releases/download/v2.3.5/FFMpegForgeLite.v2.3.5.zip)
+**Download:** [FFMpegForgeLite.v3.0.0.zip](https://github.com/rampageX/FFmpeg-Forge-Desktop/releases/download/v3.0.0/FFMpegForgeLite.v3.0.0.zip)
 
-Extract the ZIP, run **FFmpegForge.exe**, then choose your own **FFmpeg
-location...** (ffmpeg.exe, with ffprobe.exe next to it). No FFmpeg binaries
-are bundled.
+Extract the ZIP, run **FFmpegForge.exe**, then select your own **FFmpeg location...** (ffmpeg.exe with ffprobe.exe alongside). No FFmpeg binaries are bundled.
 
-## Repository layout
+## Features
 
-- src/ — current and authoritative 2.3.5 C# source
-- shaders/, aidenoise/, qtgmc/ — shaders and embedded processing scripts
-- native/rtxhelper/ — optional NVIDIA RTX helper source
-- scripts/ — packaging and Windows UI regression tests
-- docs/ — images and developer documentation
-- archive/upstream/v2.3.0/ — original RAR backup manifest (owner-accessible draft Release)
-- archive/legacy/ — pointers to old Git history
-- dist/ — ignored local build output
+- **Convert & Batch Processing:** video, audio and images; per-file settings, filters, metadata, subtitles, DVD/Blu-ray RIP and local watch folders.
+- **AutoPilot & Restoration:** source diagnostics and repair, deinterlacing, crop and restoration workflows.
+- **Color Studio & Audio Lab:** color grading, HDR/color tools, audio processing and channel routing.
+- **Toolbox:** local media inspection, editing, verification and auxiliary tools.
+- **Pipeline & Multitrack:** local processing graphs and timeline editing.
 
-Run **build.bat** on Windows with the .NET Framework C# compiler:
-dist/FFmpegForge.exe is generated without any EXE in the repository root.
+Optional engines require compatible hardware and configured local dependencies. No new AI, CLI, network, OFX or Photoshop features are introduced.
 
-[Development / upstream update guidance](docs/DEVELOPMENT.md)
+## Development
+
+Run **build.bat** on Windows with the .NET Framework C# compiler to generate `dist/FFmpegForge.exe`.
+
+[Release notes](docs/RELEASE-3.0.0.md) · [Development guidance](docs/DEVELOPMENT.md)
 
 Original project: https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop

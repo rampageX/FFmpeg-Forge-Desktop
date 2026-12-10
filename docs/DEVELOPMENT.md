@@ -1,6 +1,6 @@
 # Development and upstream updates
 
-Source of truth: src/ (Lite 2.3.5). The upstream GitHub main branch was
+Source of truth: src/ (Lite 3.0.0, based on Lite 2.3.5 and pinned upstream 4.1 local GUI migration). The upstream GitHub main branch was
 older than its v2.3.0 RAR Source/, so never replace src/ with upstream
 GitHub main without an explicit version review.
 

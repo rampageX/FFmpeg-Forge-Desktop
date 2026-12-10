@@ -1,14 +1,8 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P14 candidate `9e467629574a`; [consolidated Windows CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48508188726) 8/8 success. [Portable candidate artifact](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48508188726/artifacts/16384397541). Next: owner acceptance only.
+P01–P14 implementation and consolidated Windows regression are complete. UI V1 was accepted by the owner and release 3.0.0 authorized.
 
-Completed: P01–P13 implementation and P14 automated regression/packaging. Remaining: P14 owner acceptance.
-
-## Remaining checklist
-
-| ID | State | Upstream behavior / completion criterion |
-|---|---|---|
-| P14 | Owner acceptance pending | Candidate packaging and automated regression passed; manually verify physical GPU (Pipeline Vulkan/AutoPilot FSR), large-resolution/32K output, Explorer appearance and review of documented route restrictions (external OCIO self-contained preview/LUT export only; arbitrary configs and resource-linked configs are not enabled in production; multi-pass film restoration main GUI only). No main merge or release without approval. |
+Accepted candidate: `a6482057a6a0e01e10917ac4144394a3083d8803` ([Windows CI 8/8](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48534445365)). Physical GPU and specialist workflows were not exhaustively owner-tested; route restrictions remain documented in [release notes](RELEASE-3.0.0.md).
 
 ## Working rules
 

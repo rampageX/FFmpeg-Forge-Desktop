@@ -300,7 +300,7 @@ namespace FFmpegForge
         public string Right1 = "";
         public Color Right1Color = Theme.Muted;
         public int FilterCount, FormatCount;
-        public string Version = "2.3.5";
+        public string Version = "3.0.0";
         public readonly FlatBtn StatusPill;
         public bool Compact;
 
@@ -413,7 +413,7 @@ namespace FFmpegForge
         public string Right1 = "";
         public Color Right1Color = Theme.Muted;
         public int FilterCount, FormatCount;
-        public string Version = "2.3.5";
+        public string Version = "3.0.0";
 
         public SideBar()
         {
