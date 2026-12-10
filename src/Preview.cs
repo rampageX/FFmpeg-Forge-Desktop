@@ -259,6 +259,7 @@ namespace FFmpegForge
         /// New job: forget the old pictures. staticBefore = the source picture (picture → video jobs).
         public void NewJob(string title, string staticBeforeImage, string inFolder, string outFolder)
         {
+            timer.Start();
             tBefore = tAfter = tFolder = DateTime.MinValue;
             folderIn = inFolder; folderOut = outFolder; staticBefore = staticBeforeImage;
             ClearReview();

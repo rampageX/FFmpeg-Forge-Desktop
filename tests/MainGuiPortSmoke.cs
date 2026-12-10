@@ -117,16 +117,29 @@ class MainGuiPortSmoke {
         gate.Start();System.Threading.Thread.Sleep(250);Check(announced&&gate.IsAlive,"Queue blocks before next file");paused=false;Check(gate.Join(2000)&&passed,"Queue resumes");
         paused=true;stopped=true;Check(!QueuePauseSignal.Wait(()=>paused,()=>stopped,()=>{}),"Cancel while paused");
         var previewSettings=common.Clone();previewSettings.Filters.Add(new FilterEntry{Kind='V',Expr="negate",Enabled=true});
-        string frameRoot=Path.Combine(root,"one-frame");
-        FrameSettingsPreview.Render(j,previewSettings,frameRoot,()=>false);
+        string frameRoot=Path.Combine(root,"one-frame");Directory.CreateDirectory(frameRoot);
         string frameBefore=Path.Combine(frameRoot,"before.jpg"),frameAfter=Path.Combine(frameRoot,"after.jpg");
-        Check(File.Exists(frameBefore)&&File.Exists(frameAfter),"Actual short encode preview pair");
-        using(var b=new System.Drawing.Bitmap(frameBefore))using(var a=new System.Drawing.Bitmap(frameAfter)){
+        using(var b=TimelinePreview.SourceFrame(j,0,()=>false))using(var a=TimelinePreview.ProcessedFrame(j,previewSettings,0,()=>false)){
+            b.Save(frameBefore,System.Drawing.Imaging.ImageFormat.Jpeg);a.Save(frameAfter,System.Drawing.Imaging.ImageFormat.Jpeg);
             var c=b.GetPixel(b.Width/2,b.Height/2);var d=a.GetPixel(a.Width/2,a.Height/2);
-            Check(Math.Abs(c.R-d.R)+Math.Abs(c.G-d.G)+Math.Abs(c.B-d.B)>90,"Preview applies actual negate filter");
+            Check(Math.Abs(c.R-d.R)+Math.Abs(c.G-d.G)+Math.Abs(c.B-d.B)>90,"Existing timeline test applies actual negate filter");
         }
+        string imageSnap=Path.Combine(frameRoot,"image-preview.jpg");
+        PreviewSnapshot.Make(still,imageSnap,0,Fx.Info(still));
+        using(var bitmap=new System.Drawing.Bitmap(imageSnap))Check(bitmap.Width==32&&bitmap.Height==24&&bitmap.GetPixel(15,12).R>200,"Picture output display JPEG");
+        var nodes=new System.Collections.Generic.List<FilterEntry>{new FilterEntry{Kind='V',Expr="hflip",Enabled=true},new FilterEntry{Kind='A',Expr="volume=1",Enabled=true},new FilterEntry{Kind='V',Expr="negate",Enabled=true}};
+        int changed=0;
+        using(var nodeForm=new NodeEditorForm(nodes,n=>{},()=>{},()=>changed++,()=>"[0:v]null[vout]")){
+            nodeForm.Show();Application.DoEvents();nodeForm.MoveWithinKind(2,0);
+            Check(nodes[0].Expr=="negate"&&nodes[1].Kind=='A'&&nodes[2].Expr=="hflip"&&changed==1,"Node drag reorders only its own chain");
+            var box=(TextBox)typeof(NodeEditorForm).GetField("chain",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(nodeForm);
+            Check(box.Text.Contains("-vf  negate,hflip")&&box.Text.Contains("-af  volume=1")&&box.Text.Contains("[0:v]null[vout]"),"Node graph chain bound to actual list");
+            nodeForm.Close();
+        }
+        using(var about=new LiteAboutForm()){about.Show();Application.DoEvents();Check(about.Text.Contains("Forge Lite"),"Local about window");about.Close();}
+        Console.WriteLine("PASS: picture preview snapshot, shared filter node view and local About dialog");
         using(var pw=new PreviewWindow()){pw.Show();Application.DoEvents();pw.NewJob("Settings",null,null,null);pw.SetStillPair(frameBefore,frameAfter);Check(pw.RetainedFrames==1,"Still preview retained comparison");pw.Close();}
-        Console.WriteLine("PASS: queue pause/resume/cancel and actual settings frame preview");
+        Console.WriteLine("PASS: queue pause/resume/cancel and existing timeline actual settings frame preview");
         string artSource=Path.Combine(root,"covered.flac");
         Run("-i "+Fx.Q(src)+" -i "+Fx.Q(still)+" -map 0:a -map 1:v -c:a flac -c:v copy -disposition:v:0 attached_pic -metadata title=CoverTest "+Fx.Q(artSource));
         var artJob=Fx.Info(artSource);
