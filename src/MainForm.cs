@@ -3939,7 +3939,7 @@ namespace FFmpegForge
         // Stable choice keys and exact labels prevent index-based codec substitution.
         KeyValuePair<string,Control>[] SessionControls()
         {
-            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
+            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite"};
             Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite};
             return names.Select((n,i)=>new KeyValuePair<string,Control>(n,controls[i])).ToArray();
         }
@@ -4038,6 +4038,10 @@ namespace FFmpegForge
         {
             var controls=SessionControls();
             SessionRequire(d!=null&&d.ContainsKey("schema"),"Missing conversion configuration schema.");
+            // Older snapshots predate both Smart Processing options; their behavior was OFF.
+            if(!d.ContainsKey("smart_crop")&&!d.ContainsKey("smart_dedup")){
+                d=new Dictionary<string,string>(d);d.Add("smart_crop","0");d.Add("smart_dedup","0");
+            }
             bool old=d["schema"]=="forge-conversion-1", catalog=d["schema"]=="forge-conversion-4", advanced=catalog||d["schema"]=="forge-conversion-3";
             SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)+(catalog?3:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);

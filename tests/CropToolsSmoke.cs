@@ -36,7 +36,7 @@ class CropToolsSmoke{
   string mainOut=Path.Combine(root,"Main smart VFR.mkv"),error;double expected;
   string command=CommandBuilder.Build(job,prepared,mainOut,out expected,out error);
   Check(command!=null&&command.Contains("mpdecimate=hi=768:lo=320:frac=0.33,crop=160:100:0:10")&&command.Contains("-fps_mode vfr"),"Main smart command: "+error);
-  Run(command,expected);
+  string runError;Check(Runner.Run(Runner.FFmpeg,command,expected,p=>{},Console.WriteLine,()=>false,out runError)==0,runError);
   Check(Fx.Info(mainOut).Height==100&&Math.Abs(Fx.Info(mainOut).Duration-2)<0.01,"Main crop/VFR geometry and audio duration");
   string pts=Fx.Probe("-v error -select_streams v:0 -show_entries frame=best_effort_timestamp_time -of csv=p=0 "+Fx.Q(mainOut)).Trim();
   var timestamps=pts.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
