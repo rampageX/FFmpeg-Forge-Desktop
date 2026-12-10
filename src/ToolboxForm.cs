@@ -317,7 +317,7 @@ namespace FFmpegForge
             }});
             l.Add(new TTool {Cat=C,No="CROP",Name="Remove black bars (verified copy)",Desc="Scan every decoded frame, retain the union of all detected content, align crop to chroma boundaries. Export FFV1 MKV with all audio packets copied. Tagged Rec.709 8-bit progressive CFR local MKV; no chapters/extra streams. Near-black detail may affect measurement. Add-to-filters uses one source and affects the global conversion filter list; review before encoding.",Run=CropTools.Export}
                 .Add(includePluginApply?TParam.Pick("action","Action",0,"Measure only","Export cropped copy","Add to conversion filters"):TParam.Pick("action","Action",0,"Measure only","Export cropped copy")));
-            l.Add(new TTool {Cat=C,No="2",Name="Detect scenes",Desc="FFmpeg scdet scene-change timestamps and scores in CSV. Threshold and minimum scene interval.",Run=(c,f)=>{
+            l.Add(new TTool {Cat=C,No="2",Name="Detect scenes",Desc="FFmpeg scdet scene timestamps and scores in CSV, verified CFR EDL when supported, optional timecoded scene contact sheet (first 100 scenes).",Run=(c,f)=>{
                 var j=Video(f);var sc=Toolkit.Scenes(f,c.N("thr"),c.N("gap"),c.Cancel,c.Progress);
                 var sb=new StringBuilder("scene,start,end,score\n");var starts=new List<double>{0};starts.AddRange(sc.Where(x=>x.Key>0&&x.Key<j.Duration).Select(x=>x.Key));
                 var scores=sc.Where(x=>x.Key>0&&x.Key<j.Duration).ToList();
@@ -325,10 +325,14 @@ namespace FFmpegForge
                     double a=starts[i],b=i+1<starts.Count?starts[i+1]:j.Duration;
                     sb.Append((i+1)+","+Fx.Time(a)+","+Fx.Time(b)+","+(i==0?"":Fx.F(scores[i-1].Value))+"\n");
                 }
-                c.Log((starts.Count-1)+" scene changes");return Save(c,f,"scenes",".csv",sb.ToString());
-            }}.Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
-            l.Add(new TTool {Cat=C,No="3",Name="Split detected scenes",Desc="Frame-exact SDR CFR 24/25/30 fps split to FFV1 MKV, optional single 48 kHz PCM16 track converted to FLAC. Re-encodes each scene; extra tracks and chapters rejected.",Run=SceneDelivery.Split}
-                .Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
+                c.Log((starts.Count-1)+" scene changes");string csv=Save(c,f,"scenes",".csv",sb.ToString());
+                c.Outputs.Add(csv);
+                try{c.Outputs.Add(SceneDelivery.Edl(c,f,sc));}catch(InvalidOperationException ex){c.Log("EDL unavailable: "+ex.Message);}
+                if(c.B("sheet")&&starts.Count>1)c.Outputs.Add(ToolkitMedia.SceneSheet(c,f,starts));
+                c.Progress(1);return csv;
+            }}.Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)).Add(TParam.Bool("sheet","Make scene contact sheet",true)));
+            l.Add(new TTool {Cat=C,No="3",Name="Split detected scenes",Desc="Stream copy at the next available keyframe; H.264 MP4 re-encode at scene changes; or existing frame-exact SDR CFR FFV1 MKV with optional PCM16-to-FLAC audio. Additional streams and chapters rejected.",Run=SceneDelivery.SplitByMode}
+                .Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,600,2,0.5,1)).Add(TParam.Pick("mode","Cutting",0,"Stream copy (keyframe accurate)","Re-encode H.264 (frame accurate)","Re-encode FFV1 (verified frame accurate)")));
             l.Add(new TTool {Cat=C,No="EDL",Name="Scene EDL (CMX 3600)",Desc="Video-only non-drop frame EDL, verified CFR 24/25/30 fps, source timecode relative to first frame, record start 01:00:00:00.",Run=SceneDelivery.Edl}
                 .Add(TParam.Num("thr","Sensitivity threshold",1,60,10)).Add(TParam.Num("gap","Minimum interval (s)",0.1,60,0.5,0.1,1)));
             l.Add(new TTool {Cat=C,No="4",Name="Detect silent passages",Desc="First audio stream: detect and export silence intervals. Does not modify the source.",Input="media",Run=(c,f)=>{

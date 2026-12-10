@@ -182,6 +182,33 @@ namespace FFmpegForge
                 g.FillRectangle(brush,r);g.DrawString(s??"",font,Brushes.White,r,fmt);
             }
         }
+        // Same contact-sheet renderer as the existing evenly spaced tool,
+        // with detected scene starts instead of evenly spaced timestamps.
+        public static string SceneSheet(TCtx c,string path,List<double> starts)
+        {
+            path=AdvancedRecovery.RequireLocalResource(path);
+            var j=Input(path);int n=Math.Min(starts.Count,100),cols=6,w=320;
+            Need(n>0,"No scene starts.");
+            int rows=(n+cols-1)/cols,h=Math.Max(2,(int)Math.Round(w*(double)j.Height/j.Width/2)*2);
+            long totalW=cols*(w+6L)+6,totalH=rows*(h+6L)+6;
+            Need(totalW<=16000&&totalH<=16000&&totalW*totalH<=32000000,"Scene sheet exceeds 32 megapixels.");
+            if(starts.Count>n)c.Log("Scene sheet limited to the first 100 scenes.");
+            string result=Output(c,Fx.OutPath(path,"scenes",".jpg"),tmp=>{
+                using(var b=new Bitmap((int)totalW,(int)totalH,PixelFormat.Format24bppRgb))
+                using(var g=Graphics.FromImage(b)){
+                    g.Clear(Color.FromArgb(21,22,26));
+                    for(int i=0;i<n;i++){
+                        Toolkit.CheckCancel(c.Cancel);double time=starts[i];
+                        int x=6+i%cols*(w+6),y=6+i/cols*(h+6);
+                        using(var f=Frame(c,path,time,0,w))g.DrawImage(f,new Rectangle(x,y,w,h));
+                        Caption(g,(i+1).ToString("000")+"  "+Fx.Time(time),new Rectangle(x,y+h-Math.Min(h,24),w,Math.Min(h,24)),16,false);
+                        c.Progress((i+1.0)/n);
+                    }
+                    b.Save(tmp,ImageFormat.Jpeg);
+                }
+            });
+            c.Image(result);return result;
+        }
         public static string Sheet(TCtx c,string path)
         {
             var j=Input(path);int cols=(int)c.N("cols"),rows=(int)c.N("rows"),w=(int)c.N("tw");

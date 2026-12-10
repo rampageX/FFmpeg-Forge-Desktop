@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace FFmpegForge
 {
     // Lite implementation of the upstream scene split / EDL functions, reusing the
-    // migrated scdet detector. Deliberately not a stream-copy splitter.
+    // migrated scdet detector, preserving the verified FFV1 route.
     public static class SceneDelivery
     {
         public sealed class Plan
@@ -44,7 +44,8 @@ namespace FFmpegForge
                 }finally{if(!p.HasExited)try{p.Kill();p.WaitForExit(5000);}catch{}}
             }
         }
-        public static Plan Analyse(TCtx c,string path,bool split)
+        public static Plan Analyse(TCtx c,string path,bool split){return Analyse(c,path,split,null);}
+        static Plan Analyse(TCtx c,string path,bool split,List<KeyValuePair<double,double>> scenes)
         {
             Toolkit.CheckCancel(c.Cancel);
             Need(File.Exists(path),"Missing source.");
@@ -65,9 +66,9 @@ namespace FFmpegForge
                 }
             }
             double threshold=c.N("thr"),gap=c.N("gap");
-            Need(threshold>=1&&threshold<=60&&gap>=0.1&&gap<=60,"Invalid scene detection parameters.");
+            Need(threshold>=1&&threshold<=60&&gap>=0.1&&gap<=600,"Invalid scene detection parameters.");
             p.Cuts.Add(0);
-            foreach(var x in Toolkit.Scenes(path,threshold,gap,c.Cancel,v=>c.Progress(v*0.3))){
+            foreach(var x in scenes??Toolkit.Scenes(path,threshold,gap,c.Cancel,v=>c.Progress(v*0.3))){
                 int f=(int)Math.Round(x.Key*fps);
                 Need(Math.Abs(x.Key-(double)f/fps)<=0.0015,"Scene time not on a verified frame boundary.");
                 if(f>p.Cuts.Last()&&f<p.Count)p.Cuts.Add(f);
@@ -81,9 +82,10 @@ namespace FFmpegForge
         {
             return (frames/(fps*3600)).ToString("00")+":"+((frames/(fps*60))%60).ToString("00")+":"+((frames/fps)%60).ToString("00")+":"+(frames%fps).ToString("00");
         }
-        public static string Edl(TCtx c,string path)
+        public static string Edl(TCtx c,string path){return Edl(c,path,null);}
+        public static string Edl(TCtx c,string path,List<KeyValuePair<double,double>> scenes)
         {
-            var p=Analyse(c,path,false);var b=new StringBuilder("TITLE: FORGE SCENES\nFCM: NON-DROP FRAME\n\n");
+            var p=Analyse(c,path,false,scenes);var b=new StringBuilder("TITLE: FORGE SCENES\nFCM: NON-DROP FRAME\n\n");
             for(int i=0;i<p.Cuts.Count-1;i++){
                 int a=p.Cuts[i],z=p.Cuts[i+1],offset=3600*p.Fps;
                 b.Append((i+1).ToString("000")+"  AX       V     C        "+TC(a,p.Fps)+" "+TC(z,p.Fps)+" "+TC(a+offset,p.Fps)+" "+TC(z+offset,p.Fps)+"\n");
@@ -94,6 +96,46 @@ namespace FFmpegForge
             string temp=Path.Combine(Path.GetDirectoryName(output),".forge-"+Guid.NewGuid().ToString("N")+".edl");
             try{File.WriteAllText(temp,b.ToString(),new UTF8Encoding(false));Toolkit.CheckCancel(c.Cancel);File.Move(temp,output);c.Progress(1);return output;}
             finally{try{File.Delete(temp);}catch{}}
+        }
+        // Upstream 4.1 segment muxer routes; copy cuts at the next keyframe,
+        // while forced H.264 keyframes make re-encoded cuts frame-accurate.
+        public static string SplitByMode(TCtx c,string path)
+        {
+            int mode=c.I("mode");
+            if(mode==2)return Split(c,path);
+            Need(mode==0||mode==1,"Unknown scene splitting mode.");
+            Toolkit.CheckCancel(c.Cancel);
+            path=AdvancedRecovery.RequireLocalResource(path);
+            var j=Fx.Info(path);
+            Need(j.Probed&&j.HasVideo&&j.Duration>0,"Readable video and duration required.");
+            if(mode==1)Need(!j.IsHdr&&!j.Is10Bit&&!j.IsInterlaced&&j.PixFmt=="yuv420p","H.264 scene split supports progressive SDR 8-bit yuv420p.");
+            var inventory=MiniJson.Parse(Toolkit.Inventory(path));var streams=Items(inventory,"streams");
+            Need(streams.Count(x=>S(x,"codec_type")=="video")==1&&streams.All(x=>S(x,"codec_type")=="video"||S(x,"codec_type")=="audio")&&Items(inventory,"chapters").Count==0,"Scene segmentation requires one video, optional audio and no additional streams or chapters.");
+            double thr=c.N("thr"),gap=c.N("gap");
+            Need(thr>=1&&thr<=60&&gap>=0.1&&gap<=600,"Invalid scene detection parameters.");
+            var cuts=Toolkit.Scenes(path,thr,gap,c.Cancel,p=>c.Progress(p*0.4)).Select(x=>x.Key).Where(x=>x>0.05&&x<j.Duration-0.05).Distinct().OrderBy(x=>x).ToList();
+            if(cuts.Count==0){c.Log("No scene change found; no output written.");return null;}
+            string times=String.Join(",",cuts.Select(x=>x.ToString("0.######",Fx.IC)).ToArray());
+            string ext=mode==0?Path.GetExtension(path).ToLowerInvariant():".mp4";
+            Need(new[]{".mkv",".mp4",".mov",".m4v",".avi",".webm",".ts",".m2ts",".mpg",".mpeg"}.Contains(ext),"Unsupported source container for stream-copy segmentation.");
+            string output=Fx.OutPath(path,"scenes",""),tmp=Path.Combine(Path.GetDirectoryName(output),".forge-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try{
+                string pattern=Path.Combine(tmp.Replace("%","%%"),"scene-%03d"+ext);
+                string enc=mode==0?"-map 0 -c copy":"-map 0:v:0 -map 0:a? -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k -force_key_frames "+times;
+                string delta=mode==1&&j.FpsNum>0&&j.FpsDen>0?" -segment_time_delta "+((double)j.FpsDen/(2*j.FpsNum)).ToString("0.######",Fx.IC):"";
+                string error;int rc=Fx.Run("-xerror -protocol_whitelist file -i "+Fx.Q(path)+" "+enc+" -map_chapters -1 -f segment -segment_times "+times+delta+" -reset_timestamps 1 "+Fx.Q(pattern),j.Duration,p=>c.Progress(0.4+0.6*p),c.Log,c.Cancel,out error);
+                Toolkit.CheckCancel(c.Cancel);Need(rc==0,"Scene split failed: "+error);
+                var files=Directory.GetFiles(tmp,"*"+ext).OrderBy(x=>x).ToArray();
+                Need(files.Length>0&&files.All(x=>new FileInfo(x).Length>0),"No usable segments.");
+                if(mode==1)Need(files.Length==cuts.Count+1,"H.264 split did not produce all requested scene boundaries.");
+                if(mode==0&&files.Length<2){c.Log("No usable keyframe after the scene changes; no output written.");return null;}
+                if(mode==0&&files.Length!=cuts.Count+1)c.Log("Some scene changes share a keyframe; "+files.Length+" actual parts for "+(cuts.Count+1)+" requested.");
+                c.Log(mode==0?"Stream copy: cuts land on the next available keyframe.":"H.264 re-encode with forced scene keyframes.");
+                Toolkit.CheckCancel(c.Cancel);Directory.Move(tmp,output);
+                foreach(var f in files)c.Outputs.Add(Path.Combine(output,Path.GetFileName(f)));
+                c.Progress(1);return c.Outputs.Last();
+            }finally{try{if(Directory.Exists(tmp))Directory.Delete(tmp,true);}catch{}}
         }
         public static string Split(TCtx c,string path)
         {
