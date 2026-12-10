@@ -83,6 +83,10 @@ class LocalWatchSmoke
         string sp,sk;
         Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"mkv",fresh},out sp,out sk)&&sp==fresh&&sk=="mkv","GUI shell activation parse");
         Check(!LocalQuickShell.Parse(new[]{fresh},out sp,out sk),"Ordinary GUI file arguments changed");
+        Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"group-professional",fresh},out sp,out sk)&&sk=="group-professional","Professional group activation");
+        Check(LocalQuickShell.DialogProfiles(sk).Length==9&&LocalQuickShell.DialogProfiles(sk).All(p=>p.Key.StartsWith("prores")||p.Key.StartsWith("dnxhr")),"Professional group inventory");
+        Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"group-video",fresh},out sp,out sk)&&LocalQuickShell.DialogProfiles(sk).Length==LocalQuickConvert.Profiles.Count(p=>p.Kind==MediaKind.Video),"All-video group activation");
+        try{LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"group-video",wav},out sp,out sk);throw new Exception("Audio admitted to video chooser");}catch(InvalidOperationException){}
         try{LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"flac",fresh},out sp,out sk);throw new Exception("Wrong source type accepted");}catch(InvalidOperationException){}
         string reg=@"Software\FFmpegForgeLite\Test\"+Guid.NewGuid().ToString("N");
         try{
@@ -91,6 +95,11 @@ class LocalWatchSmoke
                 LocalQuickShell.Install(registry,exe);
                 using(var command=registry.OpenSubKey(@".mkv\shell\FFmpegForgeLite.Quick\shell\ForgeLite.mkv\command"))
                     Check(command!=null&&(string)command.GetValue("")=="\""+exe+"\" "+LocalQuickShell.Activation+" mkv \"%1\"","Explorer command quoting");
+                using(var menu=registry.OpenSubKey(@".mkv\shell\FFmpegForgeLite.Quick\shell")){
+                    Check(menu.GetSubKeyNames().Length<=16&&menu.GetSubKeyNames().Contains("ForgeLite.group-professional")&&menu.GetSubKeyNames().Contains("ForgeLite.group-video"),"Bounded Explorer entries");
+                    using(var cmd=menu.OpenSubKey(@"ForgeLite.group-professional\command"))
+                        Check((string)cmd.GetValue("")=="\""+exe+"\" "+LocalQuickShell.Activation+" group-professional \"%1\"","Group activation quoting");
+                }
                 using(var other=registry.CreateSubKey(@".mkv\shell\ForeignVerb"))other.SetValue("","Do not touch");
                 LocalQuickShell.Install(registry,exe);LocalQuickShell.Remove(registry);
                 using(var other=registry.OpenSubKey(@".mkv\shell\ForeignVerb"))Check(other!=null&&(string)other.GetValue("")=="Do not touch","Unowned verb modified");
@@ -140,6 +149,14 @@ class LocalWatchSmoke
         using(var service=new LocalWatchFolders(cfg,()=>false,Console.WriteLine))Check(service.Rules.Length==2&&service.Rules[1].Enabled&&service.Rules[1].Preset=="hevc","Edited rule not persisted");
         Console.WriteLine("PASS: actual watch rule editor form, edited config reload and unchanged pending file survives adding another rule");
         Console.WriteLine("PASS: actual GUI timer watch dispatch, pause gate and no duplicate output");
+        using(var service=new LocalWatchFolders(Path.Combine(root,"group dialog.tsv"),()=>false,Console.WriteLine))
+        using(var dialog=new LocalWatchForm(service,fresh,"group-professional")){
+            dialog.Show();System.Windows.Forms.Application.DoEvents();
+            var field=typeof(LocalWatchForm).GetField("profiles",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+            var combo=(System.Windows.Forms.ComboBox)field.GetValue(dialog);
+            Check(combo.Items.Count==9&&combo.SelectedIndex>=0,"Actual professional group form inventory");dialog.Close();
+        }
+        Console.WriteLine("PASS: bounded Explorer shortcut menu, professional group form and all-video access");
         Console.WriteLine("PASS: per-user Explorer menu registration, GUI activation, ownership and watch lease");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }

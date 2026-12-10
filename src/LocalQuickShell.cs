@@ -18,19 +18,41 @@ namespace FFmpegForge
         static readonly string[] Audio={"wav","flac","mka","mp3","m4a","aac","ogg","opus","wma","aiff","aif","ac3","eac3","mp2","wv","tta","au","w64","oga"};
         static readonly string[] Image={"png","jpg","jpeg","bmp","webp"};
         public static string[] Extensions{get{return Video.Concat(Audio).Concat(Image).ToArray();}}
-        static LocalQuickConvert.Profile[] Profiles(string extension){
+        sealed class MenuEntry{
+            public string Key,Label;
+            public MenuEntry(string key,string label){Key=key;Label=label;}
+        }
+        const string ProfessionalGroup="group-professional",MoreVideo="group-video";
+        static bool IsProfessional(LocalQuickConvert.Profile p){return p.Kind==MediaKind.Video&&(p.Key.StartsWith("prores",StringComparison.Ordinal)||p.Key.StartsWith("dnxhr",StringComparison.Ordinal));}
+        public static LocalQuickConvert.Profile[] DialogProfiles(string preset){
+            if(preset==ProfessionalGroup)return LocalQuickConvert.Profiles.Where(IsProfessional).ToArray();
+            if(preset==MoreVideo)return LocalQuickConvert.Profiles.Where(p=>p.Kind==MediaKind.Video).ToArray();
+            var p0=LocalQuickConvert.Find(preset);
+            return p0==null?LocalQuickConvert.Profiles:LocalQuickConvert.Profiles.Where(p=>p.Kind==p0.Kind).ToArray();
+        }
+        static MenuEntry[] Entries(string extension){
             var kind=Video.Contains(extension)?MediaKind.Video:Audio.Contains(extension)?MediaKind.Audio:MediaKind.Image;
-            return LocalQuickConvert.Profiles.Where(x=>x.Kind==kind).ToArray();
+            var profiles=LocalQuickConvert.Profiles.Where(x=>x.Kind==kind).ToArray();
+            if(kind!=MediaKind.Video)return profiles.Select(p=>new MenuEntry(p.Key,p.Label)).ToArray();
+            // Explorer can truncate large static cascades. Keep a bounded
+            // first level, with every other codec reachable in a visible
+            // chooser. Existing activation keys remain valid.
+            var shortcuts=new[]{"mp4-nv","hevc-nv","av1-nv","mp4","hevc","mkv","mkv-h264","webm","mov","gif","v-mp3","v-m4a"};
+            var entries=shortcuts.Select(k=>LocalQuickConvert.Find(k)).Where(p=>p!=null).Select(p=>new MenuEntry(p.Key,p.Label)).ToList();
+            entries.Add(new MenuEntry(ProfessionalGroup,"ProRes / DNxHR profiles…"));
+            entries.Add(new MenuEntry(MoreVideo,"All video formats…"));
+            return entries.ToArray();
         }
         public static bool Parse(string[] args,out string path,out string preset){
             path=preset=null;
             if(args==null||args.Length==0||args[0]!=Activation)return false;
             if(args.Length!=3)throw new InvalidOperationException("Invalid local quick dialog activation.");
             var profile=LocalQuickConvert.Find(args[1]);
-            if(profile==null)throw new InvalidOperationException("Unknown quick dialog preset.");
+            bool group=args[1]==ProfessionalGroup||args[1]==MoreVideo;
+            if(profile==null&&!group)throw new InvalidOperationException("Unknown quick dialog preset.");
             path=AdvancedRecovery.RequireLocalResource(args[2]);
-            if(Formats.KindFromExt(path)!=profile.Kind||!Extensions.Contains(Formats.ExtOf(path)))throw new InvalidOperationException("Input does not match the quick dialog preset.");
-            preset=profile.Key;return true;
+            if(Formats.KindFromExt(path)!=(group?MediaKind.Video:profile.Kind)||!Extensions.Contains(Formats.ExtOf(path)))throw new InvalidOperationException("Input does not match the quick dialog preset.");
+            preset=args[1];return true;
         }
         static string Key(string ext){return "."+ext+@"\shell\"+Verb;}
         static void RequireOwned(RegistryKey parent){
@@ -61,7 +83,7 @@ namespace FFmpegForge
                 using(var p=root.CreateSubKey(Key(ext))){
                     p.SetValue("ForgeLiteOwner",Owner);p.SetValue("MUIVerb","FFmpeg Forge Lite — Quick conversion");
                     p.SetValue("Icon","\""+exe+"\",0");p.SetValue("SubCommands","");p.SetValue("MultiSelectModel","Single");
-                    using(var children=p.CreateSubKey("shell"))foreach(var profile in Profiles(ext)){
+                    using(var children=p.CreateSubKey("shell"))foreach(var profile in Entries(ext)){
                         using(var child=children.CreateSubKey("ForgeLite."+profile.Key)){
                             child.SetValue("ForgeLiteOwner",Owner);child.SetValue("MUIVerb",profile.Label);child.SetValue("MultiSelectModel","Single");
                             using(var command=child.CreateSubKey("command"))

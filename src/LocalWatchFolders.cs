@@ -403,7 +403,8 @@ namespace FFmpegForge
             ClientSize=new Size(Theme.S(880),Theme.S(420));MinimumSize=new Size(Theme.S(700),Theme.S(360));
             var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
             profiles=new DarkCombo{Width=Theme.S(300),DropDownStyle=ComboBoxStyle.DropDownList};
-            foreach(var p in LocalQuickConvert.Profiles)profiles.Items.Add(p);profiles.SelectedIndex=Math.Max(0,Array.FindIndex(LocalQuickConvert.Profiles,p=>p.Key==preset));top.Controls.Add(profiles);
+            var choices=source==null?LocalQuickConvert.Profiles:LocalQuickShell.DialogProfiles(preset);
+            foreach(var p in choices)profiles.Items.Add(p);profiles.SelectedIndex=Math.Max(0,Array.FindIndex(choices,p=>p.Key==preset));top.Controls.Add(profiles);
             AddButton(top,"Convert file…",145,()=>Quick());
             AddButton(top,"Add watch…",125,()=>Add());
             AddButton(top,"Explorer menu…",135,()=>ShellMenu());
