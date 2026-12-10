@@ -38,5 +38,26 @@ class PipelineQtgmcSmoke
         Check(logs.Any(x=>x.Contains("Reusing cache node"))&&logs.Any(x=>x.Contains("ForgeQTGMC:")),"Engine did not execute/reuse");
         Check(!Directory.GetFiles(Path.GetDirectoryName(plans[0].Cache.Path),".forge-qtgmc-*").Any(),"QTGMC script/cache leak");
         Console.WriteLine("PASS: actual QTGMC bob and same-rate, shared intermediate, frame timestamps, audio payload and cleanup");
+        var source=Fx.Info(src);var stamp=new FileInfo(src);
+        var report=new AutoPilotReport{Complete=true,File=src,SourceSize=stamp.Length,SourceWrite=stamp.LastWriteTimeUtc,Interlaced=true,QtgmcRecommended=true,UseQtgmc=true};
+        var common=new ConvSettings{Format=Formats.All.First(f=>f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="copy"};
+        var reviewed=new RestoreSettings{Enabled=true,AutoDeint=true,Denoise=true};
+        var selected=AutoPilotProduction.Create(source,report,reviewed,common,out err);Check(selected!=null,err);
+        source.AutoPilotRepair=AutoPilotPlan.ParseRecovery(src,selected.SerializeRecovery());
+        var actual=AutoPilotProduction.ForJob(source,common,out err);Check(actual!=null&&actual.Deint==1&&common.Deint==0&&Qtgmc.Wanted(source,actual),err??"Source-bound QTGMC selection");
+        var stage=Qtgmc.Build(source,actual,true,out err);Check(stage!=null,err);
+        try{
+            Directory.CreateDirectory(stage.TempDir);
+            Check(Rtx.RunDriver(stage.Plan,pct=>{},Console.WriteLine,()=>false,out err)==0&&File.Exists(stage.Intermediate),"AutoPilot QTGMC stage: "+err);
+            var progressive=Fx.Info(stage.Intermediate);var resolved=actual.Clone();AutoPilotProduction.AfterQtgmc(resolved,progressive);
+            Check(resolved.Deint==0&&!resolved.Restore.AutoDeint&&actual.Restore.AutoDeint&&resolved.Fps==50&&progressive.ColorSpace=="bt709","QTGMC handoff state");
+            string dest=Path.Combine(dir,"AutoPilot QTGMC repaired.mkv");double duration;
+            string cmd=CommandBuilder.Build(progressive,resolved,dest,out duration,out err);
+            Check(cmd!=null&&cmd.Contains("hqdn3d=")&&!cmd.Contains("bwdif="),err??"Double deinterlacing");
+            Check(Runner.Run(Runner.FFmpeg,cmd,duration,pct=>{},Console.WriteLine,()=>false,out err)==0&&File.Exists(dest),err);
+            Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(dest)).Contains("nb_read_frames=100"),"AutoPilot QTGMC frame count");
+            Check(Fx.Capture("-loglevel error -i "+Fx.Q(dest)+" -map 0:a:0 -c:a pcm_s16le -f hash -hash sha256 -").Trim()==hash,"AutoPilot QTGMC audio identity");
+        }finally{if(Directory.Exists(stage.TempDir))Directory.Delete(stage.TempDir,true);}
+        Console.WriteLine("PASS: AutoPilot source-bound QTGMC selection, actual local bob stage and restored final video");
     }
 }

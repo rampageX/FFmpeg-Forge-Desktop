@@ -437,6 +437,12 @@ namespace FFmpegForge
             error=Validate(j,candidate);
             return error==null?plan:null;
         }
+        public static void AfterQtgmc(ConvSettings s,Job intermediate){
+            if(!s.AutoPilotQtgmc)return;
+            if(intermediate==null||!intermediate.Probed||!intermediate.HasVideo||intermediate.IsInterlaced)throw new InvalidOperationException("QTGMC intermediate did not contain progressive video.");
+            s.AutoPilotQtgmc=false;s.Deint=0;s.Restore=s.Restore.Clone();s.Restore.AutoDeint=false;
+            s.TrimStart=s.TrimEnd=-1;if(s.Fps<=0)s.Fps=Qtgmc.ExactRate(intermediate);
+        }
         public static ConvSettings ForJob(Job j,ConvSettings current,out string error){
             error=null;var s=current.Clone();
             var plan=j.AutoPilotRepair;

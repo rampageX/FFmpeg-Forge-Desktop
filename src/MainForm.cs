@@ -2887,7 +2887,7 @@ namespace FFmpegForge
                                 Runner.Probe(rjob);
                                 rs = s.Clone();
                                 rs.TrimStart = -1; rs.TrimEnd = -1;
-                                if(s.AutoPilotQtgmc){rs.AutoPilotQtgmc=false;rs.Deint=0;rs.Restore=s.Restore.Clone();rs.Restore.AutoDeint=false;}
+                                if(s.AutoPilotQtgmc)AutoPilotProduction.AfterQtgmc(rs,rjob);
                                 if (rs.Fps <= 0) rs.Fps = Qtgmc.ExactRate(rjob);   // MKV stores 59.94 as 19001/317: keep 60000/1001
                                 double e2; string err2; string exe2, args2; Rtx.DriverPlan plan2;
                                 BuildJobCommand(rjob, rs, outPath, out exe2, out args2, out e2, out err2, out plan2);
