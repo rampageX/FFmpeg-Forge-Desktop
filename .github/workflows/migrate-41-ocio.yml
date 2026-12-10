@@ -66,6 +66,9 @@ jobs:
           if (-not $ff) { throw 'FFmpeg fixture binary missing' }
           $root = Join-Path $env:RUNNER_TEMP 'OCIO (stage31) & tests'
           New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $env:FORGE_OCIO_TEST_CONFIG=Join-Path $root 'local studio.ocio'
+          & dist/Tools/ocio-venv/Scripts/python.exe -c "import os,PyOpenColorIO as o; open(os.environ['FORGE_OCIO_TEST_CONFIG'],'w',encoding='utf-8').write(o.Config.CreateFromBuiltinConfig('ocio://studio-config-v2.2.0_aces-v1.3_ocio-v2.4').serialize())"
+          if ($LASTEXITCODE -ne 0) { throw 'Local OCIO fixture failed' }
           $code = @'
           using System;
           using System.IO;
@@ -86,7 +89,13 @@ jobs:
                   var list=ColorTools.List(ColorTools.StudioConfig,out why);Check(list!=null,why);
                   Check(list.Contains("cs:ACEScct")&&list.Contains("cs:Rec.1886 Rec.709 - Display")&&list.Contains("dv:Rec.1886 Rec.709 - Display|ACES 1.0 - SDR Video"),"Pinned config names not found: "+string.Join(";",list.ToArray()));
                   Check(ColorTools.List("https://example.invalid/config.ocio",out why)==null&&!string.IsNullOrEmpty(why),"Remote config accepted");
-                  Check(ColorTools.List(Path.Combine(dir,"external.ocio"),out why)==null,"External config accepted");
+                  Check(ColorTools.List(Path.Combine(dir,"external.ocio"),out why)==null,"Missing local config accepted");
+                  string external=Path.Combine(dir,"local studio.ocio");
+                  var local=ColorTools.List(external,out why);Check(local!=null&&local.Contains("cs:ACEScct"),"Local config enumeration: "+why);
+                  string localLut=ColorTools.BakeOcio(external,"Rec.1886 Rec.709 - Display","ACEScct",null,null,out why);Check(localLut!=null&&File.Exists(localLut),"Local config bake: "+why);
+                  string bad=Path.Combine(dir,"external resource.ocio");File.WriteAllText(bad,"!<FileTransform> {src: test.cube}");
+                  Check(ColorTools.List(bad,out why)==null&&why.Contains("FileTransform"),"External resource refusal");
+                  Console.WriteLine("PASS: actual local self-contained OCIO config list and 65-cube bake, remote and resource refusal");
                   string idt,odt;Check(ColorGrade.AcesLuts(true,out idt,out odt,out why),"Official ACES bake: "+why);
                   string i2,o2;Check(ColorGrade.AcesLuts(true,out i2,out o2,out why)&&i2==idt&&o2==odt,"Official ACES cache");
                   foreach(string f in new[]{idt,odt})Check(File.ReadAllLines(f).Count(l=>l.Length>0&&(char.IsDigit(l[0])||l[0]=='-'))==65*65*65,"LUT rows");

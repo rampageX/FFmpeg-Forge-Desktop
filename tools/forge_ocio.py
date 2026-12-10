@@ -1,5 +1,5 @@
 # FFmpeg Forge Lite: OpenColorIO (BSD-3-Clause, Academy Software Foundation).
-# Optional fixed built-in config; never fetch or load a config path.
+# Optional fixed built-in or explicitly selected self-contained local config.
 import argparse
 import math
 import os
@@ -22,9 +22,19 @@ def main():
     a = ap.parse_args()
     if ocio.GetVersion() != "2.4.2":
         raise ValueError("OpenColorIO 2.4.2 is required, found " + ocio.GetVersion())
-    if a.config != CONFIG:
-        raise ValueError("Only the pinned built-in ACES studio config is supported")
-    cfg = ocio.Config.CreateFromBuiltinConfig(CONFIG)
+    if a.config == CONFIG:
+        cfg = ocio.Config.CreateFromBuiltinConfig(CONFIG)
+    else:
+        # Local, self-contained configuration only. FileTransform may reference
+        # another file, including a network location; refuse that route.
+        path = os.path.realpath(a.config)
+        if not os.path.isabs(a.config) or path.startswith(("\\\\", "//")) or not path.lower().endswith(".ocio"):
+            raise ValueError("Select a local .ocio configuration")
+        with open(path, "r", encoding="utf-8-sig") as f:
+            source = f.read(8*1024*1024+1)
+        if len(source)>8*1024*1024 or "FileTransform" in source:
+            raise ValueError("Use a self-contained local OCIO config without external FileTransform resources")
+        cfg = ocio.Config.CreateFromStream(source)
     cfg.validate()
     if a.list:
         for cs in cfg.getColorSpaces():
@@ -106,7 +116,7 @@ def main():
             raise ValueError("Baked LUT differs from OCIO CPU processor")
     # Normalized FFmpeg-compatible cube header; preserve raw official values.
     with open(a.o,"x",encoding="ascii",newline="\n") as f:
-        f.write("TITLE \"OCIO ACES 1.3 Studio\"\nLUT_3D_SIZE 65\n")
+        f.write("TITLE \"OCIO colour transform\"\nLUT_3D_SIZE 65\n")
         for row in rows:
             f.write(" ".join(format(x,".9g") for x in row)+"\n")
     print("ok: OCIO 2.4.2, 65^3, CPU processor anchors verified")

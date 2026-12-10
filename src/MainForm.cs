@@ -4277,6 +4277,7 @@ namespace FFmpegForge
             if(SessionEncoderIdentity(SessionComboValue(cbVCodec),'V')==null||SessionEncoderIdentity(SessionComboValue(cbACodec),'A')==null)reasons.Add("unavailable or ambiguous encoder");
             if(chkDn.Checked||chkCai.Checked||chkVsr.Checked||chkHdr.Checked||chkDlss.Checked||chkSeed.Checked||chkVision.Checked)reasons.Add("existing AI settings");
             if(cbBurn.SelectedIndex==5)reasons.Add("external subtitle burn is session-only");
+            if(liteGrades.Any(g=>ColorTools.ExternalConfig(g.OcioConfig)))reasons.Add("external OCIO configuration is session-only; export a LUT to retain the grade");
             return String.Join("; ",reasons.ToArray());
         }
         Dictionary<string,string> CaptureSessionSettings()

@@ -580,35 +580,47 @@ namespace FFmpegForge
                 }
             }catch(Exception ex){error="OpenColorIO: "+ex.Message;return null;}
         }
-        static bool AllowedConfig(string config){
-            return config==StudioConfig||config=="ocio://studio-config-latest";
+        public static bool BuiltinConfig(string config){return config==StudioConfig||config=="ocio://studio-config-latest";}
+        public static bool ExternalConfig(string config){return !String.IsNullOrEmpty(config)&&!BuiltinConfig(config);}
+        static string LocalConfig(string config,out string error){
+            error=null;
+            if(BuiltinConfig(config))return StudioConfig;
+            try{
+                if(String.IsNullOrEmpty(config)||!String.Equals(Path.GetExtension(config),".ocio",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Select a local .ocio configuration.");
+                string path=AdvancedRecovery.RequireLocalResource(config);
+                var info=new FileInfo(path);
+                if(info.Length<1||info.Length>8*1024*1024)throw new InvalidOperationException("Invalid local OCIO configuration size.");
+                return path;
+            }catch(Exception ex){error=ex.Message;return null;}
         }
         static bool Token(string s){return !string.IsNullOrWhiteSpace(s)&&s.Length<=256&&s.IndexOfAny(new[]{'\r','\n','\0','|'})<0;}
         public static List<string> List(string config,out string error)
         {
             lock(OcioLock){
-                if(!AllowedConfig(config)){error="Only the pinned built-in ACES studio config is enabled; external configs are gated.";return null;}
-                string o=RunPy("-config "+Q(StudioConfig)+" -list",out error);
+                string selected=LocalConfig(config,out error);if(selected==null)return null;
+                string o=RunPy("-config "+Q(selected)+" -list",out error);
                 return o==null?null:o.Split('\n').Select(l=>l.Trim()).Where(l=>l.StartsWith("cs:")||l.StartsWith("dv:")).ToList();
             }
         }
-        static readonly Dictionary<Tuple<string,string,string,string>,string> baked=new Dictionary<Tuple<string,string,string,string>,string>();
+        static readonly Dictionary<Tuple<string,string,string,string,string>,string> baked=new Dictionary<Tuple<string,string,string,string,string>,string>();
         public static string BakeOcio(string config,string inSpace,string outSpace,string display,string view,out string error)
         {
             lock(OcioLock){
                 error=null;
-                if(!AllowedConfig(config)){error="Only the pinned built-in ACES studio config is enabled.";return null;}
+                string selected=LocalConfig(config,out error);if(selected==null)return null;
                 bool toSpace=Token(outSpace)&&string.IsNullOrEmpty(display)&&string.IsNullOrEmpty(view);
                 bool toView=string.IsNullOrEmpty(outSpace)&&Token(display)&&Token(view);
                 if(!Token(inSpace)||(!toSpace&&!toView)){error="OpenColorIO: choose exactly one output colour space or display/view.";return null;}
                 if(!OcioReady){error="Install OpenColorIO 2.4.2 in Tools/ocio-venv.";return null;}
-                var key=Tuple.Create(inSpace,outSpace??"",display??"",view??"");string cached;
+                string identity=selected;
+                if(!BuiltinConfig(selected)){try{using(var sha=System.Security.Cryptography.SHA256.Create())using(var stream=File.OpenRead(selected))identity+=":"+BitConverter.ToString(sha.ComputeHash(stream));}catch(Exception ex){error=ex.Message;return null;}}
+                var key=Tuple.Create(identity,inSpace,outSpace??"",display??"",view??"");string cached;
                 if(baked.TryGetValue(key,out cached)&&File.Exists(cached))return cached;
                 string temp=null;
                 try{
                     Script();string path=Path.Combine(ocioDir,Guid.NewGuid().ToString("N")+".cube");
                     temp=path+".tmp";
-                    string args="-config "+Q(StudioConfig)+" -in "+Q(inSpace)+(toSpace?" -out "+Q(outSpace):" -display "+Q(display)+" -view "+Q(view))+" -size 65 -o "+Q(temp);
+                    string args="-config "+Q(selected)+" -in "+Q(inSpace)+(toSpace?" -out "+Q(outSpace):" -display "+Q(display)+" -view "+Q(view))+" -size 65 -o "+Q(temp);
                     if(RunPy(args,out error)==null||!File.Exists(temp)){error=error??"OpenColorIO did not produce a validated LUT.";return null;}
                     File.Move(temp,path);baked[key]=path;return path;
                 }catch(Exception ex){error="OpenColorIO LUT bake: "+ex.Message;return null;}
