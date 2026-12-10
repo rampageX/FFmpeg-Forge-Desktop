@@ -338,23 +338,7 @@ namespace FFmpegForge
                 Require(i.W%2==0&&i.H%2==0,"Auto crop requires even source dimensions.");
                 if(!cropMeasured) {
                     if(log!=null)log("Scanning every frame for black borders: "+i.Path);
-                    int left=i.W,top=i.H,right=-1,bottom=-1,found=0;bool invalid=false;
-                    var rx=new Regex(@"x1:(-?\d+) x2:(-?\d+) y1:(-?\d+) y2:(-?\d+)");
-                    int code=Fx.Scan("-loglevel info -protocol_whitelist file -f "+i.Demuxer+" -i "+Fx.Q(i.Path)+
-                        " -map 0:v:0 -vf cropdetect=limit=16:round=2:reset=1:skip=0 -an -sn -dn -f null -",line=>{
-                        if(!line.Contains("crop=")||!line.Contains("cropdetect"))return;
-                        var m=rx.Match(line);int x1,x2,y1,y2;
-                        if(!m.Success||!int.TryParse(m.Groups[1].Value,out x1)||!int.TryParse(m.Groups[2].Value,out x2)||
-                            !int.TryParse(m.Groups[3].Value,out y1)||!int.TryParse(m.Groups[4].Value,out y2)||
-                            x1<0||y1<0||x2>=i.W||y2>=i.H||x2<x1||y2<y1){invalid=true;return;}
-                        left=Math.Min(left,x1);top=Math.Min(top,y1);right=Math.Max(right,x2);bottom=Math.Max(bottom,y2);found++;
-                    },cancel);
-                    Cancel(cancel);
-                    Require(code==0&&!invalid&&found>0,"Black-border measurement failed or contained indeterminate frames.");
-                    left=left&~1;top=top&~1;right=(right+2)&~1;bottom=(bottom+2)&~1;
-                    int w=right-left,h=bottom-top;
-                    Require(w>=16&&h>=16&&right<=i.W&&bottom<=i.H,"Invalid black-border measurement.");
-                    crop=w==i.W&&h==i.H?null:"crop="+w+":"+h+":"+left+":"+top;
+                    crop=CropTools.Measure(i.Path,i.Demuxer,i.W,i.H,0,cancel,null).Expression;
                     cropMeasured=true;
                     if(log!=null)log(crop==null?"Auto crop: no consistent black border found.":"Auto crop: "+crop);
                 }
