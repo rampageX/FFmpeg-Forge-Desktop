@@ -1,0 +1,1249 @@
+name: Forge Lite 4.1 - P14 acceptance candidate
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/accept-41-p14.yml', 'src/**', 'build.bat', 'scripts/Build-Portable.ps1', 'scripts/Test-Ui.ps1', 'tests/**', 'tools/**', 'qtgmc/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-p14
+  cancel-in-progress: false
+
+# One final same-commit rerun of the previously verified read-only regression jobs.
+# No upstream import scripts, source changes or release publication.
+jobs:
+  p12-main:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual main conversion and GUI delta smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sandbox=Join-Path $env:RUNNER_TEMP 'P12 local tests'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe=Join-Path $sandbox 'MainGuiPortSmoke.exe'
+          $assembly=Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/MainGuiPortSmoke.cs')
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke compilation failed'}
+          & $exe $ff.FullName $sandbox
+          if($LASTEXITCODE -ne 0){throw 'Main GUI smoke failed'}
+      - name: Prepare portable owner acceptance candidate and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = (Resolve-Path dist/FFMpegForgeLite.v2.3.5.zip).Path
+          $out = Join-Path $PWD 'dist/P14'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $zip = Join-Path $out 'FFmpegForgeLite-4.1-P14-candidate.zip'
+          Copy-Item -LiteralPath $old -Destination $zip -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Update)
+          try {
+            $entry = $z.GetEntry('README-LITE.txt')
+            if (-not $entry) { throw 'Missing baseline README' }
+            $entry.Delete()
+            $entry = $z.CreateEntry('README-LITE.txt')
+            $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+            try {
+              $writer.WriteLine('FFmpeg Forge Lite - upstream 4.1 local GUI migration, P14 TEST CANDIDATE')
+              $writer.WriteLine("Git commit: $env:GITHUB_SHA")
+              $writer.WriteLine('Assembly version remains 2.3.5 until owner approves the official release.')
+              $writer.WriteLine('Extract the entire ZIP into a NEW directory; run FFmpegForge.exe.')
+              $writer.WriteLine('Select your own ffmpeg.exe, with ffprobe.exe alongside it. No FFmpeg binaries are bundled.')
+              $writer.WriteLine('Existing Lite helper binaries, models and licenses are retained from the verified 2.3.0 baseline. No new AI, CLI, network, OFX or Photoshop additions.')
+              $writer.WriteLine('Optional local tools must already be available or configured by the user.')
+              $writer.WriteLine('See P14-OWNER-TEST.txt for manual acceptance and known limitations.')
+            } finally { $writer.Dispose() }
+            $entry = $z.CreateEntry('P14-OWNER-TEST.txt')
+            $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+            try {
+              $writer.WriteLine(@'
+          P14 owner acceptance - use a new folder and disposable output files.
+          1. Start EXE, configure FFmpeg, open settings, main preview and DVD/Blu-ray RIP. Check layout, dark controls, no white flashes or startup errors.
+          2. Queue two short SDR/HDR files with separate per-file settings. Test hardware encode, audio/subtitles, preview scopes/FPS, metadata/timecode, and output playback.
+          3. Run Pipeline Vulkan scale and AutoPilot FSR on a GPU that supports them. Confirm output resolution and actual GPU execution, or explicit unsupported errors; no silent CPU fallback for GPU-only routes.
+          4. Run a short interlaced clip through QTGMC and check field order, FPS, audio sync and playback; use existing optional dependency setup.
+          5. QuickConvert: verify a normal image, then a 32K PNG if storage/RAM allow. Check dimensions and that the result opens. Check Explorer appearance and local shell integration; undo any test registration afterwards.
+          6. Open Toolbox, local Pipeline and Multitrack; run one representative local workflow. Verify outputs and source file preservation.
+          7. Known limits: external OCIO only self-contained preview/LUT export; resource-linked/arbitrary configs not enabled in production; multi-pass film restoration main GUI only. No new AI/CLI/network/OFX/Photoshop features.
+          Report PASS/FAIL by item, with task/error logs and screenshots for failures. Do not overwrite the installed stable version.
+          '@)
+            } finally { $writer.Dispose() }
+            $entries = @($z.Entries | ForEach-Object FullName)
+            foreach ($required in @('FFmpegForge.exe','portable.txt','README-LITE.txt','P14-OWNER-TEST.txt')) {
+              if ($entries -notcontains $required) { throw "Candidate missing $required" }
+            }
+            foreach ($name in $entries) {
+              if ($name -match '(?i)(^|/)(ffmpeg|ffprobe|ffplay)\.exe$' -or $name -match '(?i)^(bin|FFmpeg|Source|LiteSource)/') { throw "Forbidden candidate content: $name" }
+            }
+          } finally { $z.Dispose() }
+          $verify = Join-Path $env:RUNNER_TEMP 'p14-zip-check'
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $verify)
+          $originalHash = (Get-FileHash dist/FFmpegForge.exe -Algorithm SHA256).Hash
+          $packagedHash = (Get-FileHash (Join-Path $verify 'FFmpegForge.exe') -Algorithm SHA256).Hash
+          if ($originalHash -ne $packagedHash) { throw 'Candidate EXE differs from tested build' }
+          Copy-Item dist/FFmpegForge.exe $out
+          $lines = @("Commit: $env:GITHUB_SHA", "ZIP SHA256: $((Get-FileHash $zip -Algorithm SHA256).Hash)", "EXE SHA256: $originalHash")
+          $lines | Set-Content -LiteralPath (Join-Path $out 'SHA256.txt') -Encoding utf8
+          $lines | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - name: Upload portable candidate and standalone EXE (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ForgeLite-4.1-P14-candidate
+          path: dist/P14/
+          if-no-files-found: error
+          retention-days: 30
+  pipeline-qtgmc:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install existing pinned QTGMC dependencies into isolated CI directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'QTGMC fixture & tests'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          New-Item -ItemType File (Join-Path $sandbox 'portable.txt') | Out-Null
+          $qt = Join-Path $sandbox 'QTGMC'
+          New-Item -ItemType Directory -Force $qt | Out-Null
+          python -m venv (Join-Path $qt 'venv')
+          if ($LASTEXITCODE -ne 0) { throw 'venv failed' }
+          $py = Join-Path $qt 'venv/Scripts/python.exe'
+          & $py -m pip install --disable-pip-version-check 'vapoursynth==81' 'vsjetpack==2.2.6' 'jetpytools==3.2.0' 'vapoursynth-mvutensils==9' 'vapoursynth-znedi3==3.3' 'vapoursynth-zsmooth==0.20.0' 'vapoursynth-resize2==0.5.1' 'vapoursynth-akarin==1.5.0' 'vapoursynth-vszip==24.0.0' 'vapoursynth-bestsource==23'
+          if ($LASTEXITCODE -ne 0) { throw 'Existing pinned QTGMC dependency install failed' }
+          & $py -I qtgmc/forge_qtgmc.py -src x -probe | Set-Content -Encoding utf8 (Join-Path $qt 'qtgmc_ok.txt')
+          if ($LASTEXITCODE -ne 0 -or (Get-Content (Join-Path $qt 'qtgmc_ok.txt') -Raw) -notmatch 'FORGE_QTGMC_OK') { throw 'QTGMC probe failed' }
+      - name: Actual QTGMC bob and same-rate Pipeline routes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'QTGMC fixture & tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'Missing FFmpeg' }
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'PipelineQtgmcSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests\PipelineQtgmcSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'QTGMC smoke compilation failed' }
+          & $exe $ff.FullName $sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'QTGMC smoke failed' }
+      - name: Actual ordinary local code nodes (independent Python runtime)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'QTGMC fixture & tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          python -m venv (Join-Path $sandbox 'ordinary-python')
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary local Python environment failed' }
+          $py = Join-Path $sandbox 'ordinary-python/Scripts/python.exe'
+          & $py -m pip install --disable-pip-version-check 'numpy==2.2.6'
+          if ($LASTEXITCODE -ne 0) { throw 'NumPy install failed' }
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'LocalPipelineScriptSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/LocalPipelineScriptSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Local script smoke compilation failed' }
+          & $exe $ff.FullName $sandbox $py
+          if ($LASTEXITCODE -ne 0) { throw 'Local script smoke failed' }
+  autopilot-production:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual AutoPilot diagnosis, source binding and main encode
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'AutoPilot (stage32) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class AutoPilotSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac"};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);return c;}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);int rc=Runner.Run(Runner.FFmpeg,c,d,p=>{},Console.WriteLine,()=>false,out e);Check(rc==0&&File.Exists(o),e);}
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              static void Fixture(string path,bool fields){
+                  string e;
+                  string vf=(fields?"tinterlace=mode=interleave_top,":"")+"noise=alls=25:allf=t+u,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+                  int rc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate="+(fields?"50":"25")+":duration=4")+" -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=4")+" -map 0:v -map 1:a -vf "+Fx.Q(vf)+" -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order "+(fields?"tt":"progressive")+" -c:a pcm_s16le "+Fx.Q(path),4,null,null,()=>false,out e);Check(rc==0,e);
+              }
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],input=Path.Combine(dir,"noise & source.mkv"),other=Path.Combine(dir,"other.mkv"),o=Path.Combine(dir,"repaired.mkv"),b=Path.Combine(dir,"baseline.mkv"),why;
+                  Fixture(input,false);File.Copy(input,other);
+                  var j=Fx.Info(input);var j2=Fx.Info(other);var s=S();var report=AutoPilot.Analyze(j,Console.WriteLine,()=>false);
+                  Check(report!=null&&report.Error==null&&report.Complete&&report.SourceSize>0&&!report.Interlaced,"Progressive diagnostics: "+(report==null?"cancelled":report.Error));
+                  Check(report.Raw.Contains("sigma=")&&!report.Raw.Contains("NaN"),"Missing measurements");
+                  Check(report.TargetW==1920&&report.TargetH==1080&&!report.UseScale&&!report.UseQtgmc,"Upstream target recommendation");
+                  if(Scaling.HasLibplacebo){
+                      report.UseScale=true;
+                      var fsr=AutoPilotProduction.Create(j,report,new RestoreSettings{Enabled=true,AutoDeint=false},s,out why);Check(fsr!=null,why);
+                      j.AutoPilotRepair=AutoPilotPlan.ParseRecovery(j.Path,fsr.SerializeRecovery());
+                      var fs=AutoPilotProduction.ForJob(j,s,out why);Check(fs!=null&&fs.ScaleEnabled&&fs.ScaleType=="fsr"&&fs.ResW==1920&&fs.ResH==1080&&!s.ScaleEnabled,why??"FSR source-bound settings");
+                      string fc=Build(j,fs,Path.Combine(dir,"FSR.mkv"));Check(fc.Contains("-init_hw_device vulkan=vk")&&fc.Contains("libplacebo=")&&fc.Contains("pad=1920:1080"),"FSR actual command selection");
+                      Check(!AutoPilotProduction.ForJob(j2,s,out why).ScaleEnabled,"FSR leaked to other job");
+                      report.UseScale=false;j.AutoPilotRepair=null;
+                  }
+                  Check(AutoPilot.Analyze(j,Console.WriteLine,()=>true)==null,"Cancelled diagnostic accepted");
+                  var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
+                  Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");
+                  reviewed.Repair=true;
+                  var temporal=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(temporal!=null,why);
+                  j.AutoPilotRepair=temporal;
+                  var temporalSettings=AutoPilotProduction.ForJob(j,s,out why);
+                  string temporalOut=Path.Combine(dir,"temporal-repair.mkv");
+                  Check(temporalSettings!=null&&Build(j,temporalSettings,temporalOut).Contains("tmedian=radius=1"),"Temporal repair not applied");
+                  Run(j,temporalSettings,temporalOut);
+                  Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(temporalOut)).Contains("nb_read_frames=100"),"Temporal repair frame count");
+                  s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed temporal repair accepted");s.TrimStart=-1;
+                  j.AutoPilotRepair=null;reviewed.Repair=false;
+                  reviewed.Stabilize=true;s.TrimStart=1;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Trimmed stabilisation accepted");s.TrimStart=-1;reviewed.Stabilize=false;
+                  reviewed.AutoDeint=true;Check(AutoPilotProduction.Create(j,report,reviewed,s,out why)==null,"Progressive deinterlace mismatch accepted");reviewed.AutoDeint=false;
+                  var plan=AutoPilotProduction.Create(j,report,reviewed,s,out why);Check(plan!=null,why);j.AutoPilotRepair=plan;
+                  reviewed.Denoise=false;reviewed.Deband=false;
+                  var resolved=AutoPilotProduction.ForJob(j,s,out why);Check(resolved!=null&&resolved.Restore.Denoise&&resolved.Restore.Deband&&s.Restore==null,"Repair snapshot leaked");
+                  var untouched=AutoPilotProduction.ForJob(j2,s,out why);Check(untouched!=null&&untouched.Restore==null,"Repair leaked to another queue entry");
+                  string cmd=Build(j,resolved,o);Check(cmd.Contains("hqdn3d=")&&cmd.Contains("deband=")&&!cmd.Contains("bwdif="),"Wrong production repair chain");
+                  Run(j,resolved,o);Run(j,untouched,b);
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")!=Hash(b,"0:v:0","-an -c:v rawvideo"),"AutoPilot repair no effect");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")==Hash(b,"0:a:0","-vn -c:a pcm_s16le"),"AutoPilot changed audio");
+                  Check(Fx.Info(o).Width==j.Width&&Fx.Info(o).Height==j.Height&&Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o)).Contains("nb_read_frames=100"),"AutoPilot dimensions/count");
+                  s.Restore=new RestoreSettings{Enabled=true,Deflicker=true,AutoDeint=false};
+                  Check(AutoPilotProduction.ForJob(j,s,out why).Restore.Denoise&&!AutoPilotProduction.ForJob(j,s,out why).Restore.Deflicker&&AutoPilotProduction.ForJob(j2,s,out why).Restore.Deflicker,"Global restoration override isolation");
+                  s.VCodec="copy";Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Copy accepted");s.VCodec="ffv1";
+                  s.KeepVideo=true;Check(AutoPilotProduction.ForJob(j,s,out why)==null,"KeepVideo accepted");s.KeepVideo=false;
+                  s.SeqExport=1;Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Sequence accepted");s.SeqExport=0;
+                  File.SetLastWriteTimeUtc(input,File.GetLastWriteTimeUtc(input).AddMinutes(-2));
+                  Check(AutoPilotProduction.ForJob(j,s,out why)==null,"Stale source plan accepted");
+                  j.AutoPilotRepair=null;Check(AutoPilotProduction.ForJob(j,s,out why).Restore.Deflicker,"Clear plan failed");
+                  string inter=Path.Combine(dir,"interlaced.mkv"),io=Path.Combine(dir,"interlaced fixed.mkv");Fixture(inter,true);
+                  var ij=Fx.Info(inter);Check(ij.IsInterlaced,"Interlace fixture tags");
+                  var ir=AutoPilot.Analyze(ij,Console.WriteLine,()=>false);Check(ir!=null&&ir.Complete&&ir.Interlaced,"Interlace diagnosis failed: "+(ir==null?"cancelled":ir.Error));
+                  s=S();ij.AutoPilotRepair=AutoPilotProduction.Create(ij,ir,new RestoreSettings{Enabled=true,AutoDeint=true},s,out why);Check(ij.AutoPilotRepair!=null,why);
+                  var de=AutoPilotProduction.ForJob(ij,s,out why);Check(de!=null&&Build(ij,de,io).Contains("bwdif=mode=send_frame"),"Same-rate bwdif not selected");
+                  Run(ij,de,io);Check(Fx.Info(io).FieldOrder=="progressive"&&Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(io)).Contains("nb_read_frames=100"),"Deinterlace output field order/count");
+                  Check(Hash(io,"0:a:0","-vn -c:a pcm_s16le")==Hash(inter,"0:a:0","-vn -c:a pcm_s16le"),"Deinterlace changed audio");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new AutoPilotForm(new Job{Path=Path.Combine(dir,"missing.mkv")})){
+                      f.Show();Application.DoEvents();
+                      var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                      typeof(AutoPilotForm).GetMethod("Show",flags).Invoke(f,new object[]{ir});
+                      typeof(AutoPilotForm).GetMethod("Collect",flags).Invoke(f,new object[0]);
+                      Check(f.Report.Restore.AutoDeint&&!f.Report.Restore.Stabilize,"Unsafe UI handoff");f.Close();
+                  }
+                  Console.WriteLine("PASS: actual sampled SDR analysis, source-bound reviewed plan and bwdif/repair encodes, no global leakage, stale source and route refusals, audio and frame count, STA handoff");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'AutoPilotSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/AutoPilotSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke compile failed' }
+          & dist/AutoPilotSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke failed' }
+  ocio:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Create isolated OCIO environment (CI only)
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Path dist/portable.txt -Force | Out-Null
+          python -m venv dist/Tools/ocio-venv
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO venv failed' }
+          & dist/Tools/ocio-venv/Scripts/python.exe -m pip install opencolorio==2.4.2
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO install failed' }
+      - name: Actual OCIO bake and official ACES conversion
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'OCIO (stage31) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $env:FORGE_OCIO_TEST_CONFIG=Join-Path $root 'local studio.ocio'
+          & dist/Tools/ocio-venv/Scripts/python.exe -c "import os,PyOpenColorIO as o; open(os.environ['FORGE_OCIO_TEST_CONFIG'],'w',encoding='utf-8').write(o.Config.CreateFromBuiltinConfig('ocio://studio-config-v2.2.0_aces-v1.3_ocio-v2.4').serialize())"
+          if ($LASTEXITCODE -ne 0) { throw 'Local OCIO fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          class OcioSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac",Grade=new GradeSettings{Enabled=true,Aces=2}};}
+              static string Build(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);return c;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported OCIO route accepted");}
+              static void Run(Job j,ConvSettings s,string o){double d;string e;var c=CommandBuilder.Build(j,s,o,out d,out e);Check(c!=null,e);int rc=Runner.Run(Runner.FFmpeg,c,d,p=>{},Console.WriteLine,()=>false,out e);Check(rc==0&&File.Exists(o),e);}
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              static string Esc(string p){return p.Replace("\\","/").Replace(":","\\:");}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],why;
+                  Check(ColorTools.OcioReady,"Optional OCIO runtime not recognized: "+ColorTools.Root);
+                  var list=ColorTools.List(ColorTools.StudioConfig,out why);Check(list!=null,why);
+                  Check(list.Contains("cs:ACEScct")&&list.Contains("cs:Rec.1886 Rec.709 - Display")&&list.Contains("dv:Rec.1886 Rec.709 - Display|ACES 1.0 - SDR Video"),"Pinned config names not found: "+string.Join(";",list.ToArray()));
+                  Check(ColorTools.List("https://example.invalid/config.ocio",out why)==null&&!string.IsNullOrEmpty(why),"Remote config accepted");
+                  Check(ColorTools.List(Path.Combine(dir,"external.ocio"),out why)==null,"Missing local config accepted");
+                  string external=Path.Combine(dir,"local studio.ocio");
+                  var local=ColorTools.List(external,out why);Check(local!=null&&local.Contains("cs:ACEScct"),"Local config enumeration: "+why);
+                  string localLut=ColorTools.BakeOcio(external,"Rec.1886 Rec.709 - Display","ACEScct",null,null,out why);Check(localLut!=null&&File.Exists(localLut),"Local config bake: "+why);
+                  string bad=Path.Combine(dir,"external resource.ocio");File.WriteAllText(bad,"!<FileTransform> {src: test.cube}");
+                  Check(ColorTools.List(bad,out why)==null&&why.Contains("FileTransform"),"External resource refusal");
+                  Console.WriteLine("PASS: actual local self-contained OCIO config list and 65-cube bake, remote and resource refusal");
+                  string idt,odt;Check(ColorGrade.AcesLuts(true,out idt,out odt,out why),"Official ACES bake: "+why);
+                  string i2,o2;Check(ColorGrade.AcesLuts(true,out i2,out o2,out why)&&i2==idt&&o2==odt,"Official ACES cache");
+                  foreach(string f in new[]{idt,odt})Check(File.ReadAllLines(f).Count(l=>l.Length>0&&(char.IsDigit(l[0])||l[0]=='-'))==65*65*65,"LUT rows");
+                  Check(ColorTools.BakeOcio(ColorTools.StudioConfig,"invalid source","ACEScct",null,null,out why)==null&&!string.IsNullOrEmpty(why),"Invalid source accepted");
+                  Check(ColorTools.BakeOcio(ColorTools.StudioConfig,"ACEScct","ACEScg","Rec.1886 Rec.709 - Display","ACES 1.0 - SDR Video",out why)==null,"Conflicting destination accepted");
+                  foreach(string pix in new[]{"yuv420p","yuv420p10le"}){
+                      string input=Path.Combine(dir,"source "+pix+".mkv"),output=Path.Combine(dir,"OCIO "+pix+".mkv"),reference=Path.Combine(dir,"reference "+pix+".mkv");
+                      int rc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+" -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+" -map 0:v -map 1:a -vf "+Fx.Q("format="+pix+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -c:v ffv1 -pix_fmt "+pix+" -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(input),2,null,null,()=>false,out why);
+                      Check(rc==0,"OCIO source fixture: "+why);
+                      var j=Fx.Info(input);var s=S();var cmd=Build(j,s,output);Check(cmd.Split(new[]{"lut3d="},StringSplitOptions.None).Length==3,"Missing OCIO LUT pair");
+                      Run(j,s,output);Check(Fx.Info(output).PixFmt==pix&&ColorProduction.SdrSpace(Fx.Info(output))=="709","OCIO output tags");
+                      string filter="scale=in_color_matrix=bt709:in_range=auto,format=gbrp16le,lut3d=file='"+Esc(idt)+"':interp=tetrahedral,lut3d=file='"+Esc(odt)+"':interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv444p16le,format="+pix;
+                      rc=Fx.Run("-i "+Fx.Q(input)+" -map 0:v:0 -an -vf "+Fx.Q(filter)+" -c:v ffv1 -pix_fmt "+pix+" "+Fx.Q(reference),2,null,null,()=>false,out why);
+                      Check(rc==0&&Hash(output,"0:v:0","-an -c:v rawvideo")==Hash(reference,"0:v:0","-an -c:v rawvideo"),"OCIO output differs from reference: "+why);
+                      Check(Hash(output,"0:v:0","-an -c:v rawvideo")!=Hash(input,"0:v:0","-an -c:v rawvideo"),"OCIO no pixel change");
+                      Check(Hash(output,"0:a:0","-vn -c:a pcm_s16le")==Hash(input,"0:a:0","-vn -c:a pcm_s16le"),"OCIO audio changed");
+                      Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(output)).Contains("nb_read_frames=50"),"OCIO frame count");
+                      s.Grade.Wheels[1][0]=0.05;s.Grade.CurveM="0/0 0.5/0.52 1/1";string graded=Path.Combine(dir,"graded "+pix+".mkv");
+                      cmd=Build(j,s,graded);Check(cmd.IndexOf("lut3d=")<cmd.IndexOf("lutrgb=")&&cmd.IndexOf("curves=")<cmd.LastIndexOf("lut3d="),"OCIO grading order");
+                      Run(j,s,graded);Check(Hash(graded,"0:v:0","-an -c:v rawvideo")!=Hash(output,"0:v:0","-an -c:v rawvideo"),"OCIO grading no effect");
+                      s.VCodec="h265";string hevc=Path.Combine(dir,"HEVC "+pix+".mkv");Run(j,s,hevc);Check(Fx.Info(hevc).PixFmt==pix&&ColorProduction.SdrSpace(Fx.Info(hevc))=="709","OCIO HEVC tags");
+                      s.VCodec="ffv1";s.Grade.OcioOn=true;Reject(j,s,output);s.Grade.OcioOn=false;
+                      s.Grade.CmOut="2020sdr";Reject(j,s,output);s.Grade.CmOut="auto";
+                      s.Grade.Saturation=1.1;Reject(j,s,output);s.Grade.Saturation=1;
+                      string pe;Check(ColorGrade.Frame(input,0.5,ColorGrade.Chain(s.Grade,j,null,out pe),160,120,out pe)!=null,"OCIO preview: "+pe);
+                  }
+                  Console.WriteLine("PASS: fixed OCIO runtime and config, validated 65-cube CPU processor anchors, actual 8/10-bit FFV1 reference and HEVC metadata, grade order, audio and preview");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'OcioSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/OcioSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO smoke compile failed' }
+          & dist/OcioSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'OCIO smoke failed' }
+      - name: Actual Pipeline native 8/10-bit ACES
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'Pipeline ACES & tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/PipelineAcesSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\PipelineAcesSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline ACES smoke compile failed' }
+          & dist/PipelineAcesSmoke.exe $ff.FullName $root 2
+          if ($LASTEXITCODE -ne 0) { throw 'Pipeline ACES smoke failed' }
+      - name: Actual generic local OCIO Rec.709 production
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'Generic OCIO & tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/GenericOcioSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\GenericOcioSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Generic OCIO smoke compilation failed' }
+          & dist/GenericOcioSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Generic OCIO smoke failed' }
+  studio-10bit:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual Color Studio main conversion and colour metadata
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Color (stage25) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (709).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Rec.709 fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class ColorProductionSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac"};}
+              static string Build(Job j,ConvSettings s,string o){double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);return cmd;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported grade accepted");}
+              static void Run(Job j,ConvSettings s,string o){
+                  double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);
+                  int ec=Runner.Run(Runner.FFmpeg,cmd,dur,p=>{},Console.WriteLine,()=>false,out err);Check(ec==0&&File.Exists(o),"Actual grade failed: "+err);
+              }
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"Source & (709).mkv");
+                  var j=Fx.Info(src);Check(j.Probed&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709","Fixture tags: "+j.PixFmt+" "+j.ColorSpace+" "+j.ColorRange+" "+j.ColorPrimaries+" "+j.ColorTransfer);
+                  var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),o=Path.Combine(dir,"grade.mkv");
+                  string plain=Build(j,s,baseline);
+                  s.Grade=new GradeSettings{Enabled=true};Check(Build(j,s,baseline)==plain,"Neutral grade changes command");
+                  s.Grade.Contrast=1.2;s.Grade.Enabled=false;Check(Build(j,s,baseline)==plain,"Disabled grade changes command");
+                  Run(j,s,baseline);
+                  s.Grade.Enabled=true;s.Grade.Wheels[0][0]=0.1;s.Grade.Temperature=0.2;s.Grade.Saturation=1.15;
+                  s.Grade.CurveM="0/0 0.5/0.6 1/1";s.Grade.Hsl[0][0]=15;s.Grade.Hsl[0][1]=0.1;
+                  string lut=Path.Combine(dir,"测试 & (LUT).cube");
+                  ColorGrade.WriteCube(lut,2,(r,g,b)=>new[]{r*0.8,g,b*0.9},"Test grade");
+                  s.Grade.Lut=lut;
+                  string cmd=Build(j,s,o);
+                  Check(cmd.Contains("lutrgb=")&&cmd.Contains("curves=")&&cmd.Contains("huesaturation=")&&cmd.Contains("lut3d="),"Missing grade stages");
+                  Run(j,s,o);var result=Fx.Info(o);
+                  Check(result.Probed&&result.PixFmt=="yuv420p"&&result.ColorRange=="tv"&&result.ColorSpace=="bt709"&&result.ColorPrimaries=="bt709"&&result.ColorTransfer=="bt709"&&result.HasAudio,"Output colour tags or audio");
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")!=Hash(baseline,"0:v:0","-an -c:v rawvideo"),"Grade has no effect");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")==Hash(baseline,"0:a:0","-vn -c:a pcm_s16le"),"Grade changed audio");
+                  var frames=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                  Check(frames.Contains("nb_read_frames=50"),"Grade changed frame count");
+                  s.Restore=new RestoreSettings{Enabled=true,Denoise=true,Grain=2};s.ResW=160;s.ResH=120;
+                  cmd=Build(j,s,o);Check(cmd.IndexOf("hqdn3d=")<cmd.IndexOf("lutrgb=")&&cmd.IndexOf("lutrgb=")<cmd.IndexOf("noise=c0s="),"Combined repair/grade/grain order");
+                  string combo=Path.Combine(dir,"combined.mkv");Run(j,s,combo);Check(Fx.Info(combo).Width==160&&Fx.Info(combo).Height==120,"Combined resize");
+                  s.Restore=null;s.ResW=s.ResH=0;
+                  s.Grade.MatchLut=Path.Combine(dir,"missing.cube");Reject(j,s,o);s.Grade.MatchLut=null;
+                  s.Grade.Lut=null;s.Grade.CurveM="0/0 0.5/0.6 0.4/1";Reject(j,s,o);s.Grade.CurveM="";
+                  s.Grade.CmOut="pq";Reject(j,s,o);s.Grade.CmOut="auto";
+                  s.Grade.Aces=1;Reject(j,s,o);s.Grade.Aces=0;
+                  s.Grade.OcioOn=true;Reject(j,s,o);s.Grade.OcioOn=false;
+                  s.VCodec="copy";Reject(j,s,o);s.VCodec="ffv1";
+                  s.KeepVideo=true;Reject(j,s,o);s.KeepVideo=false;
+                  s.FilterComplex="[0:v]null[vout]";Reject(j,s,o);s.FilterComplex="";
+                  j.ColorSpace="unknown";Reject(j,s,o);j.ColorSpace="bt709";
+                  j.ColorTransfer="smpte2084";Reject(j,s,o);j.ColorTransfer="bt709";
+                  s.VCodec="nvh265";Check(Build(j,s,o).Contains("-c:v hevc_nvenc"),"NVENC selection changed");
+                  var clone=s.Grade.Clone();clone.Wheels[0][0]=0.5;Check(s.Grade.Wheels[0][0]!=clone.Wheels[0][0],"Grade snapshot isolation");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ColorStudioForm(j,new[]{s.Grade,new GradeSettings(),new GradeSettings(),new GradeSettings()},0)){f.Show();Application.DoEvents();f.Close();}
+                  string hi=Path.Combine(dir,"Source 10bit.mkv"),why;
+                  int ec=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("format=yuv420p10le,geq=lum='64+mod(X+Y+N,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(hi),2,null,null,()=>false,out why);
+                  Check(ec==0,"10-bit fixture failed: "+why);var hj=Fx.Info(hi);Check(ColorProduction.Tagged10(hj),"10-bit tags missing: "+hj.PixFmt);
+                  var hs=S();hs.VCodec="ffv1";hs.Grade=new GradeSettings{Enabled=true,Contrast=1.05,Lut=lut};hs.Grade.Wheels[2][0]=0.03;hs.Grade.CurveM="0/0 0.5/0.52 1/1";
+                  string ho=Path.Combine(dir,"graded 10bit.mkv");
+                  string hc=Build(hj,hs,ho);Check(hc.Contains("format=yuv420p10le")&&hc.Contains("-pix_fmt yuv420p10le"),"10-bit grade command lost depth");
+                  Run(hj,hs,ho);Check(ColorProduction.Tagged10(Fx.Info(ho)),"10-bit grade output lost depth or tags");
+                  Check(Hash(ho,"0:a:0","-vn -c:a pcm_s16le")==Hash(hi,"0:a:0","-vn -c:a pcm_s16le"),"10-bit grade changed audio");
+                  hs.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deband=true};
+                  string hco=Path.Combine(dir,"restored graded 10bit.mkv");Run(hj,hs,hco);Check(ColorProduction.Tagged10(Fx.Info(hco)),"Combined 10-bit output metadata");
+                  Check(Hash(hco,"0:v:0","-an -c:v rawvideo")!=Hash(hi,"0:v:0","-an -c:v rawvideo"),"Combined 10-bit grade had no effect");
+                  hs.Grade=null;string hr=Path.Combine(dir,"restored 10bit.mkv");Run(hj,hs,hr);Check(ColorProduction.Tagged10(Fx.Info(hr)),"10-bit restore output metadata");
+                  hs.Restore.Deblock=true;Reject(hj,hs,hr);hs.Restore.Deblock=false;
+                  hs.Grade=new GradeSettings{Enabled=true,Saturation=1.2};Reject(hj,hs,hr);hs.Grade.Saturation=1;hs.Grade.Contrast=1.05;
+                  hs.VCodec="nvh264";Reject(hj,hs,hr);hs.VCodec="nvh265";Check(Build(hj,hs,hr).Contains("-pix_fmt p010le"),"10-bit NVENC selection");
+                  hs.VCodec="h265";string he=Path.Combine(dir,"encoded 10bit.mkv");Run(hj,hs,he);Check(ColorProduction.Tagged10(Fx.Info(he)),"HEVC 10-bit output metadata");
+                  hs.VCodec="ffv1";hj.ColorTransfer="smpte2084";Reject(hj,hs,hr);
+                  foreach(string tr in new[]{"smpte2084","arib-std-b67"}){
+                      string source=Path.Combine(dir,"Source "+tr+".mkv");
+                      int ec2=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+
+                        " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+
+                        " -map 0:v -map 1:a -vf "+Fx.Q("format=yuv420p10le,geq=lum='64+mod(X+Y+N,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt2020:color_trc="+tr+":colorspace=bt2020nc")+
+                        " -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc "+tr+" -colorspace bt2020nc -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(source),2,null,null,()=>false,out why);
+                      Check(ec2==0,"HDR fixture failed: "+why);var sj=Fx.Info(source);Check(HdrStudioProduction.Tagged(sj),"HDR source tags: "+sj.PixFmt+" "+sj.FieldOrder);
+                      var ss=S();ss.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deband=true};
+                      string so=Path.Combine(dir,"Restored "+tr+".mkv");Reject(sj,ss,so);
+                      HdrStudioProduction.Prepare(sj,ss,()=>false);
+                      var cmd2=Build(sj,ss,so);Check(cmd2.Contains("-color_trc "+tr)&&cmd2.Contains("-pix_fmt yuv420p10le")&&!cmd2.Contains("-color_primaries bt709"),"HDR signal command wrong");
+                      Run(sj,ss,so);HdrStudioProduction.Verify(sj,ss,so,()=>false);
+                      Check(Hash(so,"0:a:0","-vn -c:a pcm_s16le")==Hash(source,"0:a:0","-vn -c:a pcm_s16le"),"HDR restoration changed audio");
+                      Check(Hash(so,"0:v:0","-an -c:v rawvideo")!=Hash(source,"0:v:0","-an -c:v rawvideo"),"HDR restoration had no effect");
+                      ss.VCodec="h265";string ho2=Path.Combine(dir,"HEVC "+tr+".mkv");Run(sj,ss,ho2);HdrStudioProduction.Verify(sj,ss,ho2,()=>false);
+                      ss.VCodec="nvh265";Check(Build(sj,ss,so).Contains("-pix_fmt p010le"),"HDR NVENC selection");
+                      ss.VCodec="h264";Reject(sj,ss,so);ss.VCodec="ffv1";ss.ResW=160;Reject(sj,ss,so);ss.ResW=0;
+                      ss.Grade=new GradeSettings{Enabled=true,Contrast=1.1};Reject(sj,ss,so);ss.Grade=null;
+                      ss.TrimStart=1;Reject(sj,ss,so);ss.TrimStart=-1;
+                      try{HdrStudioProduction.Prepare(sj,ss,()=>true);throw new Exception("Cancelled HDR scan accepted");}catch(OperationCanceledException){}
+                      if(tr=="smpte2084"){
+                          string m=Path.Combine(dir,"Mastering PQ.mkv");
+                          int rc=Fx.Run("-i "+Fx.Q(source)+" -map 0:v:0 -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params "+Fx.Q("hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")+" "+Fx.Q(m),2,null,null,()=>false,out why);
+                          Check(rc==0,"Mastering metadata fixture failed: "+why);
+                          string metadata=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type -of compact "+Fx.Q(m));
+                          Check(metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata"),"Fixture has no mastering/CLL metadata");
+                          bool rejected=false;try{HdrStudioProduction.Prepare(Fx.Info(m),ss,()=>false);}catch(InvalidOperationException ex){rejected=ex.Message.Contains("side data");Console.WriteLine(ex.Message);}
+                          Check(rejected,"HDR mastering metadata was not rejected by the metadata gate");
+                      }
+                  }
+                  string stsrc=Path.Combine(dir,"Camera motion.mkv");
+                  int sc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=352x272:rate=25:duration=3")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=3")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("crop=320:240:16+10*sin(n*0.7):16+10*cos(n*0.6),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(stsrc),3,null,null,()=>false,out why);
+                  Check(sc==0,"Camera motion fixture failed: "+why);var stj=Fx.Info(stsrc);
+                  var st=S();st.Restore=new RestoreSettings{Enabled=true,Stabilize=true,Denoise=true,Deband=true};
+                  string sto=Path.Combine(dir,"Stabilised.mkv"),stdb=Path.Combine(dir,"Not stabilised.mkv");
+                  Reject(stj,st,sto);st.Restore.Stabilize=false;Run(stj,st,stdb);st.Restore.Stabilize=true;
+                  st.TrimStart=1;Reject(stj,st,sto);st.TrimStart=-1;
+                  st.Restore.Deblock=true;Reject(stj,st,sto);st.Restore.Deblock=false;
+                  try{StabilizationProduction.Prepare(stj,st,()=>true,null);throw new Exception("Cancelled motion analysis accepted");}catch(OperationCanceledException){}
+                  StabilizationProduction.Prepare(stj,st,()=>false,null);
+                  try{
+                      string stabcmd=Build(stj,st,sto);
+                      Check(stabcmd.Contains("vidstabtransform=input=")&&!stabcmd.Contains("deshake=")&&stabcmd.IndexOf("vidstabtransform=")<stabcmd.IndexOf("hqdn3d="),"Two-pass transform missing or wrong order");
+                      Run(stj,st,sto);StabilizationProduction.Verify(stj,st,sto,()=>false);
+                      Check(Hash(sto,"0:a:0","-vn -c:a pcm_s16le")==Hash(stdb,"0:a:0","-vn -c:a pcm_s16le"),"Stabilisation changed audio");
+                      Check(Hash(sto,"0:v:0","-an -c:v rawvideo")!=Hash(stdb,"0:v:0","-an -c:v rawvideo"),"Stabilisation did not change picture");
+                      Reject(j,st,sto);
+                  }finally{StabilizationProduction.Cleanup(st);}
+                  Reject(stj,st,sto);
+                  foreach(string preset in new[]{"film","super8"}){
+                      var film=S();film.Restore=new RestoreSettings{Enabled=true};Restoration.ApplyPreset(film.Restore,preset);
+                      string fo=Path.Combine(dir,"Stabilised "+preset+".mkv");
+                      StabilizationProduction.Prepare(stj,film,()=>false,null);
+                      try{
+                          string fc=Build(stj,film,fo);Check(fc.Contains("vidstabtransform=")&&fc.Contains("tmedian=")&&fc.IndexOf("tmedian=")<fc.IndexOf("vidstabtransform="),"Film cleanup order");
+                          Run(stj,film,fo);StabilizationProduction.Verify(stj,film,fo,()=>false);
+                          Check(Hash(fo,"0:a:0","-vn -c:a pcm_s16le")==Hash(stsrc,"0:a:0","-vn -c:a pcm_s16le"),"Film audio identity");
+                      }finally{StabilizationProduction.Cleanup(film);}
+                  }
+                  Console.WriteLine("PASS: Super8/film presets with two-pass motion analysis on the same restored frames");
+                  Console.WriteLine("PASS: SDR/HDR regressions plus actual two-pass libvidstab, filtered frame count, audio identity, no deshake fallback, source isolation and cancellation");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'ColorProductionSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/ColorProductionSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke compile failed' }
+          & dist/ColorProductionSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke failed' }
+  local-watch:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual local quick conversion and watch folder rules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'Watch folder tests'
+          New-Item -ItemType Directory -Force $sandbox | Out-Null
+          Copy-Item dist/FFmpegForge.exe $sandbox
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'Missing FFmpeg' }
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'LocalWatchSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/LocalWatchSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Watch smoke compilation failed' }
+          & $exe $ff.FullName $sandbox
+          if ($LASTEXITCODE -ne 0) { throw 'Watch smoke failed' }
+      - name: Independent process persistent Pipeline cache
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'Watch folder tests'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $exe = Join-Path $sandbox 'PipelineCacheProcessSmoke.exe'
+          $assembly = Join-Path $sandbox 'FFmpegForge.exe'
+          & $csc /nologo /target:exe "/out:$exe" "/r:$assembly" /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $PWD 'tests/PipelineCacheProcessSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Cache process smoke compilation failed' }
+          $isolated = Join-Path $sandbox 'process-cache'
+          New-Item -ItemType Directory -Force $isolated | Out-Null
+          $env:TEMP = $isolated
+          $env:TMP = $isolated
+          & $exe $ff.FullName $sandbox first
+          if ($LASTEXITCODE -ne 0) { throw 'First process failed' }
+          & $exe $ff.FullName $sandbox second
+          if ($LASTEXITCODE -ne 0) { throw 'Second process failed' }
+  hdr-color:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual Color Studio main conversion and colour metadata
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw 'FFmpeg fixture binary missing' }
+          $root = Join-Path $env:RUNNER_TEMP 'Color (stage29) & tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $in = Join-Path $root 'Source & (709).mkv'
+          & $ff.FullName -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=2' -map 0:v -map 1:a -vf 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le -y $in
+          if ($LASTEXITCODE -ne 0) { throw 'Rec.709 fixture failed' }
+          $code = @'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Windows.Forms;
+          using FFmpegForge;
+          class ColorProductionSmoke {
+              static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
+              static ConvSettings S(){return new ConvSettings{Format=Formats.All.First(f=>f.Kind==MediaKind.Video&&f.Ext=="mkv"&&f.VCodec=="ffv1"),VCodec="ffv1",ACodec="flac"};}
+              static string Build(Job j,ConvSettings s,string o){double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);return cmd;}
+              static void Reject(Job j,ConvSettings s,string o){double d;string e;Check(CommandBuilder.Build(j,s,o,out d,out e)==null&&!string.IsNullOrEmpty(e),"Unsupported grade accepted");}
+              static void Run(Job j,ConvSettings s,string o){
+                  double dur;string err;var cmd=CommandBuilder.Build(j,s,o,out dur,out err);Check(cmd!=null,err);
+                  int ec=Runner.Run(Runner.FFmpeg,cmd,dur,p=>{},Console.WriteLine,()=>false,out err);Check(ec==0&&File.Exists(o),"Actual grade failed: "+err);
+              }
+              static string Hash(string p,string map,string codec){return Fx.Capture("-loglevel error -i "+Fx.Q(p)+" -map "+map+" "+codec+" -f hash -hash sha256 -").Trim();}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],src=Path.Combine(dir,"Source & (709).mkv");
+                  var j=Fx.Info(src);Check(j.Probed&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709","Fixture tags: "+j.PixFmt+" "+j.ColorSpace+" "+j.ColorRange+" "+j.ColorPrimaries+" "+j.ColorTransfer);
+                  var s=S();string baseline=Path.Combine(dir,"baseline.mkv"),o=Path.Combine(dir,"grade.mkv");
+                  string plain=Build(j,s,baseline);
+                  s.Grade=new GradeSettings{Enabled=true};Check(Build(j,s,baseline)==plain,"Neutral grade changes command");
+                  s.Grade.Contrast=1.2;s.Grade.Enabled=false;Check(Build(j,s,baseline)==plain,"Disabled grade changes command");
+                  Run(j,s,baseline);
+                  s.Grade.Enabled=true;s.Grade.Wheels[0][0]=0.1;s.Grade.Temperature=0.2;s.Grade.Saturation=1.15;
+                  s.Grade.CurveM="0/0 0.5/0.6 1/1";s.Grade.Hsl[0][0]=15;s.Grade.Hsl[0][1]=0.1;
+                  string lut=Path.Combine(dir,"测试 & (LUT).cube");
+                  ColorGrade.WriteCube(lut,2,(r,g,b)=>new[]{r*0.8,g,b*0.9},"Test grade");
+                  s.Grade.Lut=lut;
+                  string cmd=Build(j,s,o);
+                  Check(cmd.Contains("lutrgb=")&&cmd.Contains("curves=")&&cmd.Contains("huesaturation=")&&cmd.Contains("lut3d="),"Missing grade stages");
+                  Run(j,s,o);var result=Fx.Info(o);
+                  Check(result.Probed&&result.PixFmt=="yuv420p"&&result.ColorRange=="tv"&&result.ColorSpace=="bt709"&&result.ColorPrimaries=="bt709"&&result.ColorTransfer=="bt709"&&result.HasAudio,"Output colour tags or audio");
+                  Check(Hash(o,"0:v:0","-an -c:v rawvideo")!=Hash(baseline,"0:v:0","-an -c:v rawvideo"),"Grade has no effect");
+                  Check(Hash(o,"0:a:0","-vn -c:a pcm_s16le")==Hash(baseline,"0:a:0","-vn -c:a pcm_s16le"),"Grade changed audio");
+                  var frames=Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(o));
+                  Check(frames.Contains("nb_read_frames=50"),"Grade changed frame count");
+                  s.Restore=new RestoreSettings{Enabled=true,Denoise=true,Grain=2};s.ResW=160;s.ResH=120;
+                  cmd=Build(j,s,o);Check(cmd.IndexOf("hqdn3d=")<cmd.IndexOf("lutrgb=")&&cmd.IndexOf("lutrgb=")<cmd.IndexOf("noise=c0s="),"Combined repair/grade/grain order");
+                  string combo=Path.Combine(dir,"combined.mkv");Run(j,s,combo);Check(Fx.Info(combo).Width==160&&Fx.Info(combo).Height==120,"Combined resize");
+                  s.Restore=null;s.ResW=s.ResH=0;
+                  s.Grade.MatchLut=Path.Combine(dir,"missing.cube");Reject(j,s,o);s.Grade.MatchLut=null;
+                  s.Grade.Lut=null;s.Grade.CurveM="0/0 0.5/0.6 0.4/1";Reject(j,s,o);s.Grade.CurveM="";
+                  s.Grade.CmOut="pq";Reject(j,s,o);s.Grade.CmOut="auto";
+                  s.Grade.Aces=1;Reject(j,s,o);s.Grade.Aces=0;
+                  s.Grade.OcioOn=true;Reject(j,s,o);s.Grade.OcioOn=false;
+                  s.VCodec="copy";Reject(j,s,o);s.VCodec="ffv1";
+                  s.KeepVideo=true;Reject(j,s,o);s.KeepVideo=false;
+                  s.FilterComplex="[0:v]null[vout]";Reject(j,s,o);s.FilterComplex="";
+                  j.ColorSpace="unknown";Reject(j,s,o);j.ColorSpace="bt709";
+                  j.ColorTransfer="smpte2084";Reject(j,s,o);j.ColorTransfer="bt709";
+                  s.VCodec="nvh265";Check(Build(j,s,o).Contains("-c:v hevc_nvenc"),"NVENC selection changed");
+                  var clone=s.Grade.Clone();clone.Wheels[0][0]=0.5;Check(s.Grade.Wheels[0][0]!=clone.Wheels[0][0],"Grade snapshot isolation");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  using(var f=new ColorStudioForm(j,new[]{s.Grade,new GradeSettings(),new GradeSettings(),new GradeSettings()},0)){f.Show();Application.DoEvents();f.Close();}
+                  string hi=Path.Combine(dir,"Source 10bit.mkv"),why;
+                  int ec=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("format=yuv420p10le,geq=lum='64+mod(X+Y+N,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(hi),2,null,null,()=>false,out why);
+                  Check(ec==0,"10-bit fixture failed: "+why);var hj=Fx.Info(hi);Check(ColorProduction.Tagged10(hj),"10-bit tags missing: "+hj.PixFmt);
+                  var hs=S();hs.VCodec="ffv1";hs.Grade=new GradeSettings{Enabled=true,Contrast=1.05,Lut=lut};hs.Grade.Wheels[2][0]=0.03;hs.Grade.CurveM="0/0 0.5/0.52 1/1";
+                  string ho=Path.Combine(dir,"graded 10bit.mkv");
+                  string hc=Build(hj,hs,ho);Check(hc.Contains("format=yuv420p10le")&&hc.Contains("-pix_fmt yuv420p10le"),"10-bit grade command lost depth");
+                  Run(hj,hs,ho);Check(ColorProduction.Tagged10(Fx.Info(ho)),"10-bit grade output lost depth or tags");
+                  Check(Hash(ho,"0:a:0","-vn -c:a pcm_s16le")==Hash(hi,"0:a:0","-vn -c:a pcm_s16le"),"10-bit grade changed audio");
+                  hs.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deband=true};
+                  string hco=Path.Combine(dir,"restored graded 10bit.mkv");Run(hj,hs,hco);Check(ColorProduction.Tagged10(Fx.Info(hco)),"Combined 10-bit output metadata");
+                  Check(Hash(hco,"0:v:0","-an -c:v rawvideo")!=Hash(hi,"0:v:0","-an -c:v rawvideo"),"Combined 10-bit grade had no effect");
+                  hs.Grade=null;string hr=Path.Combine(dir,"restored 10bit.mkv");Run(hj,hs,hr);Check(ColorProduction.Tagged10(Fx.Info(hr)),"10-bit restore output metadata");
+                  hs.Restore.Deblock=true;Reject(hj,hs,hr);hs.Restore.Deblock=false;
+                  hs.Grade=new GradeSettings{Enabled=true,Saturation=1.2};Reject(hj,hs,hr);hs.Grade.Saturation=1;hs.Grade.Contrast=1.05;
+                  hs.VCodec="nvh264";Reject(hj,hs,hr);hs.VCodec="nvh265";Check(Build(hj,hs,hr).Contains("-pix_fmt p010le"),"10-bit NVENC selection");
+                  hs.VCodec="h265";string he=Path.Combine(dir,"encoded 10bit.mkv");Run(hj,hs,he);Check(ColorProduction.Tagged10(Fx.Info(he)),"HEVC 10-bit output metadata");
+                  hs.VCodec="ffv1";hj.ColorTransfer="smpte2084";Reject(hj,hs,hr);
+                  foreach(string tr in new[]{"smpte2084","arib-std-b67"}){
+                      string source=Path.Combine(dir,"Source "+tr+".mkv");
+                      int ec2=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=320x240:rate=25:duration=2")+
+                        " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=2")+
+                        " -map 0:v -map 1:a -vf "+Fx.Q("format=yuv420p10le,geq=lum='64+mod(X+Y+N,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt2020:color_trc="+tr+":colorspace=bt2020nc")+
+                        " -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc "+tr+" -colorspace bt2020nc -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(source),2,null,null,()=>false,out why);
+                      Check(ec2==0,"HDR fixture failed: "+why);var sj=Fx.Info(source);Check(HdrStudioProduction.Tagged(sj),"HDR source tags: "+sj.PixFmt+" "+sj.FieldOrder);
+                      var ss=S();ss.Restore=new RestoreSettings{Enabled=true,Denoise=true,Deband=true};
+                      string so=Path.Combine(dir,"Restored "+tr+".mkv");Reject(sj,ss,so);
+                      HdrStudioProduction.Prepare(sj,ss,()=>false);
+                      var cmd2=Build(sj,ss,so);Check(cmd2.Contains("-color_trc "+tr)&&cmd2.Contains("-pix_fmt yuv420p10le")&&!cmd2.Contains("-color_primaries bt709"),"HDR signal command wrong");
+                      Run(sj,ss,so);HdrStudioProduction.Verify(sj,ss,so,()=>false);
+                      Check(Hash(so,"0:a:0","-vn -c:a pcm_s16le")==Hash(source,"0:a:0","-vn -c:a pcm_s16le"),"HDR restoration changed audio");
+                      Check(Hash(so,"0:v:0","-an -c:v rawvideo")!=Hash(source,"0:v:0","-an -c:v rawvideo"),"HDR restoration had no effect");
+                      ss.VCodec="h265";string ho2=Path.Combine(dir,"HEVC "+tr+".mkv");Run(sj,ss,ho2);HdrStudioProduction.Verify(sj,ss,ho2,()=>false);
+                      ss.VCodec="nvh265";Check(Build(sj,ss,so).Contains("-pix_fmt p010le"),"HDR NVENC selection");
+                      ss.VCodec="h264";Reject(sj,ss,so);ss.VCodec="ffv1";ss.ResW=160;Reject(sj,ss,so);ss.ResW=0;
+                      ss.Grade=new GradeSettings{Enabled=true,Contrast=1.1};Reject(sj,ss,so);ss.Grade=null;
+                      ss.TrimStart=1;Reject(sj,ss,so);ss.TrimStart=-1;
+                      try{HdrStudioProduction.Prepare(sj,ss,()=>true);throw new Exception("Cancelled HDR scan accepted");}catch(OperationCanceledException){}
+                      if(tr=="smpte2084"){
+                          string m=Path.Combine(dir,"Mastering PQ.mkv");
+                          int rc=Fx.Run("-i "+Fx.Q(source)+" -map 0:v:0 -c:v libx265 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv -x265-params "+Fx.Q("hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400")+" "+Fx.Q(m),2,null,null,()=>false,out why);
+                          Check(rc==0,"Mastering metadata fixture failed: "+why);
+                          string metadata=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=side_data_type -of compact "+Fx.Q(m));
+                          Check(metadata.Contains("Mastering display metadata")&&metadata.Contains("Content light level metadata"),"Fixture has no mastering/CLL metadata");
+                          bool rejected=false;try{HdrStudioProduction.Prepare(Fx.Info(m),ss,()=>false);}catch(InvalidOperationException ex){rejected=ex.Message.Contains("side data");Console.WriteLine(ex.Message);}
+                          Check(rejected,"HDR mastering metadata was not rejected by the metadata gate");
+                      }
+                  }
+                  string stsrc=Path.Combine(dir,"Camera motion.mkv");
+                  int sc=Fx.Run("-f lavfi -i "+Fx.Q("testsrc2=size=352x272:rate=25:duration=3")+
+                    " -f lavfi -i "+Fx.Q("sine=frequency=440:sample_rate=48000:duration=3")+
+                    " -map 0:v -map 1:a -vf "+Fx.Q("crop=320:240:16+10*sin(n*0.7):16+10*cos(n*0.6),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+
+                    " -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -field_order progressive -c:a pcm_s16le "+Fx.Q(stsrc),3,null,null,()=>false,out why);
+                  Check(sc==0,"Camera motion fixture failed: "+why);var stj=Fx.Info(stsrc);
+                  var st=S();st.Restore=new RestoreSettings{Enabled=true,Stabilize=true,Denoise=true,Deband=true};
+                  string sto=Path.Combine(dir,"Stabilised.mkv"),stdb=Path.Combine(dir,"Not stabilised.mkv");
+                  Reject(stj,st,sto);st.Restore.Stabilize=false;Run(stj,st,stdb);st.Restore.Stabilize=true;
+                  st.TrimStart=1;Reject(stj,st,sto);st.TrimStart=-1;
+                  st.Restore.Deblock=true;Reject(stj,st,sto);st.Restore.Deblock=false;
+                  try{StabilizationProduction.Prepare(stj,st,()=>true,null);throw new Exception("Cancelled motion analysis accepted");}catch(OperationCanceledException){}
+                  StabilizationProduction.Prepare(stj,st,()=>false,null);
+                  try{
+                      string stabcmd=Build(stj,st,sto);
+                      Check(stabcmd.Contains("vidstabtransform=input=")&&!stabcmd.Contains("deshake=")&&stabcmd.IndexOf("vidstabtransform=")<stabcmd.IndexOf("hqdn3d="),"Two-pass transform missing or wrong order");
+                      Run(stj,st,sto);StabilizationProduction.Verify(stj,st,sto,()=>false);
+                      Check(Hash(sto,"0:a:0","-vn -c:a pcm_s16le")==Hash(stdb,"0:a:0","-vn -c:a pcm_s16le"),"Stabilisation changed audio");
+                      Check(Hash(sto,"0:v:0","-an -c:v rawvideo")!=Hash(stdb,"0:v:0","-an -c:v rawvideo"),"Stabilisation did not change picture");
+                      Reject(j,st,sto);
+                  }finally{StabilizationProduction.Cleanup(st);}
+                  Reject(stj,st,sto);
+                  foreach(string pix in new[]{"yuv420p","yuv420p10le"}){
+                      string ci=Path.Combine(dir,"CMS input "+pix+".mkv"),co=Path.Combine(dir,"CMS 2020 "+pix+".mkv"),cr=Path.Combine(dir,"CMS reference "+pix+".mkv");
+                      int cc=Fx.Run("-i "+Fx.Q(src)+" -map 0:v:0 -map 0:a:0 -c:v ffv1 -pix_fmt "+pix+" -vf "+Fx.Q("format="+pix+",setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709")+" -field_order progressive -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -c:a pcm_s16le "+Fx.Q(ci),2,null,null,()=>false,out why);
+                      Check(cc==0,"CMS fixture "+why);var cj=Fx.Info(ci);Check(ColorProduction.SdrSpace(cj)=="709","CMS input tags");
+                      var cs=S();cs.Grade=new GradeSettings{Enabled=true,CmOut="2020sdr"};
+                      string cm=Build(cj,cs,co);Check(cm.Contains("zscale=")&&cm.Contains("-color_primaries bt2020")&&cm.Contains("-colorspace bt2020nc")&&!cm.Contains("lutrgb="),"CMS chain or tags");
+                      Run(cj,cs,co);var oj=Fx.Info(co);Check(ColorProduction.SdrSpace(oj)=="2020sdr"&&ColorGrade.SourceSpace(oj)=="2020sdr"&&oj.PixFmt==pix,"Actual output color tags or bit depth");
+                      string rf="zscale=pin=709:tin=709:min=709:p=2020:t=709:m=2020_ncl:rin=limited:r=limited,format="+pix;
+                      cc=Fx.Run("-i "+Fx.Q(ci)+" -map 0:v:0 -an -vf "+Fx.Q(rf)+" -c:v ffv1 -pix_fmt "+pix+" "+Fx.Q(cr),2,null,null,()=>false,out why);
+                      Check(cc==0&&Hash(co,"0:v:0","-an -c:v rawvideo")==Hash(cr,"0:v:0","-an -c:v rawvideo"),"CMS differs from reference");
+                      Check(Hash(co,"0:v:0","-an -c:v rawvideo")!=Hash(ci,"0:v:0","-an -c:v rawvideo"),"CMS only relabeled pixels");
+                      Check(Hash(co,"0:a:0","-vn -c:a pcm_s16le")==Hash(ci,"0:a:0","-vn -c:a pcm_s16le"),"CMS changed audio");
+                      Check(Fx.Probe("-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1 "+Fx.Q(co)).Contains("nb_read_frames=50"),"CMS changed frame count");
+                      string back=Path.Combine(dir,"CMS back "+pix+".mkv"),br=Path.Combine(dir,"CMS back reference "+pix+".mkv");
+                      cs.Grade.CmOut="709";Run(oj,cs,back);Check(ColorProduction.SdrSpace(Fx.Info(back))=="709"&&Fx.Info(back).PixFmt==pix,"Reverse CMS tags");
+                      cc=Fx.Run("-i "+Fx.Q(co)+" -map 0:v:0 -an -vf "+Fx.Q("zscale=pin=2020:tin=709:min=2020_ncl:p=709:t=709:m=709:rin=limited:r=limited,format="+pix)+" -c:v ffv1 -pix_fmt "+pix+" "+Fx.Q(br),2,null,null,()=>false,out why);
+                      Check(cc==0&&Hash(back,"0:v:0","-an -c:v rawvideo")==Hash(br,"0:v:0","-an -c:v rawvideo"),"Reverse CMS differs from reference");
+                      string ident=Path.Combine(dir,"CMS same "+pix+".mkv");Run(cj,cs,ident);
+                      Check(Hash(ident,"0:v:0","-an -c:v rawvideo")==Hash(ci,"0:v:0","-an -c:v rawvideo"),"Same-space CMS changed pixels");
+                      cs.Grade.CmOut="2020sdr";cs.Grade.CmIn="2020sdr";Reject(cj,cs,co);cs.Grade.CmIn="auto";
+                      cs.Grade.Contrast=1.1;Reject(cj,cs,co);cs.Grade.Contrast=1;
+                      cs.Grade.HdrMaxCll=1000;Reject(cj,cs,co);cs.Grade.HdrMaxCll=0;
+                      cs.Grade.CmOut="pq";Reject(cj,cs,co);cs.Grade.CmOut="2020sdr";
+                      cs.ResW=160;Reject(cj,cs,co);cs.ResW=0;
+                      cs.VCodec="h265";string ce=Path.Combine(dir,"CMS HEVC "+pix+".mkv");Run(cj,cs,ce);Check(ColorProduction.SdrSpace(Fx.Info(ce))=="2020sdr"&&Fx.Info(ce).PixFmt==pix,"HEVC CMS output tags");
+                      cs.VCodec="nvh265";Check(Build(cj,cs,co).Contains("-c:v hevc_nvenc"),"CMS NVENC selection");
+                      if(pix=="yuv420p10le"){Check(Build(cj,cs,co).Contains("-pix_fmt p010le"),"CMS 10-bit NVENC");cs.VCodec="nvh264";Reject(cj,cs,co);}
+                      var display=ColorGrade.DisplaySdrChain(oj,null,null);Check(display.Contains("pin=2020")&&display.Contains("p=709"),"SDR preview lacks monitor transform");
+                      string perr;Check(ColorGrade.Frame(co,0.5,display,160,120,out perr)!=null,"Display transform failed: "+perr);
+                  }
+                  foreach(string tr in new[]{"smpte2084","arib-std-b67"}){
+                      string srcHdr=Path.Combine(dir,"Source "+tr+".mkv");
+                      var hj2=Fx.Info(srcHdr);var tm=S();tm.Grade=new GradeSettings{Enabled=true,CmOut="709"};
+                      string dst=Path.Combine(dir,"Tone mapped "+tr+".mkv"),reference=Path.Combine(dir,"Tone reference "+tr+".mkv");
+                      Check(ColorProduction.Check(hj2,tm)==null,"Tone mapping route rejected: "+ColorProduction.Check(hj2,tm));
+                      Reject(hj2,tm,dst);
+                      HdrStudioProduction.Prepare(hj2,tm,()=>false);
+                      string tc=Build(hj2,tm,dst);
+                      Check(tc.Contains("tonemap=hable")&&tc.Contains("-color_primaries bt709")&&tc.Contains("-color_trc bt709")&&tc.Contains("-pix_fmt yuv420p10le")&&!tc.Contains("-color_primaries bt2020"),"Tone mapping output command tags");
+                      Run(hj2,tm,dst);HdrStudioProduction.Verify(hj2,tm,dst,()=>false);
+                      Check(ColorProduction.Tagged10(Fx.Info(dst)),"Actual SDR tone mapped metadata");
+                      string vfref="zscale=pin=2020:tin="+tr+":min=2020_ncl:rin=limited:t=linear:npl=100,format=gbrpf32le,zscale=p=709,tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p10le";
+                      int rc=Fx.Run("-i "+Fx.Q(srcHdr)+" -map 0:v:0 -an -vf "+Fx.Q(vfref)+" -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(reference),2,null,null,()=>false,out why);
+                      Check(rc==0&&Hash(dst,"0:v:0","-an -c:v rawvideo")==Hash(reference,"0:v:0","-an -c:v rawvideo"),"Tone map differs from independent reference: "+why);
+                      Check(Hash(dst,"0:v:0","-an -c:v rawvideo")!=Hash(srcHdr,"0:v:0","-an -c:v rawvideo"),"Tone mapping only changed tags");
+                      Check(Hash(dst,"0:a:0","-vn -c:a pcm_s16le")==Hash(srcHdr,"0:a:0","-vn -c:a pcm_s16le"),"Tone mapping changed audio");
+                      string perr;Check(ColorGrade.Frame(srcHdr,0.5,ColorProduction.HdrManagedChain(hj2),160,120,out perr)!=null,"Tone map preview chain failed: "+perr);
+                      tm.VCodec="h265";string hevc=Path.Combine(dir,"Tone HEVC "+tr+".mkv");Run(hj2,tm,hevc);HdrStudioProduction.Verify(hj2,tm,hevc,()=>false);
+                      tm.VCodec="nvh265";Check(Build(hj2,tm,dst).Contains("-pix_fmt p010le"),"Tone map NVENC depth");
+                      tm.VCodec="h264";Reject(hj2,tm,dst);tm.VCodec="ffv1";
+                      tm.Grade.CmIn="709";Reject(hj2,tm,dst);tm.Grade.CmIn="auto";
+                      tm.Grade.CmOut="pq";Reject(hj2,tm,dst);tm.Grade.CmOut="709";
+                      tm.Grade.Contrast=1.1;Reject(hj2,tm,dst);tm.Grade.Contrast=1;
+                      tm.TrimStart=1;Reject(hj2,tm,dst);tm.TrimStart=-1;
+                      tm.Overwrite=true;Reject(hj2,tm,dst);tm.Overwrite=false;
+                      if(tr=="smpte2084"){
+                          string ms=Path.Combine(dir,"Mastering PQ.mkv");var mj=Fx.Info(ms);
+                          string mr=Path.Combine(dir,"Static HDR reference.mkv");
+                          int mrc=Fx.Run("-i "+Fx.Q(ms)+" -map 0:v:0 -an -vf "+Fx.Q(vfref)+" -c:v ffv1 -pix_fmt yuv420p10le "+Fx.Q(mr),2,null,null,()=>false,out why);
+                          Check(mrc==0,"Static HDR reference failed: "+why);
+                          Reject(mj,tm,dst);
+                          HdrStudioProduction.Prepare(mj,tm,()=>false);
+                          foreach(string codec in new[]{"ffv1","h265","av1"}){
+                              tm.VCodec=codec;string mo=Path.Combine(dir,"Static tone "+codec+".mkv");
+                              string mc=Build(mj,tm,mo);
+                              Check(mc.Contains("sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA")&&mc.Contains("sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"),"Explicit HDR metadata removal missing");
+                              Run(mj,tm,mo);HdrStudioProduction.Verify(mj,tm,mo,()=>false);
+                              Check(ColorProduction.Tagged10(Fx.Info(mo)),"Static HDR to SDR signal");
+                              string meta=Fx.Probe("-select_streams v:0 -show_streams -show_frames -show_entries stream_side_data:frame_side_data=side_data_type -of json "+Fx.Q(mo));
+                              Check(!meta.Contains("Mastering display metadata")&&!meta.Contains("Content light level metadata")&&!meta.Contains("HDR10+"),"Static HDR metadata leaked to SDR output");
+                              if(codec=="ffv1")Check(Hash(mo,"0:v:0","-an -c:v rawvideo")==Hash(mr,"0:v:0","-an -c:v rawvideo"),"Static HDR reference mismatch");
+                          }
+                          tm.VCodec="ffv1";
+                          Console.WriteLine("PASS: main Color Studio static HDR10 to SDR, FFV1 reference pixels, HEVC/AV1 tags and no obsolete metadata");
+                          var light=S();light.VCodec="h265";light.Grade=new GradeSettings{Enabled=true,HdrMaxCll=850,HdrMaxFall=320};
+                          string lightOut=Path.Combine(dir,"Measured light HEVC.mkv");
+                          Reject(mj,light,lightOut);HdrStudioProduction.Prepare(mj,light,()=>false);
+                          string lc=Build(mj,light,lightOut);
+                          Check(lc.Contains("max-cll=850,320")&&lc.Contains("master-display=")&&lc.Contains("yuv420p10le"),"HDR light arguments");
+                          Run(mj,light,lightOut);HdrStudioProduction.Verify(mj,light,lightOut,()=>false);
+                          Check(Fx.Info(lightOut).ColorTransfer=="smpte2084","HDR light output PQ");
+                          string metadata=Fx.Probe("-select_streams v:0 -show_frames -show_entries frame_side_data=max_content,max_average -of default=nw=1 "+Fx.Q(lightOut));
+                          Check(metadata.Contains("max_content=850")&&metadata.Contains("max_average=320"),"Actual HEVC light metadata");
+                          light.VCodec="av1";Reject(mj,light,lightOut);
+                          light.VCodec="h265";light.Grade.HdrMaxFall=900;Reject(mj,light,lightOut);
+                          Console.WriteLine("PASS: Color Studio MaxCLL/MaxFALL actual x265 write, preserved mastering display and frame count");
+                      }
+                      try{HdrStudioProduction.Prepare(hj2,tm,()=>true);throw new Exception("Cancelled HDR scan accepted");}catch(OperationCanceledException){}
+                  }
+                  Console.WriteLine("PASS: SDR/HDR/restoration regressions plus actual PQ/HLG to Rec.709 Hable 10-bit FFV1 reference pixel hashes, HEVC output scan, audio identity, metadata refusal and cancellation");
+              }
+          }
+          '@
+          $test = Join-Path $env:RUNNER_TEMP 'ColorProductionSmoke.cs'
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/ColorProductionSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke compile failed' }
+          & dist/ColorProductionSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Color production smoke failed' }
+  multitrack-editor:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch verified FFmpeg fixture binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
+        shell: pwsh
+        run: |
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual layered video and sample-accurate audio timeline
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Timeline (stage46) & 100% tests'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          foreach($colour in @('red','blue')){
+            $freq=if($colour -eq 'red'){400}else{800}
+            & $ff.FullName -v error -f lavfi -i "color=$($colour):size=160x96:rate=25:duration=2" -f lavfi -i "sine=frequency=$($freq):sample_rate=48000:duration=2" -map 0:v -map 1:a -vf 'setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709' -c:v ffv1 -pix_fmt yuv420p -field_order progressive -c:a flac (Join-Path $root "$colour.mkv")
+            if($LASTEXITCODE -ne 0){throw 'Timeline fixture failed'}
+          }
+          & $ff.FullName -v error -f lavfi -i 'sine=frequency=600:sample_rate=48000:duration=2' -c:a flac (Join-Path $root 'music.mkv')
+          if($LASTEXITCODE -ne 0){throw 'Audio fixture failed'}
+          $code=@'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using FFmpegForge;
+          using System.Drawing;
+          using System.Windows.Forms;
+          using System.Reflection;
+          class TimelineSmoke {
+              static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
+              static void Reject(Action a){try{a();}catch(InvalidOperationException){return;}throw new Exception("Invalid timeline accepted");}
+              static TCtx C(){return new TCtx{Log=Console.WriteLine};}
+              static byte[] Raw(string path,string args,string dst){string err;int rc=Fx.Run("-xerror -i "+Fx.Q(path)+" "+args+" "+Fx.Q(dst),0,null,null,()=>false,out err);Check(rc==0,"Raw decode failed: "+err);return File.ReadAllBytes(dst);}
+              [STAThread] static void Main(string[] args){
+                  Runner.FFmpeg=args[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(args[0]),"ffprobe.exe");
+                  string dir=args[1],red=Path.Combine(dir,"red.mkv"),blue=Path.Combine(dir,"blue.mkv"),music=Path.Combine(dir,"music.mkv");
+                  var p=new MtProject{W=160,H=96,Fps=25};
+                  p.Tracks.Add(new MtTrack{Name="V2"});p.Tracks.Add(new MtTrack{Name="V1"});p.Tracks.Add(new MtTrack{Name="A1",Video=false,Gain=0.5});
+                  var lower=new MtClip{Path=red,Track=1,Start=5,In=3,Length=30,Gain=0.5};
+                  p.Clips.Add(lower);p.Clips.Add(new MtClip{Path=blue,Track=0,Start=15,In=8,Length=10,MuteAudio=true});p.Clips.Add(new MtClip{Path=music,Track=2,Start=10,In=5,Length=30});
+                  p.Split(lower,20);Check(p.Clips.Count==4&&lower.Length==15&&p.Frames==40,"Split or duration incorrect");
+                  string json=p.Save();var restored=MtProject.Load(json);Check(restored.Save()==json,"Project roundtrip mismatch");
+                  var unsupported=(System.Collections.Generic.Dictionary<string,object>)MiniJson.Parse(json);unsupported["schema"]=999;Reject(()=>MtProject.Load(MiniJson.Write(unsupported)));
+                  var bad=MtProject.Load(json);bad.Clips[1].Start=6;bad.Clips[1].Track=1;Reject(()=>bad.Validate());
+                  bad=MtProject.Load(json);bad.Tracks[2].Gain=1;Reject(()=>MultitrackRender.Render(bad,Path.Combine(dir,"bad.mkv"),C()));
+                  string output=MultitrackRender.Render(restored,Path.Combine(dir,"timeline.mkv"),C());
+                  byte[] rv=Raw(red,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"red.yuv"));
+                  byte[] bv=Raw(blue,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"blue.yuv"));
+                  byte[] ov=Raw(output,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"out.yuv"));
+                  int size=160*96*3/2;Check(ov.Length==size*40,"Video length mismatch");
+                  for(int f=0;f<40;f++){
+                      var frame=ov.Skip(f*size).Take(size);
+                      if(f<5||f>=35)Check(frame.Take(160*96).All(x=>x==16)&&frame.Skip(160*96).All(x=>x==128),"Black gap mismatch "+f);
+                      else if(f>=15&&f<25)Check(frame.SequenceEqual(bv.Take(size)),"Upper track mismatch "+f);
+                      else Check(frame.SequenceEqual(rv.Take(size)),"Lower track mismatch "+f);
+                  }
+                  byte[] ra=Raw(red,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"red.pcm"));
+                  byte[] ma=Raw(music,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"music.pcm"));
+                  byte[] oa=Raw(output,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"out.pcm"));
+                  int spf=1920;Check(oa.Length==40*spf*4,"Stereo duration mismatch");
+                  for(int i=0;i<40*spf;i++){
+                      double expected=0;
+                      if(i>=5*spf&&i<35*spf)expected+=BitConverter.ToInt16(ra,(i-5*spf+3*spf)*2)*0.5;
+                      if(i>=10*spf)expected+=BitConverter.ToInt16(ma,(i-10*spf+5*spf)*2)*0.5;
+                      short l=BitConverter.ToInt16(oa,i*4),r=BitConverter.ToInt16(oa,i*4+2);
+                      Check(l==r&&Math.Abs(l-expected)<=1,"Audio mix mismatch at sample "+i);
+                  }
+                  Reject(()=>MultitrackRender.Render(restored,output,C()));
+                  var cancel=C();cancel.Cancel=()=>true;
+                  try{MultitrackRender.Render(restored,Path.Combine(dir,"cancel.mkv"),cancel);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                  Check(!Directory.GetFiles(dir,".forge-timeline-*").Any()&&!File.Exists(Path.Combine(dir,"bad.mkv")),"Failed render retained files");
+                  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                  var tool=Toolbox.All().Single(x=>x.No=="34");Check(tool.Open!=null,"Toolbox editor launcher missing");
+                  using(var ed=new MultitrackForm(null)){
+                      ed.Show();Application.DoEvents();
+                      ed.SetCanvas(160,96,25);
+                      ed.AddMedia(new[]{red},1,0);
+                      Check(ed.Project.Clips.Count==1&&ed.Project.Clips[0].Length==50,"Import length");
+                      ed.TrimSelected(-1,5);ed.TrimSelected(1,-10);
+                      Check(ed.Project.Clips[0].Start==5&&ed.Project.Clips[0].In==5&&ed.Project.Clips[0].Length==35,"Trim model");
+                      var field=typeof(MultitrackForm).GetField("timeline",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var tl=(MtTimeline)field.GetValue(ed);tl.Snap=false;
+                      var down=typeof(MtTimeline).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance);
+                      var up=typeof(MtTimeline).GetMethod("OnMouseUp",BindingFlags.NonPublic|BindingFlags.Instance);
+                      down.Invoke(tl,new object[]{new MouseEventArgs(MouseButtons.Left,1,226,73,0)});
+                      up.Invoke(tl,new object[]{new MouseEventArgs(MouseButtons.Left,1,286,43,0)});
+                      Check(ed.Project.Clips[0].Start==15&&ed.Project.Clips[0].Track==0,"Mouse drag did not move clip across tracks");
+                      ed.Seek(25);ed.SplitAt(25);
+                      Check(ed.Project.Clips.Count==2&&ed.Project.Clips[0].Length==10&&ed.Project.Clips[1].In==15&&ed.Project.Clips[1].Length==25,"Editor split");
+                      ed.Undo();Check(ed.Project.Clips.Count==1&&ed.Project.Clips[0].Length==35,"Editor undo");
+                      ed.SelectClip(0);ed.SetClip(15,5,35,0.5,false);
+                      ed.AddMedia(new[]{music},2,0);
+                      ed.SetTrack(false,0.5);
+                      Reject(()=>ed.MoveSelected(0,0));
+                      string projectFile=Path.Combine(dir,"actual.forgetimeline");ed.SaveTo(projectFile);
+                      string saved=ed.Project.Save();ed.DeleteSelected();ed.LoadFrom(projectFile);Check(ed.Project.Save()==saved,"Editor save/open mismatch");
+                      ed.SaveTo(projectFile);Check(File.ReadAllText(projectFile)==saved,"Atomic replacement mismatch");
+                      using(var img=MultitrackForm.RenderPreview(ed.Project,20,C())){
+                          Color px=img.GetPixel(80,48);Check(img.Width==160&&img.Height==96&&px.R>180&&px.G<50&&px.B<50,"Rendered preview colour");
+                      }
+                      using(var img=MultitrackForm.RenderPreview(ed.Project,0,C())){Check(img.GetPixel(80,48).ToArgb()==Color.Black.ToArgb(),"Black gap preview");}
+                      string uiOut=ed.RenderTo(Path.Combine(dir,"editor-output.mkv"),C());Check(File.Exists(uiOut),"Editor actual output");
+                      foreach(var sz in new[]{new Size(860,570),new Size(1280,800),new Size(1500,880)}){
+                          ed.Size=sz;Application.DoEvents();
+                          Check(tl.Width>200&&tl.Height>100&&tl.Visible,"Timeline layout invalid");
+                          using(var bitmap=new Bitmap(tl.Width,tl.Height))tl.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));
+                      }
+                      ed.Close();
+                  }
+                  string pv=MultitrackForm.RenderPreviewClip(restored,5,Path.Combine(dir,"preview-range.mkv"),C());
+                  var pvVideo=Raw(pv,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"preview-range.yuv"));
+                  var pvAudio=Raw(pv,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"preview-range.pcm"));
+                  Check(pvVideo.SequenceEqual(ov.Skip(5*size))&&pvAudio.SequenceEqual(oa.Skip(5*spf*4)),"Range preview differs from full video/audio");
+                  for(int preset=0;preset<3;preset++){
+                      string ext=new[]{".mp4",".mkv",".mov"}[preset];
+                      string p10Output=MultitrackRender.RenderDelivery(restored,Path.Combine(dir,"p10-delivery-"+preset+ext),C(),preset);
+                      Check(File.Exists(p10Output),"P10 delivery did not publish");
+                  }
+                  foreach(int mode in new[]{1,4,8,13}){
+                      var cross=new MtProject{W=160,H=96,Fps=25};
+                      cross.Tracks.Add(new MtTrack{Name="Top"});cross.Tracks.Add(new MtTrack{Name="Bottom"});
+                      cross.Clips.Add(new MtClip{Path=red,Track=1,Length=40,MuteAudio=true});
+                      var incomingClip=new MtClip{Path=blue,Track=0,Start=10,Length=30,Transition=mode,Overlap=10,FadeOut=5};
+                      if(mode==1){incomingClip.Keys.Add(new MtKey{Property=0,Frame=0,Value=0.5});incomingClip.Keys.Add(new MtKey{Property=0,Frame=10,Value=1});}
+                      cross.Clips.Add(incomingClip);
+                      string crossOutput=MultitrackRender.Render(cross,Path.Combine(dir,"p10-cross-"+mode+".mkv"),C());
+                      byte[] crossPixels=Raw(crossOutput,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"p10-cross-"+mode+".yuv"));
+                      Check(crossPixels.Length==size*40&&crossPixels.Take(size).SequenceEqual(rv.Take(size)),"Cross-track initial frame");
+                      Check(!crossPixels.Skip(15*size).Take(size).SequenceEqual(rv.Take(size)),"Cross-track midpoint missing");
+                      Check(crossPixels.Skip(22*size).Take(size).SequenceEqual(bv.Take(size)),"Cross-track final transition frame");
+                      if(mode==1){
+                          var faded=Raw(crossOutput,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade.pcm"));
+                          var originalFade=Raw(blue,"-map 0:a:0 -af atrim=end_sample=57600,afade=t=in:ss=0:ns=19200,afade=t=out:ss=48000:ns=9600,pan=stereo|c0=c0|c1=c0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade-reference.pcm"));
+                          int lead=10*spf*4;Check(faded.Length-lead==originalFade.Length,"Audio fade sample count mismatch");
+                          Check(faded.Take(lead).All(x=>x==0),"Audio fade starts before the clip");
+                          int maxFadeDelta=0;
+                          // The timeline mixes floating point then converts to s16;
+                          // independent integer afade can differ by one quantization step.
+                          for(int sample=0;sample<originalFade.Length;sample+=2)
+                              maxFadeDelta=Math.Max(maxFadeDelta,Math.Abs((int)BitConverter.ToInt16(faded,lead+sample)-BitConverter.ToInt16(originalFade,sample)));
+                          Console.WriteLine("Audio fade independent PCM16 reference maximum delta: "+maxFadeDelta);
+                          Check(maxFadeDelta<=1,"Incoming/final audio fade differs by more than one PCM16 LSB");
+                      }
+                  }
+                  var sameKeys=new MtProject{W=160,H=96,Fps=25};sameKeys.Tracks.Add(new MtTrack{Name="V1"});
+                  sameKeys.Clips.Add(new MtClip{Path=red,Length=25,MuteAudio=true});
+                  var sk=new MtClip{Path=blue,Start=15,Length=25,Transition=1,Overlap=10,MuteAudio=true};
+                  sk.Keys.Add(new MtKey{Property=0,Frame=0,Value=0.5});sk.Keys.Add(new MtKey{Property=0,Frame=10,Value=1});sameKeys.Clips.Add(sk);
+                  string sameOutput=MultitrackRender.Render(sameKeys,Path.Combine(dir,"p10-same-keys.mkv"),C());
+                  var samePixels=Raw(sameOutput,"-map 0:v:0 -c:v rawvideo -pix_fmt yuv420p -f rawvideo",Path.Combine(dir,"p10-same-keys.yuv"));
+                  Check(samePixels.Skip(15*size).Take(size).SequenceEqual(rv.Take(size))&&samePixels.Skip(26*size).Take(size).SequenceEqual(bv.Take(size)),"Same-track keyframe transition");
+                  Console.WriteLine("PASS: three upstream CPU delivery presets, cross-track transitions with opacity/slide/zoom, same-track opacity transition, sample-accurate audio fades");
+                  string pluginRoot=Path.Combine(dir,"local plugins");
+                  string pluginDir=Path.Combine(pluginRoot,"tool fixture "+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(pluginDir);
+                  string ini=Path.Combine(pluginDir,"plugin.ini");
+                  File.WriteAllText(ini,"name = Local copy\ntype = tool\nexe = ffmpeg\nargs = -nostdin -n -i {input} -map 0 -c copy {output}\noutput_ext = mkv\n");
+                  var plugin=LocalPlugins.Read(pluginDir);Check(!plugin.Enabled,"New tool enabled by default");
+                  LocalPlugins.Enable(pluginRoot,plugin,true);plugin=LocalPlugins.Read(pluginDir);
+                  var pc=LocalPlugins.Defaults(plugin);
+                  int approvals=0;pc.ConfirmLocalTool=m=>{approvals++;return false;};
+                  Reject(()=>LocalPlugins.RunTool(plugin,pc,red));Check(approvals==1,"First launch without consent");
+                  pc.ConfirmLocalTool=m=>{approvals++;return m.Contains("SHA-256");};
+                  string copied=LocalPlugins.RunTool(plugin,pc,red);Check(File.Exists(copied)&&approvals==2,"Approved tool did not execute");
+                  string copied2=LocalPlugins.RunTool(plugin,pc,red);Check(File.Exists(copied2)&&approvals==2,"Repeated unchanged tool asked again");
+                  File.AppendAllText(ini,"description = Changed\n");Reject(()=>LocalPlugins.RunTool(plugin,pc,red));
+                  plugin=LocalPlugins.Read(pluginDir);pc.ConfirmLocalTool=m=>{approvals++;return false;};Reject(()=>LocalPlugins.RunTool(plugin,pc,red));Check(approvals==3,"Manifest change did not invalidate trust");
+                  Reject(()=>LocalPlugins.Parse("name = Escaping\ntype = tool\nexe = ..\\outside.exe\nargs = -version\n"));
+                  File.Copy(Runner.FFprobe,Path.Combine(pluginDir,"helper.exe"));
+                  File.WriteAllText(ini,"name = Helper\ntype = tool\nexe = helper.exe\nargs = -version\n");
+                  plugin=LocalPlugins.Read(pluginDir);Check(LocalPlugins.ToolExecutable(plugin)==Path.Combine(pluginDir,"helper.exe"),"Local helper resolution");
+                  pc.ConfirmLocalTool=m=>true;LocalPlugins.RunTool(plugin,pc,null);
+                  File.Copy(Runner.FFmpeg,Path.Combine(pluginDir,"helper.exe"),true);
+                  pc.ConfirmLocalTool=m=>false;Reject(()=>LocalPlugins.RunTool(plugin,pc,null));
+                  Console.WriteLine("PASS: local tool admission, disabled default, approval/refusal, unchanged trust, changed manifest and executable, relative EXE boundary, real FFmpeg/ffprobe execution");
+                  foreach(string no in new[]{"P","41","42","47","48"})Check(Toolbox.All().Single(x=>x.No==no).Open!=null,"Toolbox entry "+no);
+                  Check(Toolbox.All().Single(x=>x.No=="33").P.Any(x=>x.Key=="editor"),"Multicam editor option");
+                  using(var studio=new PipelineStudioForm(null)){
+                      studio.Show();Application.DoEvents();
+                      var graph=PipelineTemplates.Templates()[0];Check(studio.ImportClipboardJson(graph.ToJson()),"Local clipboard graph import");
+                      Check(!studio.ImportClipboardJson("not JSON"),"Bad clipboard accepted");
+                      studio.Close();
+                  }
+                  Console.WriteLine("PASS: P10 local Toolbox launchers, multicam editor option, exact five-second-or-shorter video/audio preview, local Pipeline JSON import");
+                  Check(!Directory.GetFiles(dir,".forge-project-*").Any(),"Project temporary leaked");
+                  Console.WriteLine("PASS: STA editor import, trim, actual mouse drag, split, undo, save/replace/open, rendered frame preview, actual output and resized timeline painting");
+                  Console.WriteLine("PASS: project roundtrip, split, black gaps, top-layer precedence, exact FFV1 pixels, stereo sample-level explicit gain mix, unsafe overlap and overwrite rejection");
+              }
+          }
+          '@
+          $test=Join-Path $env:RUNNER_TEMP TimelineSmoke.cs
+          [IO.File]::WriteAllText($test,$code,(New-Object System.Text.UTF8Encoding($true)))
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/TimelineSmoke.exe /r:dist/FFmpegForge.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll $test
+          if($LASTEXITCODE -ne 0){throw 'Timeline smoke compile failed'}
+          & dist/TimelineSmoke.exe $ff.FullName $root
+          if($LASTEXITCODE -ne 0){throw 'Timeline smoke failed'}
