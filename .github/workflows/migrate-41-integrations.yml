@@ -1,0 +1,63 @@
+name: Forge Lite 4.1 migration - P07 local integrations source audit
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/migrate-41-integrations.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-integrations
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Read exact P07 source and local helper entry points
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/Integrations.cs') })
+          if ($dirs.Count -ne 1) { throw 'Expected one source tree' }
+          $root = $dirs[0].FullName
+          $files = @(Get-ChildItem (Join-Path $root src) -File -Filter '*.cs')
+          if ($files.Count -ne 73) { throw 'Source count mismatch' }
+          $names = [string[]]@($files.Name)
+          [Array]::Sort($names, [StringComparer]::Ordinal)
+          $manifest = -join ($names | ForEach-Object { "$_`t$((Get-FileHash (Join-Path $root "src/$_") -Algorithm SHA256).Hash.ToLowerInvariant())`n" })
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($manifest))).ToLowerInvariant()
+          if ($hash -ne '0f62742454ef0989886f8abe1068958e3fd504cd2833e62143ac0d5888c2e24a') { throw 'Source manifest mismatch' }
+          function Show-Source($path, $first, $last) {
+            $lines = @(Get-Content -LiteralPath $path)
+            for ($i=$first; $i -le [Math]::Min($last,$lines.Count); $i++) {
+              Write-Output ("P07 {0}:{1}: {2}" -f (Split-Path $path -Leaf),$i,$lines[$i-1])
+            }
+          }
+          Show-Source (Join-Path $root 'src/Integrations.cs') 1 10000
+          Show-Source (Join-Path $root 'src/ToolboxForm.cs') 590 635
+          $helpers = @(Get-ChildItem $root -Recurse -File -Filter '*.py' | Where-Object { $_.Name -match '(?i)(media|raw|oiio|exif|vapour|vpy)' })
+          foreach ($f in $helpers) {
+            if ($f.Length -le 65536) { Show-Source $f.FullName 1 10000 }
+            else { Write-Output ("P07 HELPER {0} ({1} bytes)" -f $f.Name,$f.Length) }
+          }
