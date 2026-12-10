@@ -170,7 +170,7 @@ namespace FFmpegForge
             dur = Math.Max(0, dur - ss);
             st.Seconds = dur;
 
-            var p = new Rtx.DriverPlan { W = w, H = h, OW = w, OH = h, Expected = dur, NoHelper = true };
+            var p = new Rtx.DriverPlan { W = w, H = h, OW = w, OH = h, Expected = dur, NoHelper = true, BinaryY4m = true, StrictExit = s.AutoPilotQtgmc };
             if (useQtgmc)
             {
                 string order = s.DeintOrder == 1 ? "tff" : s.DeintOrder == 2 ? "bff" : "auto";

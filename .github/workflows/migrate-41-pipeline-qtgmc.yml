@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - Pipeline QTGMC local engine
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/PipelineExec.cs', 'src/PipelineModel.cs', 'qtgmc/forge_qtgmc.py', 'tests/PipelineQtgmcSmoke.cs', 'tests/LocalPipelineScriptSmoke.cs', 'tools/forge_pipeline_script.py', 'src/LocalPipelineScript.cs', 'src/Rtx.cs', 'build.bat', '.github/workflows/migrate-41-pipeline-qtgmc.yml']
+    paths: ['src/PipelineExec.cs', 'src/PipelineModel.cs', 'qtgmc/forge_qtgmc.py', 'tests/PipelineQtgmcSmoke.cs', 'tests/LocalPipelineScriptSmoke.cs', 'tools/forge_pipeline_script.py', 'src/LocalPipelineScript.cs', 'src/Rtx.cs', 'src/Qtgmc.cs', 'src/AutoPilot.cs', 'build.bat', '.github/workflows/migrate-41-pipeline-qtgmc.yml']
   workflow_dispatch:
 
 permissions:
