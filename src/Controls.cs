@@ -289,6 +289,7 @@ namespace FFmpegForge
         public int FilterCount, FormatCount;
         public string Version = "2.3.5";
         public readonly FlatBtn StatusPill;
+        public bool Compact;
 
 
         public TopHeader()
@@ -331,6 +332,14 @@ namespace FFmpegForge
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            if (Compact)
+            {
+                g.Clear(Theme.Side);
+                using (var font = new Font("Segoe UI Semibold", 11f))
+                    TextRenderer.DrawText(g, "FFmpeg Forge Lite", font, new Rectangle(Theme.S(14), 0, Theme.S(300), Height), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                using (var pen = new Pen(Theme.Border)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                return;
+            }
             // Flat dark header: no decorative artwork or image scaling.
             using (var bg = new LinearGradientBrush(ClientRectangle, Theme.Panel, Theme.Side, LinearGradientMode.Horizontal))
                 g.FillRectangle(bg, ClientRectangle);

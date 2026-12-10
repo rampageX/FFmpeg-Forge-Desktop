@@ -209,6 +209,21 @@ try {
     [void]$scaleForm.Handle
     $mainCount = $all.Count
     & $walk $scaleForm
+    $details = $mainType.GetField('uiDetailWindows', $flags).GetValue($form)
+    foreach ($detail in $details) { [void]$detail.Handle; & $walk $detail }
+    $tabs = $mainType.GetField('uiTabs', $flags).GetValue($form)
+    $pages = $mainType.GetField('uiPages', $flags).GetValue($form)
+    $selectTab = $mainType.GetMethod('SelectCompactTab', $flags)
+    $codec = $mainType.GetField('cbVCodec', $flags).GetValue($form)
+    $codecIndex = $codec.SelectedIndex
+    $codecParent = $codec.Parent
+    if ($tabs.Length -ne 4 -or ($tabs.Text -join ',') -ne 'Video,Audio,Processing,Output') { throw 'Compact tabs missing' }
+    foreach($i in @(1,2,3,0,2,0)) {
+        [void]$selectTab.Invoke($form, [object[]]@([int]$i))
+        if ($codec.SelectedIndex -ne $codecIndex -or $codec.Parent -ne $codecParent -or -not $tabs[$i].Toggled) { throw 'Tab switching mutated encoder controls' }
+        if ($pages[$i].AutoScroll) { throw 'Compact page unexpectedly scrolls' }
+    }
+    Write-Host 'PASS: four persistent compact tabs, no encoder reset or reparent on switch'
     $combos = @($all | Where-Object { $comboType.IsInstanceOfType($_) })
     $scroll = @($all | Where-Object { $_ -is [System.Windows.Forms.ScrollableControl] -and $_.AutoScroll })
     Write-Host "Main UI: $mainCount child controls. Scale tool: $($all.Count - $mainCount) child controls."
@@ -218,7 +233,7 @@ try {
     $numbers = @($all | Where-Object { $numericType.IsInstanceOfType($_) })
     Write-Host "Combined: $($numbers.Count) dark native numeric spinners."
     if ($numbers.Count -lt 18) { throw 'Numeric spinners disappeared during Scale move' }
-    if ($scroll.Count -lt 2) { throw 'Main/Scale scroll containers missing' }
+    if ($scroll.Count -lt 5) { throw 'Scale / independent detail scroll containers missing' }
     foreach ($sectionName in @('secResVideo','secResImage','secScale','secOpti','secSeed','secVision','secRtx','secCai')) {
         $section = $mainType.GetField($sectionName, $flags).GetValue($form)
         if (-not $section) { throw "Missing scale section: $sectionName" }

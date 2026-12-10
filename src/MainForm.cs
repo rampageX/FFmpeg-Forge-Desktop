@@ -149,14 +149,14 @@ namespace FFmpegForge
             fMono = new Font("Consolas", 9f);
             tips = new ToolTip { AutoPopDelay = 15000 };
 
-            Text = "FFmpeg Forge 2.3.5 — Universal Video • Audio • Image converter" + (AppPaths.Portable ? "  (portable)" : "");
+            Text = "FFmpeg Forge Lite" + (AppPaths.Portable ? "  (portable)" : "");
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = fUI;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(Theme.S(1460), Theme.S(960));
-            MinimumSize = new Size(Theme.S(1060), Theme.S(700));
+            Size = new Size(Theme.S(1500), Theme.S(850));
+            MinimumSize = new Size(Theme.S(1240), Theme.S(760));
             AllowDrop = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -189,9 +189,9 @@ namespace FFmpegForge
         {
             SuspendLayout();
             // ---------- center ----------
-            var center = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(Theme.S(22), Theme.S(16), Theme.S(14), Theme.S(12)) };
+            var center = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(Theme.S(10), Theme.S(10), Theme.S(10), Theme.S(10)) };
 
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(62), BackColor = Theme.Bg, WrapContents = false, Padding = new Padding(0, 0, 0, Theme.S(14)) };
+            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(78), BackColor = Theme.Bg, WrapContents = true, Padding = new Padding(0, 0, 0, Theme.S(6)) };
             var bAddF = Btn("Add files", 158); bAddF.Primary = true; bAddF.Icon = "file"; bAddF.Click += (s, e) => ShowAddFilesMenu(bAddF);
             var bAddD = Btn("Add folder", 142); bAddD.Icon = "plus"; bAddD.Click += (s, e) => AddFolderDialog();
             var bRem = Btn("Remove", 120); bRem.Icon = "trash"; bRem.Click += (s, e) => RemoveSelected();
@@ -201,9 +201,10 @@ namespace FFmpegForge
             // 2.3.0: rip DVD / Blu-ray (drive, VIDEO_TS / BDMV folder or ISO) with the format of your choice
             var bRip = Btn("Rip DVD/BD", 124); bRip.Gold = true; bRip.Icon = "disc"; bRip.Click += (s, e) => OpenRip();
             tips.SetToolTip(bRip, "Rip a DVD or a Blu-ray (disc drive, VIDEO_TS / BDMV folder or ISO image): choose the titles, audio tracks,\nsubtitles and the video / audio format (MKV copy, MP4 H.264 / H.265 / AV1, FLAC, MP3…).\nDiscs without copy protection only (your own videos, home-made or unprotected discs).");
-            bAddF.Width = Theme.S(128); bAddD.Width = Theme.S(124); bRem.Width = Theme.S(104); bClr.Width = Theme.S(104); bCmd.Width = Theme.S(144); bFl.Width = Theme.S(130);
-            foreach (var b in new[] { bAddF, bAddD, bRem, bClr, bCmd, bFl, bRip }) { b.Height = Theme.S(46); b.Margin = new Padding(0, 0, Theme.S(9), 0); toolbar.Controls.Add(b); }
+            bAddF.Width = Theme.S(112); bAddD.Width = Theme.S(112); bRem.Width = Theme.S(90); bClr.Width = Theme.S(90); bCmd.Width = Theme.S(138); bFl.Width = Theme.S(120); bRip.Width = Theme.S(112);
+            foreach (var b in new[] { bAddF, bAddD, bRem, bClr, bRip, bCmd, bFl }) { b.Height = Theme.S(32); b.Margin = new Padding(0, 0, Theme.S(5), Theme.S(4)); toolbar.Controls.Add(b); }
 
+            toolbar.AutoSize = true; toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             var listHost = new CardTable { Dock = DockStyle.Fill, BackColor = Theme.Panel, Padding = new Padding(Theme.S(6)), ColumnCount = 1, RowCount = 1 };
             list = new DarkList { Dock = DockStyle.Fill, Font = fUI, AllowDrop = true, ShowItemToolTips = true };
             list.Columns.Add("File", Theme.S(300));
@@ -234,10 +235,10 @@ namespace FFmpegForge
             dropHint.BringToFront();
             listHost.Controls.Add(listInner, 0, 0);
 
-            var logHost = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(226), BackColor = Theme.Bg, Padding = new Padding(0, Theme.S(16), 0, 0) };
+            var logHost = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(156), BackColor = Theme.Bg, Padding = new Padding(0, Theme.S(16), 0, 0) };
             var logCard = new CardTable { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(18), Theme.S(10), Theme.S(14), Theme.S(10)), ColumnCount = 1, RowCount = 2 };
             logCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            logCard.RowStyles.Add(new RowStyle(SizeType.Absolute, Theme.S(44)));
+            logCard.RowStyles.Add(new RowStyle(SizeType.Absolute, Theme.S(34)));
             logCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var logHead = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(0) };
             var logTitle = new SectionHeader("ACTIVITY LOG", "log") { Dock = DockStyle.Fill, BackColor = Theme.Panel };
@@ -293,6 +294,8 @@ namespace FFmpegForge
 
             // Video
             secVideo = Section("VIDEO SETTINGS");
+            uiVideoAdvanced = Section("VIDEO PROCESSING");
+            uiVideoOutput = Section("VIDEO OUTPUT OPTIONS");
             cbVCodec = Combo(Formats.VideoCodecs.Cast<object>().ToArray());
             cbQuality = Combo("Maximum", "Very high (recommended)", "Balanced", "Compact", "Very compact");
             SkipSeparator(cbVCodec);
@@ -323,25 +326,25 @@ namespace FFmpegForge
                 new[] { 0, 7680, 4096, 3840, 2560, 2048, 1920, 1280, 720, 720, 0, 0, 0, 0, 0, 0, 1080, 720, 1080, 1080, 1920, -1 },
                 new[] { 0, 4320, 2160, 2160, 1440, 1080, 1080, 720, 576, 480, 2160, 1080, 720, 480, 360, 240, 1920, 1280, 1080, 1350, 804, -1 });
             AddRow(secVideo, "Frame rate", cbFps);
-            AddRow(secVideo, "Rotation", cbRotate);
+            AddRow(uiVideoAdvanced, "Rotation", cbRotate);
             // Deinterlacing (QTGMC) — interlaced sources only (DV, DVD, broadcast 1080i…)
             cbDeint = Combo("Off", "QTGMC — double rate (50p / 60p)", "QTGMC — same rate (25p / 30p)");
-            AddRow(secVideo, "Deinterlacing", cbDeint);
+            AddRow(uiVideoAdvanced, "Deinterlacing", cbDeint);
             cbDeintOrder = Combo("Auto (detected)", "Top field first (TFF)", "Bottom field first (BFF)");
-            lblDeintOrder = AddRow(secVideo, "   Field order", cbDeintOrder);
+            lblDeintOrder = AddRow(uiVideoAdvanced, "   Field order", cbDeintOrder);
             lblDeintInfo = new Label { Text = "", ForeColor = Theme.Muted, Font = fSmall, AutoSize = true, MaximumSize = new Size(Theme.S(380), 0), Margin = new Padding(0, 0, 0, Theme.S(4)) };
-            AddRow(secVideo, null, lblDeintInfo);
+            AddRow(uiVideoAdvanced, null, lblDeintInfo);
             btnQtgmcInstall = Btn("Install QTGMC (VapourSynth)…", 0);
             btnQtgmcInstall.Dock = DockStyle.Fill; btnQtgmcInstall.Margin = new Padding(0, Theme.S(2), 0, Theme.S(6));
-            AddRow(secVideo, null, btnQtgmcInstall);
+            AddRow(uiVideoAdvanced, null, btnQtgmcInstall);
             btnQtgmcInstall.Click += (s2, e2) => InstallQtgmc();
             // SDR → HDR (2.1.6)
             cbHdr = Combo("Off", "HDR10 (PQ, BT.2020, 10-bit)", "Dolby Vision 8.1");
-            AddRow(secVideo, "SDR → HDR", cbHdr);
+            AddRow(uiVideoAdvanced, "SDR → HDR", cbHdr);
             cbHdrPeak = Combo(Hdr.Peaks.Select(p => (object)(p + " nits")).ToArray()); cbHdrPeak.SelectedIndex = 1;
-            lblHdrPeak = AddRow(secVideo, "   Peak brightness", cbHdrPeak);
+            lblHdrPeak = AddRow(uiVideoAdvanced, "   Peak brightness", cbHdrPeak);
             lblHdrInfo = new Label { Text = "", ForeColor = Theme.Muted, Font = fSmall, AutoSize = true, MaximumSize = new Size(Theme.S(380), 0), Margin = new Padding(0, 0, 0, Theme.S(4)) };
-            AddRow(secVideo, null, lblHdrInfo);
+            AddRow(uiVideoAdvanced, null, lblHdrInfo);
             cbHdr.SelectedIndexChanged += (s2, e2) => UpdateHdrRows();
             cbHdrPeak.SelectedIndexChanged += (s2, e2) => UpdateHdrRows();
             tips.SetToolTip(cbHdr, "SDR → HDR (inverse tone mapping by FFmpeg): the SDR picture is placed in BT.2020 PQ with SDR white at 203 nits\n" +
@@ -357,8 +360,8 @@ namespace FFmpegForge
                 "Only interlaced sources are processed; progressive videos are left as they are. Runs first, before the Denoiser IA and the upscalers.");
             tips.SetToolTip(cbDeintOrder, "Auto uses the field order written in the file. If motion judders back and forth after deinterlacing,\n" +
                 "force the other field order. Forcing TFF or BFF also deinterlaces files that are not flagged as interlaced.");
-            AddRow(secVideo, "Image → video length (s)", nuStill);
-            AddRow(secVideo, null, chkSubs);
+            AddRow(uiVideoAdvanced, "Image → video length (s)", nuStill);
+            AddRow(uiVideoOutput, null, chkSubs);
             cbBurn=Combo("Off","Subtitle track 1 of the file","Subtitle track 2","Subtitle track 3","Subtitle track 4","External file…");
             cbBurn.SelectedIndexChanged+=(sender,ev)=>{
                 if(cbBurn.SelectedIndex==5&&!loadingSettings){
@@ -367,15 +370,15 @@ namespace FFmpegForge
                         else cbBurn.SelectedIndex=0;
                 }
             };
-            AddRow(secVideo,"Burn subtitles",cbBurn);
+            AddRow(uiVideoOutput,"Burn subtitles",cbBurn);
             tips.SetToolTip(cbBurn,"Burn text subtitles into the picture (SRT, ASS/SSA, WebVTT, MP4 timed text). PGS/DVD bitmap subtitles are not supported by this filter.");
             // cover / thumbnail (MP4, M4V, MOV: attached picture; MKV: cover.jpg attachment)
             cbCover = Combo("None", "Frame of the video at (s)", "Image file…");
-            AddRow(secVideo, "Cover / thumbnail", cbCover);
+            AddRow(uiVideoOutput, "Cover / thumbnail", cbCover);
             nuCoverAt = Num(0, 86400, 3, 1);
-            var coverAtLbl = AddRow(secVideo, "   Frame time (s)", nuCoverAt);
+            var coverAtLbl = AddRow(uiVideoOutput, "   Frame time (s)", nuCoverAt);
             lblCoverFile = new Label { Text = "", ForeColor = Theme.Muted, Font = fSmall, AutoSize = true, MaximumSize = new Size(Theme.S(380), 0), Margin = new Padding(0, 0, 0, Theme.S(4)) };
-            AddRow(secVideo, null, lblCoverFile);
+            AddRow(uiVideoOutput, null, lblCoverFile);
             Action coverRows = () =>
             {
                 int m = cbCover.SelectedIndex;
@@ -411,13 +414,13 @@ namespace FFmpegForge
             chkSeqPng.Margin = new Padding(0, Theme.S(5), Theme.S(28), Theme.S(3)); chkSeqJpg.Margin = new Padding(0, Theme.S(5), 0, Theme.S(3));
             var seqBox = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(0) };
             seqBox.Controls.Add(chkSeqPng); seqBox.Controls.Add(chkSeqJpg);
-            AddRow(secVideo, "PNG/JPG SEQUENCE", seqBox);
+            AddRow(uiVideoOutput, "PNG/JPG SEQUENCE", seqBox);
             bool seqSync = false;
             chkSeqPng.CheckedChanged += (s2, e2) => { if (seqSync) return; seqSync = true; if (chkSeqPng.Checked) chkSeqJpg.Checked = false; cbSeqExport.SelectedIndex = chkSeqPng.Checked ? 1 : chkSeqJpg.Checked ? 2 : 0; seqSync = false; };
             chkSeqJpg.CheckedChanged += (s2, e2) => { if (seqSync) return; seqSync = true; if (chkSeqJpg.Checked) chkSeqPng.Checked = false; cbSeqExport.SelectedIndex = chkSeqJpg.Checked ? 2 : chkSeqPng.Checked ? 1 : 0; seqSync = false; };
             cbSeqExport.SelectedIndexChanged += (s2, e2) => { if (seqSync) return; seqSync = true; chkSeqPng.Checked = cbSeqExport.SelectedIndex == 1; chkSeqJpg.Checked = cbSeqExport.SelectedIndex == 2; seqSync = false; };
             lblSeqInfo = new Label { Text = "", ForeColor = Theme.Muted, Font = fSmall, AutoSize = true, MaximumSize = new Size(Theme.S(380), 0), Margin = new Padding(0, 0, 0, Theme.S(4)) };
-            AddRow(secVideo, null, lblSeqInfo);
+            AddRow(uiVideoOutput, null, lblSeqInfo);
             tips.SetToolTip(chkSeqPng, "Tick PNG or JPG to export the video as numbered pictures instead of a video file.\nNothing ticked = normal video file.");
             tips.SetToolTip(chkSeqJpg, "Tick PNG or JPG to export the video as numbered pictures instead of a video file.\nNothing ticked = normal video file.");
             tips.SetToolTip(cbSeqExport, "Image sequence: every frame of the final render is saved as a numbered picture (name_000001.png…)\n" +
@@ -434,19 +437,19 @@ namespace FFmpegForge
             lblSeqInfo.Visible = false;
             chkPreview = Check("Live before / after preview while exporting");
             chkPreview.Checked = true;
-            AddRow(secVideo, null, chkPreview);
-            var bTestFrame=new FlatBtn("Test current settings on one frame…"){Height=Theme.S(30),Dock=DockStyle.Fill};bTestFrame.Click+=(sender,ev)=>OpenSourceTimeline();AddRow(secVideo,null,bTestFrame);
+            AddRow(uiVideoAdvanced, null, chkPreview);
+            var bTestFrame=new FlatBtn("Test current settings on one frame…"){Height=Theme.S(30),Dock=DockStyle.Fill};bTestFrame.Click+=(sender,ev)=>OpenSourceTimeline();AddRow(uiVideoAdvanced,null,bTestFrame);
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
             chkAutoCrop=Check("Remove black bars automatically (detected per file)");
             chkDedup=Check("Drop duplicate frames (VFR, sound kept in sync)");
-            AddRow(secVideo,null,chkAutoCrop); AddRow(secVideo,null,chkDedup);
+            AddRow(uiVideoAdvanced,null,chkAutoCrop); AddRow(uiVideoAdvanced,null,chkDedup);
             chkQualityCheck=Check("Check output quality (VMAF / PSNR / SSIM)");
-            AddRow(secVideo,null,chkQualityCheck);
+            AddRow(uiVideoAdvanced,null,chkQualityCheck);
             tips.SetToolTip(chkQualityCheck,"Optional post-encode comparison to the source. Adds a separate decode pass, not a re-encode. Unavailable or incompatible metrics are reported in the log.");
             tips.SetToolTip(chkAutoCrop,"Measure each source using the existing black-bar detector before encoding.");
             tips.SetToolTip(chkDedup,"FFmpeg mpdecimate with original timestamps; use Original frame rate.");
             chkResumable=Check("Resumable encoding (verified 60 s segments)");
-            AddRow(secVideo,null,chkResumable);
+            AddRow(uiVideoAdvanced,null,chkResumable);
             tips.SetToolTip(chkResumable,"Current route: tagged Rec.709 8-bit or BT.2020 PQ/HLG 10-bit 25/50 CFR MKV, FFV1, x264/x265/SVT-AV1 or NVIDIA NVENC / Intel QSV / AMD AMF, optional explicit audio stream copy, no additional processing. HDR: FFV1/x265/SVT-AV1 or HEVC/AV1 NVENC only; Static HDR10 metadata: x265 only; dynamic HDR side data refused. No live preview; unsupported options fail explicitly. Segmented encoding uses independent GOPs; H.264/HEVC disable B-frames. Global metadata is not retained.");
             stack.Controls.Add(secVideo);
 
@@ -615,6 +618,7 @@ namespace FFmpegForge
 
             // Audio
             secAudio = Section("AUDIO SETTINGS");
+            uiAudioAdvanced = Section("AUDIO PROCESSING");
             cbACodec = Combo(Formats.AudioCodecsForVideo.Cast<object>().ToArray());
             SkipSeparator(cbACodec);
             cbAKbps = Combo("Auto", "64", "96", "128", "160", "192", "256", "320", "448", "640");
@@ -646,18 +650,18 @@ namespace FFmpegForge
                 "  enveloping sound of the Dolby Atmos music mixes on Apple Music.\n" +
                 "Channel-based mix: not Dolby Atmos objects.\n" +
                 "On headphones, choose Channels → \"Spatial Audio — headphones\" to hear it in 3D.");
-            lblUpmix = AddRow(secAudio, "Immersive upmix", cbUpmix);
+            lblUpmix = AddRow(uiAudioAdvanced, "Immersive upmix", cbUpmix);
             cbCh.SelectedIndexChanged += (s2, e2) => UpdateUpmixRow();
-            AddRow(secAudio, "Volume (%)", nuVolume);
-            AddRow(secAudio, null, chkNorm);
+            AddRow(uiAudioAdvanced, "Volume (%)", nuVolume);
+            AddRow(uiAudioAdvanced, null, chkNorm);
             cbApeLevel=Combo(ApeEngine.LevelNames.Cast<object>().ToArray());cbApeLevel.SelectedIndex=2;
-            lblApeLevel=AddRow(secAudio,"APE compression",cbApeLevel);
+            lblApeLevel=AddRow(uiAudioAdvanced,"APE compression",cbApeLevel);
             btnApePath=new FlatBtn("Monkey’s Audio encoder…"){Height=Theme.S(32),Dock=DockStyle.Fill};
             btnApePath.Click+=(sender,ev)=>{if(running)return;using(var d=new OpenFileDialog{Filter="Monkey’s Audio encoder (MAC.exe)|MAC.exe",CheckFileExists=true})
                 if(d.ShowDialog(this)==DialogResult.OK){ApeEngine.UserPath=d.FileName;UpdateApeRows();SaveSettings();}};
-            AddRow(secAudio,null,btnApePath);
+            AddRow(uiAudioAdvanced,null,btnApePath);
             lblApeStatus=new Label{AutoSize=true,MaximumSize=new Size(Theme.S(400),0),ForeColor=Theme.Muted};
-            AddRow(secAudio,null,lblApeStatus);
+            AddRow(uiAudioAdvanced,null,lblApeStatus);
             stack.Controls.Add(secAudio);
 
             // Audio tracks (2.1.6): change only the audio, add tracks, video untouched
@@ -874,27 +878,28 @@ namespace FFmpegForge
             stack.Controls.Add(secOut);
 
             // ---------- options column (1.1.5 layout: every section stacked on the right) ----------
-            var right = new SmoothSettingsPanel { Dock = DockStyle.Right, Width = Theme.S(490), BackColor = Theme.Bg, AutoScroll = true, Padding = new Padding(Theme.S(4), Theme.S(16), Theme.S(18), Theme.S(16)) };
+            var right = new SmoothSettingsPanel { Dock = DockStyle.Right, Width = Theme.S(420), BackColor = Theme.Bg, AutoScroll = false, Padding = new Padding(Theme.S(4), Theme.S(16), Theme.S(18), Theme.S(16)) };
             stack.Dock = DockStyle.Top;
             foreach (Control c in stack.Controls) { c.Dock = DockStyle.Fill; if (c is CardTable) c.Margin = new Padding(0, 0, 0, Theme.S(14)); }
             right.Controls.Add(stack);
             BuildScaleWindow(stack, right);
+            var nav = BuildCompactWorkspace(stack, right, secMeta);
 
             // ---------- footer ----------
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(96), BackColor = Theme.Side, Padding = new Padding(Theme.S(28), Theme.S(18), Theme.S(24), Theme.S(18)) };
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(72), BackColor = Theme.Side, Padding = new Padding(Theme.S(12), Theme.S(8), Theme.S(12), Theme.S(8)) };
             footer.Paint += (s2, e2) => { using (var pen = new Pen(Theme.Border)) e2.Graphics.DrawLine(pen, 0, 0, footer.Width, 0); };
-            var fRight = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Theme.S(700), FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side };
-            btnConvert = Btn("CONVERT", 234); btnConvert.Glow = true; btnConvert.Icon = "refresh"; btnConvert.Height = Theme.S(60);
+            var fRight = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Theme.S(590), FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side };
+            btnConvert = Btn("CONVERT", 208); btnConvert.Glow = true; btnConvert.Icon = "refresh"; btnConvert.Height = Theme.S(46);
             btnConvert.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
             btnConvert.Click += (s, e) => StartConversion();
-            btnCancel = Btn("Cancel", 110); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(56); btnCancel.Enabled = false;
+            btnCancel = Btn("Cancel", 96); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(46); btnCancel.Enabled = false;
             btnCancel.Click += (s, e) => { cancelRequested = true; Log("⏹  Cancelling…", Theme.Error); };
-            btnOpenOut = Btn("Open folder", 166); btnOpenOut.Icon = "folder"; btnOpenOut.Height = Theme.S(56); btnOpenOut.Font = new Font("Segoe UI Semibold", 10.5f);
+            btnOpenOut = Btn("Open folder", 130); btnOpenOut.Icon = "folder"; btnOpenOut.Height = Theme.S(46); btnOpenOut.Font = new Font("Segoe UI Semibold", 10.5f);
             btnCancel.Font = new Font("Segoe UI Semibold", 10.5f);
             btnOpenOut.Click += (s, e) => OpenOutputFolder();
-            btnPause=Btn("Pause",106);btnPause.Height=Theme.S(56);btnPause.Font=btnCancel.Font;btnPause.Icon="pause";btnPause.Enabled=false;
+            btnPause=Btn("Pause",90);btnPause.Height=Theme.S(46);btnPause.Font=btnCancel.Font;btnPause.Icon="pause";btnPause.Enabled=false;
             btnPause.Click+=(sender,ev)=>{if(!running)return;pauseRequested=!pauseRequested;UpdatePauseButton();if(pauseRequested)Log("Queue pauses after the current file.",Theme.Accent1);};
-            foreach (var b in new[] { btnConvert, btnCancel, btnPause, btnOpenOut }) { b.Margin = new Padding(Theme.S(14), b == btnConvert ? 0 : Theme.S(2), 0, 0); fRight.Controls.Add(b); }
+            foreach (var b in new[] { btnConvert, btnCancel, btnPause, btnOpenOut }) { b.Margin = new Padding(Theme.S(6), 0, 0, 0); fRight.Controls.Add(b); }
             var fLeft = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Padding = new Padding(0, Theme.S(2), Theme.S(24), 0) };
             statusLbl = new DotLabel { Dock = DockStyle.Top, Height = Theme.S(24), ForeColor = Theme.Text, BackColor = Theme.Side, Text = "Ready.", Font = new Font("Segoe UI", 10.5f) };
             hardwareLabel=new Label{Dock=DockStyle.Top,Height=Theme.S(20),AutoEllipsis=true,ForeColor=Theme.Muted,BackColor=Theme.Side,Font=fSmall,Text="Hardware readings pending"};
@@ -905,8 +910,9 @@ namespace FFmpegForge
             fLeft.BringToFront();
 
             // ---------- header ----------
-            header = new TopHeader { Dock = DockStyle.Top };
-            var bFF = Btn("FFmpeg location…", 0); bFF.Width = Theme.S(196); bFF.Height = Theme.S(46); bFF.Font = new Font("Segoe UI", 9.5f);
+            header = new TopHeader { Dock = DockStyle.Top, Compact = true, Height = Theme.S(40) };
+            header.StatusPill.Height = Theme.S(30);
+            var bFF = Btn("FFmpeg location…", 0); bFF.Width = Theme.S(196); bFF.Height = Theme.S(30); bFF.Font = new Font("Segoe UI", 9.5f);
             bFF.Glass = true; bFF.Icon = "folder";
             Action placeFF = () => { bFF.Location = new Point(header.Width - bFF.Width - Theme.S(26), (header.Height - bFF.Height) / 2); header.PlacePill(bFF.Left); };
             header.Relayout = () => placeFF();
@@ -916,6 +922,7 @@ namespace FFmpegForge
 
             Controls.Add(center);
             Controls.Add(right);
+            Controls.Add(nav);
             Controls.Add(footer);
             Controls.Add(header);
             center.BringToFront();
@@ -1062,6 +1069,7 @@ namespace FFmpegForge
         /// Convert button label (video file or image sequence).
         void UpdateNavSummary()
         {
+            RefreshCompactResolution();
             var fmt = cbFormat != null ? cbFormat.SelectedItem as OutFormat : null;
             if (btnConvert != null && fmt != null)
                 btnConvert.Text = cbSeqExport != null && category == MediaKind.Video && cbSeqExport.SelectedIndex > 0 ? (cbSeqExport.SelectedIndex == 1 ? "EXPORT PNG SEQUENCE" : "EXPORT JPG SEQUENCE") : "CONVERT TO " + fmt.Ext.ToUpperInvariant();
@@ -1106,7 +1114,7 @@ namespace FFmpegForge
 
         TableLayoutPanel Section(string title)
         {
-            var t = new SmoothCardTable { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, Theme.S(16)), Padding = new Padding(Theme.S(18), Theme.S(14), Theme.S(18), Theme.S(16)) };
+            var t = new SmoothCardTable { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, Theme.S(6)), Padding = new Padding(Theme.S(10), Theme.S(8), Theme.S(10), Theme.S(8)) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
             var l = new SectionHeader(title.Replace("  (", "  (").Trim(), SectionHeader.IconFor(title)) { BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, Theme.S(6)) };
@@ -1132,7 +1140,7 @@ namespace FFmpegForge
                 t.SetColumnSpan(c, 2);
                 return null;
             }
-            var l = new Label { Text = label, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Muted, Font = fUI, Margin = new Padding(0, Theme.S(3), Theme.S(8), Theme.S(3)), Height = Theme.S(30) };
+            var l = new Label { Text = label, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Muted, Font = fSmall, Margin = new Padding(0, Theme.S(2), Theme.S(6), Theme.S(2)), Height = Theme.S(26) };
             t.Controls.Add(l, 0, row);
             t.Controls.Add(c, 1, row);
             return l;
@@ -1405,7 +1413,7 @@ namespace FFmpegForge
             int others = 0;
             for (int i = 1; i < list.Columns.Count; i++) others += list.Columns[i].Width;
             int w = list.ClientSize.Width - others - 2;
-            if (w > Theme.S(160)) list.Columns[0].Width = w;
+            list.Columns[0].Width = Math.Max(Theme.S(160), w);
         }
 
         // =====================================================================
@@ -1437,7 +1445,7 @@ namespace FFmpegForge
             formatHint.Text = dyn.Count > 0
                 ? (fl.Count + dyn.Count) + " " + kn + " formats  (" + fl.Count + " tuned presets + " + dyn.Count + " from your FFmpeg build)"
                 : fl.Count + " " + kn + " formats" + (FormatCatalog.Loaded ? "" : "  — reading every FFmpeg format…");
-            secVideo.Visible = k == MediaKind.Video;
+            secVideo.Visible = uiVideoAdvanced.Visible = uiVideoOutput.Visible = k == MediaKind.Video;
             secRtx.Visible = k != MediaKind.Audio;
             secScale.Visible = k != MediaKind.Audio;
             secSeed.Visible = k != MediaKind.Audio;
@@ -1447,7 +1455,7 @@ namespace FFmpegForge
             secOpti.Visible = k != MediaKind.Audio;
             secCai.Visible = k != MediaKind.Audio;
             secDn.Visible = k != MediaKind.Audio;
-            secAudio.Visible = k != MediaKind.Image;
+            secAudio.Visible = uiAudioAdvanced.Visible = k != MediaKind.Image;
             if (secTracks != null) secTracks.Visible = k == MediaKind.Video;
             secImage.Visible = k == MediaKind.Image;
             UpdateScaleCategory();
@@ -1972,7 +1980,7 @@ namespace FFmpegForge
 
         void UpdateUpmixRow()
         {
-            using (UiLayoutBatch.Begin(secAudio))
+            using (UiLayoutBatch.Begin(uiAudioAdvanced))
             {
             var c = cbCh.SelectedItem as Choice;
             var l = c != null ? ChannelLayouts.Get(c.Key) : null;
@@ -2301,14 +2309,14 @@ namespace FFmpegForge
             if(running)return;
             var hits=new List<LocalSettingsSearch.Hit>();
             Action<Control> visit=null;visit=c=>{
-                if(!c.Visible)return;
+                if(c.IsDisposed)return;
                 if(c is Label||c is CheckBox||c is FlatBtn){
                     string title=c.Text;
                     if(!String.IsNullOrWhiteSpace(title)&&title.Length<=140){
                         Control target=c;var table=c.Parent as TableLayoutPanel;
                         if(c is Label&&table!=null){
                             int row=table.GetRow(c),col=table.GetColumn(c);
-                            if(row>=0&&col==0){var right=table.GetControlFromPosition(1,row);if(right!=null&&right.Visible)target=right;}
+                            if(row>=0&&col==0){var right=table.GetControlFromPosition(1,row);if(right!=null)target=right;}
                         }
                         string detail=tips.GetToolTip(target);
                         hits.Add(new LocalSettingsSearch.Hit{Title=title,Detail=detail??"",Target=target});
@@ -2317,10 +2325,13 @@ namespace FFmpegForge
                 foreach(Control child in c.Controls)visit(child);
             };
             visit(this);
+            foreach(var form in uiDetailWindows)visit(form);
+            visit(scaleWindow);
             if(FilterCatalog.Loaded)foreach(var f in FilterCatalog.All)hits.Add(new LocalSettingsSearch.Hit{Title=f.Name,Detail=f.Desc,Filter=f.Name});
             using(var d=new LocalSettingsSearch(hits))if(d.ShowDialog(this)==DialogResult.OK&&d.Chosen!=null){
                 if(d.Chosen.Filter!=null){AddFilter(d.Chosen.Filter);return;}
                 var target=d.Chosen.Target;if(target==null||target.IsDisposed)return;
+                RevealCompactControl(target);
                 for(Control parent=target.Parent;parent!=null;parent=parent.Parent){
                     var scroll=parent as ScrollableControl;if(scroll!=null&&scroll.AutoScroll)scroll.ScrollControlIntoView(target);
                 }
@@ -3537,7 +3548,7 @@ namespace FFmpegForge
 
         void UpdateDeintRows()
         {
-            using (UiLayoutBatch.Begin(secVideo))
+            using (UiLayoutBatch.Begin(uiVideoAdvanced))
             {
             if (cbDeint == null) return;
             bool on = cbDeint.SelectedIndex > 0;
@@ -3557,7 +3568,7 @@ namespace FFmpegForge
 
         void UpdateHdrRows()
         {
-            using (UiLayoutBatch.Begin(secVideo))
+            using (UiLayoutBatch.Begin(uiVideoAdvanced))
             {
             if (cbHdr == null || cbHdrImg == null) return;
             int m = cbHdr.SelectedIndex;

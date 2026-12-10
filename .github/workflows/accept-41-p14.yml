@@ -2,7 +2,7 @@ name: Forge Lite 4.1 - P14 acceptance candidate
 
 on:
   push:
-    branches: [test/upstream-4.1-lite]
+    branches: [test/upstream-4.1-lite, test/ui-v1]
     paths: ['.github/workflows/accept-41-p14.yml', 'src/**', 'build.bat', 'scripts/Build-Portable.ps1', 'scripts/Test-Ui.ps1', 'tests/**', 'tools/**', 'qtgmc/**']
   workflow_dispatch:
 
@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: forge41-p14
+  group: forge41-p14-${{ github.ref }}
   cancel-in-progress: false
 
 # One final same-commit rerun of the previously verified read-only regression jobs.
 # No upstream import scripts, source changes or release publication.
 jobs:
   p12-main:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -131,7 +131,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   pipeline-qtgmc:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -217,7 +217,7 @@ jobs:
           & $exe $ff.FullName $sandbox $py
           if ($LASTEXITCODE -ne 0) { throw 'Local script smoke failed' }
   autopilot-production:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -350,7 +350,7 @@ jobs:
           & dist/AutoPilotSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'AutoPilot smoke failed' }
   ocio:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -491,7 +491,7 @@ jobs:
           & dist/GenericOcioSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'Generic OCIO smoke failed' }
   studio-10bit:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -685,7 +685,7 @@ jobs:
           & dist/ColorProductionSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'Color production smoke failed' }
   local-watch:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -753,7 +753,7 @@ jobs:
           & $exe $ff.FullName $sandbox second
           if ($LASTEXITCODE -ne 0) { throw 'Second process failed' }
   hdr-color:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -1025,7 +1025,7 @@ jobs:
           & dist/ColorProductionSmoke.exe $ff.FullName $root
           if ($LASTEXITCODE -ne 0) { throw 'Color production smoke failed' }
   multitrack-editor:
-    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite' || github.ref == 'refs/heads/test/ui-v1'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
