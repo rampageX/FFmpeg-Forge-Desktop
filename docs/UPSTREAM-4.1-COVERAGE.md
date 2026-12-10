@@ -37,7 +37,7 @@ Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desk
 | 30, 641–654 | P08 closed: six sequence formats, trim, first-frame numbering and original timestamp manifest; existing linear DPX10 and EXR float32 retained. New EXR half, DPX16, TIFF16 and PNG16 use existing tagged Rec.709 SDR admission. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48474459972). |
 | 31, 655–666 | P08 closed: all four existing proxy codecs, optional zero-based burn-in, source timecode metadata and explicit confirmed atomic overwrite. Existing SDR admission retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48474459972). |
 | 32–36, 673–740 | Audio/video sync, multicam, editor, transitions and keyframes evidenced (43–50); check remaining behavior combinations against source, not blanket gaps. |
-| 37, 741 | Mask export verified (49); add-to-main-filter action missing (current ToolboxForm.cs:378). |
+| 37, 741 | P09 closed: Add to conversion filters through IToolHost; persistent local lossless mask asset reuses verified native-plane raster, unique graph labels and strict internal handoff validation. Main lossless conversion matches standalone export sample-for-sample; neighboring filters verified. Source-coordinate SDR CFR and relative conversion-input frame range retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48475402347). |
 | P, 748 | Local Pipeline exists; compare remaining local node/UI actions. |
 | 38, 749 | AI model comparison excluded; do not introduce AI engines. |
 | 39–42, 750–753 | Benchmark, resume, recovery, cache exist (51–71,93,95); separate owner acceptance. |

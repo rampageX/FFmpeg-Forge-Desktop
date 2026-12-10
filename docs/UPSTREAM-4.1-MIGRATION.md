@@ -1,14 +1,13 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P08, [ed4a2cde5195](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/ed4a2cde51950a0e7f954b58dea826950514a36c), [specialized Windows CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48474459972) and all 4 push workflows passed. Next: P09.
+Branch: `test/upstream-4.1-lite`. Last verified: P09, [8b868b0f795d](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/8b868b0f795de0aaf1619c6966a6361abcbaca84), [specialized CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48475402347) plus 16 linked regression workflows on the identical application code. Next: P10.
 
-Completed: P01–P08. Remaining: P09–P14 (6 groups). Groups include review items, not necessarily new implementations.
+Completed: P01–P09. Remaining: P10–P14 (5 groups). Groups include review items, not necessarily new implementations.
 
 ## Remaining checklist
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P09 | Open | Toolbox #37 mask-to-main-filter handoff; reuse existing mask implementation. |
 | P10 | Review/port | Toolbox P and #32–36,39–42,47–50: compare exact missing local editor/Pipeline/benchmark/recovery/plugin/preset/QC actions, close equivalent entries; no network/CLI/AI. |
 | P11 | Review/port | QuickConvert codec/resolution chooser from pinned QuickConvert.cs; reuse existing format/engine support, no new AI. |
 | P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
