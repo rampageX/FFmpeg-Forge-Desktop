@@ -66,6 +66,20 @@ class MainGuiPortSmoke {
             Check(data!=null&&data.Length==32*24*3&&data[0]==65535,"Preview scopes use current image");
             preview.NewJob("Reset",null,null,null);Check(sc.GetType().GetField("Data").GetValue(sc)==null,"Scope reset");preview.Close();
         }
+        var common=new ConvSettings{Format=Formats.All.First(f=>f.Ext=="mp4"&&f.VCodec=="h264"),VCodec="h264",ACodec="aac"};
+        var locked=new ConvSettings{Format=Formats.All.First(f=>f.Ext=="mka"&&f.ACodec=="mlp"),ACodec="auto"};
+        j.OwnSettings=locked;var privateSettings=j.SettingsFor(common);
+        Check(privateSettings.Format==locked.Format&&privateSettings.ACodec=="auto","Locked format selection");
+        privateSettings.Filters.Add(new FilterEntry{Kind='A',Expr="volume=0.5",Enabled=true});
+        Check(locked.Filters.Count==0&&common.Filters.Count==0,"Per-file filter isolation");
+        string lockedOut=Path.Combine(root,"locked.mka"),lockedError;double lockedDuration;
+        string lockedArgs=CommandBuilder.Build(j,privateSettings,lockedOut,out lockedDuration,out lockedError);
+        Check(lockedArgs!=null,"Locked command: "+lockedError);
+        Run(lockedArgs.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
+        Check(Fx.Info(lockedOut).AudioCodec=="mlp"&&!Fx.Info(lockedOut).HasVideo,"Locked format actual output");
+        j.OwnSettings=null;var shared=j.SettingsFor(common);
+        Check(shared.Format==common.Format&&shared.VCodec=="h264","Common settings restored");
+        Console.WriteLine("PASS: per-file format selection, independent filter snapshot, actual MKA output and unlock");
         Console.WriteLine("PASS: actual encoding FPS and preview scope binding");
         Console.WriteLine("PASS: actual main XDCAM HD422, MXF HQX/OP-Atom, mastering HEVC, raw/MKA MLP decoded PCM, disc tree and settings search");
     }

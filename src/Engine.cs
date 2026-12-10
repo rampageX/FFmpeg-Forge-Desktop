@@ -38,6 +38,18 @@ namespace FFmpegForge
         public int AudioStreams, SubtitleStreams;
         public bool IsHdr { get { return ColorTransfer == "smpte2084" || ColorTransfer == "arib-std-b67"; } }
         public bool Is10Bit { get { return PixFmt != null && (PixFmt.Contains("10") || PixFmt.Contains("12") || PixFmt.Contains("16")); } }
+        public ConvSettings OwnSettings; // explicitly locked for this queue session
+        public ConvSettings SettingsFor(ConvSettings common)
+        {
+            var s = (OwnSettings ?? common).Clone();
+            s.Filters = s.Filters.Select(f => new FilterEntry { Kind=f.Kind, Expr=f.Expr, Enabled=f.Enabled }).ToList();
+            s.ExtraInputs = new List<string>(s.ExtraInputs);
+            s.ExtraAudio = s.ExtraAudio.Select(a => new ExtraTrack { Path=a.Path, Lang=a.Lang, Title=a.Title, DelayMs=a.DelayMs, Default=a.Default }).ToList();
+            if(s.Restore!=null)s.Restore=s.Restore.Clone();
+            if(s.Grade!=null)s.Grade=s.Grade.Clone();
+            if(s.AudioLab!=null)s.AudioLab=s.AudioLab.Clone();
+            return s;
+        }
         public SourceTrim TimelineTrim;
         public AutoPilotPlan AutoPilotRepair; // in-memory, source-bound reviewed repair
         public object Advice;                // Compression.Advice, filled after the analysis
