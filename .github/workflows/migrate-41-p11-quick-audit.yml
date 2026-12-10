@@ -1,0 +1,55 @@
+name: Forge Lite 4.1 migration - P11 exact quick conversion source
+
+on:
+  push:
+    branches: [test/upstream-4.1-lite]
+    paths: ['.github/workflows/migrate-41-p11-quick-audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge41-p11-audit
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/test/upstream-4.1-lite'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'forge41'
+          New-Item -Type Directory -Path $dir -Force | Out-Null
+          gh release download 4.1 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.1-Portable-Windows.rar -D $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream download failed' }
+          $rar = Join-Path $dir 'FFmpegForge-4.1-Portable-Windows.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+      - name: Inspect only missing QuickConvert settings and huge image route
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter QuickConvert.cs | Select-Object -First 1
+          if (!$src) { throw 'QuickConvert.cs missing' }
+          $root=$src.DirectoryName
+          $lines=@(Get-Content $src.FullName)
+          foreach($range in @(@(195,249),@(618,641),@(681,795),@(1042,1182),@(1184,1331))){
+            for($i=$range[0];$i -le [Math]::Min($range[1],$lines.Count);$i++){Write-Output ("P11_QUICK {0}: {1}" -f $i,$lines[$i-1])}
+          }
+          foreach($f in @('Engine.cs','GpuEncoders.cs','Huge32K.cs')){
+            $lines=@(Get-Content (Join-Path $root $f))
+            if($f -eq 'Huge32K.cs'){
+              for($i=1;$i -le $lines.Count;$i++){Write-Output ("P11_HUGE {0}: {1}" -f $i,$lines[$i-1])}
+            }else{
+              Select-String -Path (Join-Path $root $f) -Pattern 'case "h264bd|case "h265bd|case "h266"|case "av1q"|dnxhd|h264bd10|h265bd10' -Context 1,3 | ForEach-Object {Write-Output ("P11_CODEC {0}: {1}" -f $f,$_.ToString())}
+            }
+          }
