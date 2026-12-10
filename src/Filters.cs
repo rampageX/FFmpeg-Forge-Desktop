@@ -361,6 +361,7 @@ namespace FFmpegForge
     public class FilterBrowser : Form
     {
         TextBox search, exprBox;
+        public string InitialSearch;
         ComboBox cbCat, cbKind;
         DarkList lv;
         Label countLbl, titleLbl, descLbl, ioLbl, loadingLbl, kindLbl;
@@ -522,7 +523,7 @@ namespace FFmpegForge
             AcceptButton = null;
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
-            Shown += (s, e) => search.Focus();
+            Shown += (s,e)=>{if(!String.IsNullOrEmpty(InitialSearch)){search.Text=InitialSearch;search.SelectionStart=search.Text.Length;}search.Focus();};
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]

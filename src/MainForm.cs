@@ -158,6 +158,7 @@ namespace FFmpegForge
             LoadSettings();
             WindowPlacement.Restore(this, settings, "ui_main");
             BuildUI();
+            KeyPreview=true;KeyDown+=(s,e)=>{if(e.Control&&e.KeyCode==Keys.F){e.SuppressKeyPress=true;OpenSettingsSearch();}};
             DarkNativeScroll.Attach(this);  // attach once; theme handles on creation, never per paint
             ApplySettings();
             WireScaleRouteEvents();
@@ -235,7 +236,8 @@ namespace FFmpegForge
             var logTitle = new SectionHeader("ACTIVITY LOG", "log") { Dock = DockStyle.Fill, BackColor = Theme.Panel };
             var bClearLog = Btn("Clear log", 112); bClearLog.Icon = "erase"; bClearLog.Height = Theme.S(32); bClearLog.Font = fSmall; bClearLog.Dock = DockStyle.Right;
             bClearLog.Click += (s, e) => log.Clear();
-            logHead.Controls.Add(logTitle); logHead.Controls.Add(bClearLog);
+            var bReport=Btn("Save report",112);bReport.Height=Theme.S(32);bReport.Font=fSmall;bReport.Dock=DockStyle.Right;bReport.Click+=(s,e)=>SaveBatchReport();
+            logHead.Controls.Add(logTitle);logHead.Controls.Add(bReport);logHead.Controls.Add(bClearLog);
             var logSep = new Panel { Height = 1, Dock = DockStyle.Bottom, BackColor = Theme.Border };
             logHead.Controls.Add(logSep);
             log = new LogView { Dock = DockStyle.Fill, Margin = new Padding(0, Theme.S(2), 0, 0), Font = fUI, MonoFont = fMono };
@@ -1117,6 +1119,13 @@ namespace FFmpegForge
             m.Items.Add("Open source file", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell(j.Path); });
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
+            m.Items.Add("Search settings and filters…   Ctrl+F",null,(s,e)=>OpenSettingsSearch());
+            m.Items.Add("Save the batch report…",null,(s,e)=>SaveBatchReport());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Move to top",null,(s,e)=>MoveQueueSelected(-2));
+            m.Items.Add("Move up",null,(s,e)=>MoveQueueSelected(-1));
+            m.Items.Add("Move down",null,(s,e)=>MoveQueueSelected(1));
+            m.Items.Add("Move to bottom",null,(s,e)=>MoveQueueSelected(2));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Forge Toolbox…", null, (s, e) =>
             {
@@ -1503,10 +1512,11 @@ namespace FFmpegForge
             else Log("Could not read the filter list: " + FilterCatalog.LoadError, Theme.Error);
         }
 
-        void AddFilter()
+        void AddFilter(){AddFilter(null);}
+        void AddFilter(string initialSearch)
         {
             if (!EnsureCatalog()) return;
-            using (var d = new FilterBrowser(null))
+            using (var d = new FilterBrowser(null){InitialSearch=initialSearch})
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 if (d.GraphText != null) { AppendGraph(d.GraphText); return; }
@@ -2145,6 +2155,65 @@ namespace FFmpegForge
                 it.SubItems[5].Text = st;
                 list.Invalidate(it.Bounds);
                 break;
+            }
+        }
+
+        // P12: stable multi-selection queue reorder, using the existing list and recovery.
+        void MoveQueueSelected(int direction)
+        {
+            if(running||list.SelectedItems.Count==0)return;
+            var selected=new HashSet<ListViewItem>(list.SelectedItems.Cast<ListViewItem>());
+            var rows=list.Items.Cast<ListViewItem>().ToList();
+            if(direction==-2)rows=rows.Where(selected.Contains).Concat(rows.Where(x=>!selected.Contains(x))).ToList();
+            else if(direction==2)rows=rows.Where(x=>!selected.Contains(x)).Concat(rows.Where(selected.Contains)).ToList();
+            else if(direction==-1){for(int i=1;i<rows.Count;i++)if(selected.Contains(rows[i])&&!selected.Contains(rows[i-1])){var t=rows[i];rows[i]=rows[i-1];rows[i-1]=t;}}
+            else if(direction==1){for(int i=rows.Count-2;i>=0;i--)if(selected.Contains(rows[i])&&!selected.Contains(rows[i+1])){var t=rows[i];rows[i]=rows[i+1];rows[i+1]=t;}}
+            list.BeginUpdate();try{list.Items.Clear();list.Items.AddRange(rows.ToArray());foreach(var item in selected)item.Selected=true;}finally{list.EndUpdate();}
+            SaveSessionQueue();UpdateAdvisor();
+        }
+        void SaveBatchReport(){
+            if(running){Log("Finish the active conversion before saving the batch report.",Theme.Muted);return;}
+            using(var d=new SaveFileDialog{Filter="Text report|*.txt",FileName="Forge-batch-report.txt",OverwritePrompt=true})
+            if(d.ShowDialog(this)==DialogResult.OK)try{
+                var sb=new StringBuilder();sb.AppendLine("FFmpeg Forge Lite — Batch report").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture));
+                foreach(ListViewItem item in list.Items){
+                    var j=(Job)item.Tag;
+                    sb.AppendLine().AppendLine(j.Path).AppendLine("  Status: "+j.Status).AppendLine("  Input: "+j.Info+" / "+FmtSize(j.Size)+" / "+FmtDur(j.Duration));
+                    if(!String.IsNullOrEmpty(j.Output)){sb.AppendLine("  Output: "+j.Output);if(File.Exists(j.Output))sb.AppendLine("  Output size: "+FmtSize(new FileInfo(j.Output).Length));}
+                    if(!String.IsNullOrEmpty(j.Quality))sb.AppendLine("  Quality: "+j.Quality);
+                    if(!String.IsNullOrEmpty(j.Error))sb.AppendLine("  Error: "+j.Error);
+                }
+                File.WriteAllText(d.FileName,sb.ToString(),new UTF8Encoding(false));Log("Batch report: "+d.FileName,Theme.Success);
+            }catch(Exception ex){Log("Batch report: "+ex.Message,Theme.Error);}
+        }
+        void OpenSettingsSearch(){
+            if(running)return;
+            var hits=new List<LocalSettingsSearch.Hit>();
+            Action<Control> visit=null;visit=c=>{
+                if(!c.Visible)return;
+                if(c is Label||c is CheckBox||c is FlatBtn){
+                    string title=c.Text;
+                    if(!String.IsNullOrWhiteSpace(title)&&title.Length<=140){
+                        Control target=c;var table=c.Parent as TableLayoutPanel;
+                        if(c is Label&&table!=null){
+                            int row=table.GetRow(c),col=table.GetColumn(c);
+                            if(row>=0&&col==0){var right=table.GetControlFromPosition(1,row);if(right!=null&&right.Visible)target=right;}
+                        }
+                        string detail=tips.GetToolTip(target);
+                        hits.Add(new LocalSettingsSearch.Hit{Title=title,Detail=detail??"",Target=target});
+                    }
+                }
+                foreach(Control child in c.Controls)visit(child);
+            };
+            visit(this);
+            if(FilterCatalog.Loaded)foreach(var f in FilterCatalog.All)hits.Add(new LocalSettingsSearch.Hit{Title=f.Name,Detail=f.Desc,Filter=f.Name});
+            using(var d=new LocalSettingsSearch(hits))if(d.ShowDialog(this)==DialogResult.OK&&d.Chosen!=null){
+                if(d.Chosen.Filter!=null){AddFilter(d.Chosen.Filter);return;}
+                var target=d.Chosen.Target;if(target==null||target.IsDisposed)return;
+                for(Control parent=target.Parent;parent!=null;parent=parent.Parent){
+                    var scroll=parent as ScrollableControl;if(scroll!=null&&scroll.AutoScroll)scroll.ScrollControlIntoView(target);
+                }
+                if(target.CanFocus)target.Focus();else if(target.Parent!=null&&target.Parent.CanFocus)target.Parent.Focus();
             }
         }
 

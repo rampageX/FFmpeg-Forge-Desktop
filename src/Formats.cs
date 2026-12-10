@@ -116,6 +116,7 @@ namespace FFmpegForge
             new Choice("qsvh264","H.264  GPU Intel (QuickSync)"),
             new Choice("amfh264","H.264  GPU AMD (AMF)"),
             new Choice("copy",   "Stream copy (no re-encoding)"),
+            new Choice("h265bd10","H.265 / HEVC 10-bit (libx265, mastering)"),
         };
 
         public static readonly List<Choice> AudioCodecsForVideo = new List<Choice> {
@@ -140,6 +141,7 @@ namespace FFmpegForge
             new Choice("dff128", "DSD128 5.6 MHz → .dff (Philips DSDIFF)"),
             new Choice("copy",   "Stream copy (no re-encoding)"),
             new Choice("none",   "No audio (mute)"),
+            new Choice("mlp","MLP — Meridian Lossless Packing"),
         };
 
         static Formats()
@@ -236,6 +238,14 @@ namespace FFmpegForge
             I("ras",  "RAS — Sun Raster", "sunrast", true);
             I("xbm",  "XBM — X11 Bitmap", "xbm", true);
             I("xwd",  "XWD — X Window Dump", "xwd", true);
+
+            // Appended rather than inserted: existing stored format indexes remain stable.
+            V("mxf","MXF OP1a — Sony XDCAM HD422 (MPEG-2 4:2:2, 50 Mb/s, 1080)","xdcamhd422","pcm24","-ar 48000");
+            V("mxf","MXF OP1a — Avid DNxHR HQX (10-bit)","dnxhr_hqx","pcm24","-ar 48000");
+            V("mxf","MXF OP-Atom — Avid DNxHR HQ (video only, for Avid)","dnxhr","none","-f mxf_opatom");
+            All[All.Count-1].Muxer="mxf_opatom";
+            A("mlp","MLP — Meridian Lossless Packing (raw .mlp)","mlp");
+            A("mka","MKA — MLP in Matroska (tags + cover)","mlp");
         }
 
         static void V(string ext, string label, string v, string a, string extra) { All.Add(new OutFormat(MediaKind.Video, ext, label, v, a, extra, false)); }
@@ -262,6 +272,10 @@ namespace FFmpegForge
                 case "vp9": return "libvpx-vp9";
                 case "theora": return "libtheora";
                 case "h264": return "libx264";
+                case "h265bd10": return "libx265";
+                case "xdcamhd422": return "mpeg2video";
+                case "dnxhr": case "dnxhr_hqx": return "dnxhd";
+                case "mlp": return "mlp";
                 case "prores": case "prores_proxy": case "prores_lt": case "prores_std": case "prores_4444": case "prores_4444xq": return "prores_ks";
                 default: return null;
             }

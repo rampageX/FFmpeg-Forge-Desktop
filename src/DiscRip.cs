@@ -270,22 +270,40 @@ namespace FFmpegForge
                 if (leaf.Equals("VIDEO_TS", StringComparison.OrdinalIgnoreCase) || leaf.Equals("BDMV", StringComparison.OrdinalIgnoreCase))
                     root = Path.GetDirectoryName(path.TrimEnd('\\', '/'));
                 s.Path = root;
-                if (Directory.Exists(Path.Combine(root, "BDMV")) && Directory.Exists(Path.Combine(root, "BDMV", "PLAYLIST"))) s.IsBluray = true;
-                else if (Directory.Exists(Path.Combine(root, "VIDEO_TS"))) s.IsDvd = true;
+                if (Dir(root, "BDMV") != null && Dir(Dir(root, "BDMV"), "PLAYLIST") != null) s.IsBluray = true;
+                else if (Dir(root, "VIDEO_TS") != null) s.IsDvd = true;
                 else { error = "No DVD-Video (VIDEO_TS) or Blu-ray (BDMV) structure found in " + root + "."; return null; }
                 s.Label = VolumeLabel(root);
                 if (s.IsBluray)
                 {
-                    if (Directory.Exists(Path.Combine(root, "AACS")) || Directory.Exists(Path.Combine(root, "BDSVM")) || Directory.Exists(Path.Combine(root, "BDMV", "BDSVM")))
+                    if (Dir(root, "AACS") != null || Dir(root, "BDSVM") != null || Dir(Dir(root, "BDMV"), "BDSVM") != null)
                     {
                         s.Protected = true;
-                        s.ProtectionNote = "This Blu-ray is copy-protected (AACS" + (Directory.Exists(Path.Combine(root, "BDSVM")) ? " / BD+" : "") + "). " +
+                        s.ProtectionNote = "This Blu-ray is copy-protected (AACS" + (Dir(root, "BDSVM") != null ? " / BD+" : "") + "). " +
                                            "FFmpeg Forge only rips discs without copy protection (your own videos, home-made or unprotected discs).";
                     }
                 }
                 return s;
             }
             catch (Exception ex) { error = ex.Message; return null; }
+        }
+
+        // Upstream 4.1 case-insensitive disc tree lookup; preserve the Lite RIP window.
+        public static string Dir(string parent,string name)
+        {
+            if(parent==null)return null;
+            try{
+                string p=Path.Combine(parent,name);
+                if(Directory.Exists(p))return p;
+                return Directory.GetDirectories(parent).FirstOrDefault(d=>String.Equals(Path.GetFileName(d),name,StringComparison.OrdinalIgnoreCase));
+            }catch{return null;}
+        }
+        public static string ClipPath(DiscSource s,string clip)
+        {
+            string st=Dir(Dir(s.Path,"BDMV"),"STREAM")??Path.Combine(s.Path,"BDMV","STREAM");
+            string p=Path.Combine(st,clip+".m2ts");
+            if(!File.Exists(p)&&Directory.Exists(st))p=Directory.EnumerateFiles(st).FirstOrDefault(f=>String.Equals(Path.GetFileName(f),clip+".m2ts",StringComparison.OrdinalIgnoreCase))??p;
+            return p;
         }
 
         static string VolumeLabel(string root)
@@ -356,7 +374,7 @@ namespace FFmpegForge
             if (s.IsDvd) return "-f dvdvideo -title " + t.Number + " -i \"" + s.FfPath + "\"";
             if (t.Direct)
             {
-                var files = t.Clips.Select(c => Path.Combine(s.Path, "BDMV", "STREAM", c + ".m2ts")).ToList();
+                var files = t.Clips.Select(c => ClipPath(s,c)).ToList();
                 return "-analyzeduration 30M -probesize 60M -i \"" + (files.Count == 1 ? files[0] : "concat:" + string.Join("|", files.ToArray())) + "\"";
             }
             return "-analyzeduration 30M -probesize 60M" + (t.Number >= 0 ? " -playlist " + t.Number : "") + " -i \"bluray:" + s.FfPath + "\"";
@@ -438,7 +456,9 @@ namespace FFmpegForge
         {
             try
             {
-                string ifo = Path.Combine(root, "VIDEO_TS", "VIDEO_TS.IFO");
+                string vts=Dir(root,"VIDEO_TS"); if(vts==null)return -1;
+                string ifo=Path.Combine(vts,"VIDEO_TS.IFO");
+                if(!File.Exists(ifo))ifo=Directory.EnumerateFiles(vts).FirstOrDefault(f=>String.Equals(Path.GetFileName(f),"VIDEO_TS.IFO",StringComparison.OrdinalIgnoreCase))??ifo;
                 if (!File.Exists(ifo)) return -1;
                 var b = File.ReadAllBytes(ifo);
                 if (b.Length < 0xC8 || Encoding.ASCII.GetString(b, 0, 12) != "DVDVIDEO-VMG") return -1;
@@ -473,9 +493,9 @@ namespace FFmpegForge
         {
             error = null;
             if (s.Protected) return;
-            string pl = Path.Combine(s.Path, "BDMV", "PLAYLIST");
+            string pl = Dir(Dir(s.Path,"BDMV"),"PLAYLIST")??Path.Combine(s.Path,"BDMV","PLAYLIST");
             var found = new List<Tuple<int, MplsInfo>>();
-            foreach (var f in Directory.GetFiles(pl, "*.mpls").OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            foreach (var f in Directory.GetFiles(pl).Where(x=>x.EndsWith(".mpls",StringComparison.OrdinalIgnoreCase)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
                 int num;
                 if (!int.TryParse(Path.GetFileNameWithoutExtension(f), out num)) continue;
@@ -505,7 +525,7 @@ namespace FFmpegForge
                 status("Reading Blu-ray playlist " + x.Item1.ToString("00000") + " (" + i + " / " + Math.Min(40, keep.Count) + ")…");
                 var t = new DiscTitle { Number = x.Item1, Duration = x.Item2.Duration, ChapterTimes = x.Item2.Chapters, Chapters = x.Item2.Chapters.Count, MultiAngle = x.Item2.MultiAngle };
                 t.Clips = x.Item2.Clips;
-                bool clipsOk = t.Clips.All(c => File.Exists(Path.Combine(s.Path, "BDMV", "STREAM", c + ".m2ts")));
+                bool clipsOk = t.Clips.All(c => File.Exists(ClipPath(s,c)));
                 t.Direct = !s.HasLongPlaylist && clipsOk;
                 if (!s.HasLongPlaylist && !clipsOk) { t.Error = "clips not found"; s.Titles.Add(t); continue; }
                 string o = Capture(FFprobePath, "-v error " + InputArgs(s, t) + " " + ProbeEntries, 90000, cancelled);

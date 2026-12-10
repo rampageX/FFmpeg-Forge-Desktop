@@ -8,7 +8,7 @@ Completed: P01–P11. Remaining: P12–P14 (3 groups). Groups include review ite
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats and local UI deltas; reuse the shared GpuEncoders selector already ported in P11; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
+| P12 | Partial | [Pinned inherited/main GUI audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48486924219). First port: disc case handling, Ctrl+F search, queue ordering/report, mastering HEVC/MLP/MXF formats (CI pending). Remaining named deltas: per-file settings, metadata/timecode/subtitle burn, MKA cover/APE local encoder, live scopes/FPS, local GUI entry points; compare existing equivalents before port. Preserve Lite layout, existing installers and AI files. |
 | P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
 | P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance, including physical GPU, large-resolution/32K output and Explorer appearance. No main merge or release without approval. |
 

@@ -349,8 +349,8 @@ namespace FFmpegForge
                     try { ready = d.IsReady; if (ready) label = d.VolumeLabel; } catch { }
                     if (ready)
                     {
-                        if (Directory.Exists(Path.Combine(d.RootDirectory.FullName, "BDMV"))) kind = "Blu-ray";
-                        else if (Directory.Exists(Path.Combine(d.RootDirectory.FullName, "VIDEO_TS"))) kind = "DVD";
+                        if (DiscScanner.Dir(d.RootDirectory.FullName,"BDMV")!=null) kind = "Blu-ray";
+                        else if (DiscScanner.Dir(d.RootDirectory.FullName,"VIDEO_TS")!=null) kind = "DVD";
                         else kind = "no DVD / Blu-ray video";
                     }
                     cbSource.Items.Add(new SrcItem { Path = d.RootDirectory.FullName, Text = d.Name + "   " + (ready ? kind + (string.IsNullOrEmpty(label) ? "" : "  —  " + label) : "(empty drive)") });

@@ -221,6 +221,9 @@ namespace FFmpegForge
                 bool special = vkey == "gif" || vkey == "apng" || vkey == "webpanim";
                 if (!special && s.VCodec != "auto") vkey = s.VCodec;
                 bool copyV = vkey == "copy";
+                if(fmt.VCodec=="xdcamhd422"&&vkey!="xdcamhd422"){error="XDCAM HD422 requires its designated MPEG-2 encoder.";return null;}
+                if(fmt.VCodec=="xdcamhd422"&&(s.SdrHdr>0||s.RtxHdr||s.SmartDedup||s.Fps>0&&Math.Abs(s.Fps-25)>0.0001)){error="XDCAM HD422 preset requires SDR 25 fps output.";return null;}
+                if(fmt.Muxer=="mxf_opatom"&&(vkey!="dnxhr"||s.KeepSubs||s.ACodec!="auto"&&s.ACodec!="none")){error="MXF OP-Atom preset requires DNxHR HQ video only.";return null;}
 
                 double fps = s.Fps;
                 bool fromStill = src == MediaKind.Image;
@@ -656,7 +659,7 @@ namespace FFmpegForge
         public static bool HiResPcm(string akey)
         {
             if (akey == null) return false;
-            return akey.StartsWith("pcm") || akey.StartsWith("codec:pcm") || akey == "flac" || akey == "alac" || akey == "wavpack" || akey == "tta" || akey.StartsWith("dsf") || akey.StartsWith("dff");
+            return akey.StartsWith("pcm") || akey.StartsWith("codec:pcm") || akey == "flac" || akey == "alac" || akey == "wavpack" || akey == "tta" || akey == "mlp" || akey.StartsWith("dsf") || akey.StartsWith("dff");
         }
 
         public static string AudioFormatArgs(ConvSettings s, bool reencode)
@@ -685,6 +688,8 @@ namespace FFmpegForge
             {
                 case "h264":
                     return "-c:v libx264 -preset " + X264Presets[p] + " " + (brArg ?? "-crf " + new[] { 17, 20, 23, 26, 30 }[q]) + " -pix_fmt yuv420p";
+                case "h265bd10":
+                    return "-c:v libx265 -preset "+X264Presets[p]+" "+(brArg??"-crf "+new[]{17,19,22,25,28}[q])+" -profile:v main10 -pix_fmt yuv420p10le -x265-params aq-mode=3:psy-rd=2.0:psy-rdoq=1.0:deblock=-1,-1"+(apple?" -tag:v hvc1":"");
                 case "h265":
                     return "-c:v libx265 -preset " + X264Presets[p] + " " + (brArg ?? "-crf " + new[] { 19, 22, 26, 29, 33 }[q]) + " -pix_fmt yuv420p" + (apple ? " -tag:v hvc1" : "");
                 case "av1":
@@ -717,6 +722,8 @@ namespace FFmpegForge
                     return "-c:v dnxhd -profile:v dnxhr_sq -pix_fmt yuv422p";
                 case "dnxhr":
                     return "-c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p";
+                case "xdcamhd422":
+                    return "-c:v mpeg2video -pix_fmt yuv422p -b:v 50000k -minrate 50000k -maxrate 50000k -bufsize 17825792 -rc_init_occupancy 17825792 -g 12 -bf 2 -sc_threshold 1000000000 -intra_vlc 1 -non_linear_quant 1 -dc 10 -qmin 1 -qmax 12 -lmin QP2LAMBDA";
                 case "dnxhr_hqx":
                     return "-c:v dnxhd -profile:v dnxhr_hqx -pix_fmt yuv422p10le";
                 case "dnxhr_444":
@@ -772,6 +779,7 @@ namespace FFmpegForge
                 case "wmav2": return "-c:a wmav2 -b:a " + (k > 0 ? Math.Min(k, 320) : 192) + "k";
                 case "mp2": return "-c:a mp2 -b:a " + (k > 0 ? Math.Min(k, 384) : 256) + "k";
                 case "dts": return "-c:a dca -strict -2 -ar 48000";
+                case "mlp": return "-c:a mlp -strict -2";
                 case "amr": return "-c:a libopencore_amrnb -ar 8000 -ac 1 -b:a 12.2k";
                 case "wavpack": return "-c:a wavpack";
                 case "tta": return "-c:a tta";
@@ -1117,6 +1125,7 @@ namespace FFmpegForge
                 case "amv": return new[] { "scale=trunc(iw/16)*16:trunc(ih/16)*16", "-r 25", null };
                 case "xface": return new[] { "scale=48:48", "", null };
                 case "vbn": return new[] { "scale=trunc(iw/4)*4:trunc(ih/4)*4", "", null };
+                case "xdcamhd422": return new[] { Pad(1920,1080), "", null };
                 case "pgmyuv": return new[] { "scale=trunc(iw/2)*2:trunc(ih/2)*2", "", null };
                 case "dnxhd": return new[] { "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-profile:v dnxhr_hq -pix_fmt yuv422p", null };
                 case "cinepak": return new[] { "scale=trunc(iw/4)*4:trunc(ih/4)*4", "", null };
@@ -1454,7 +1463,7 @@ namespace FFmpegForge
             {
                 case "mp3": case "mp2": case "wmav2": return 2;
                 case "amr": return 1;
-                case "ac3": case "eac3": case "dts": return 6;
+                case "ac3": case "eac3": case "dts": case "mlp": return 6;
                 case "aac": case "flac": case "alac": return 8;
                 case "opus": return 255;      // mapping family 255 above 8 channels
                 default: return 0;            // PCM, Vorbis, WavPack, TTA, other encoders: no check
