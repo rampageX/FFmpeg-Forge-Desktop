@@ -49,7 +49,7 @@ namespace FFmpegForge
                         if(source)Need(line.IndexOf("Dolby Vision",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("DOVI",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("HDR10+",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("Mastering display",StringComparison.OrdinalIgnoreCase)<0&&line.IndexOf("Content light level",StringComparison.OrdinalIgnoreCase)<0,"HDR metadata is not supported on this SDR sequence route.");
                         if(!line.StartsWith("frame|",StringComparison.Ordinal))continue;
                         var f=Fields(line);
-                        Need(Get(f,"width")==w.ToString(Fx.IC)&&Get(f,"height")==h.ToString(Fx.IC)&&Get(f,"pix_fmt")==pix&&Get(f,"interlaced_frame")=="0","Frame geometry, pixel format or field order changed.");
+                        Need(Get(f,"width")==w.ToString(Fx.IC)&&Get(f,"height")==h.ToString(Fx.IC)&&pix.Split('|').Contains(Get(f,"pix_fmt"))&&Get(f,"interlaced_frame")=="0","Frame geometry, pixel format or field order changed: "+line+" (expected "+pix+").");
                         if(source)Need(Compatible(Get(f,"color_range"),"tv")&&Compatible(Get(f,"color_space"),"bt709")&&Compatible(Get(f,"color_primaries"),"bt709")&&Compatible(Get(f,"color_transfer"),"bt709"),"Source frame colour tags conflict with Rec.709.");
                         string t=Get(f,"best_effort_timestamp_time");decimal seconds;
                         Need(decimal.TryParse(t,NumberStyles.Float,Fx.IC,out seconds)&&(count==0||seconds>prev),"Frame timestamps missing or not increasing.");
@@ -114,7 +114,7 @@ namespace FFmpegForge
                     Need(File.Exists(p)&&new FileInfo(p).Length>0,"Missing or empty sequence frame: "+p);
                 }
                 c.Log("Decoding the complete exported sequence for verification…");
-                var verified=Scan("-f image2 -framerate 25 -start_number "+first+" -i "+Fx.Q(pattern),w,h,outPix,false,c.Cancel);
+                var verified=Scan("-f image2 -framerate 25 -start_number "+first+" -i "+Fx.Q(pattern),w,h,kind==2?"gbrpf16le|gbrpf32le":outPix,false,c.Cancel);
                 Need(verified.Count==timestamps.Count,"Decoded output frame count mismatch.");
                 var frames=new List<object>();
                 for(int i=0;i<timestamps.Count;i++)frames.Add(new Dictionary<string,object>{{"frame",i+first},{"file","frame_"+(i+first).ToString("D6",Fx.IC)+ext},{"source_pts_seconds",timestamps[i]}});
