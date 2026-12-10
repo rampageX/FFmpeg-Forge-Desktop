@@ -1,14 +1,14 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P13 implementation closed at `1f5e467897f0`; [final QTGMC CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48503202897), preceding 10 main regression workflows and field-order CI green. Next: P14.
+Branch: `test/upstream-4.1-lite`. Last verified: P14 candidate `9e467629574a`; [consolidated Windows CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48508188726) 8/8 success. [Portable candidate artifact](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48508188726/artifacts/16384397541). Next: owner acceptance only.
 
-Completed: P01–P13 implementation. Remaining: P14 concentrated acceptance.
+Completed: P01–P13 implementation and P14 automated regression/packaging. Remaining: P14 owner acceptance.
 
 ## Remaining checklist
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance, including physical GPU (Pipeline Vulkan/AutoPilot FSR), large-resolution/32K output, Explorer appearance and review of documented route restrictions (external OCIO self-contained preview/LUT export only; arbitrary configs and resource-linked configs are not enabled in production; multi-pass film restoration main GUI only). No main merge or release without approval. |
+| P14 | Owner acceptance pending | Candidate packaging and automated regression passed; manually verify physical GPU (Pipeline Vulkan/AutoPilot FSR), large-resolution/32K output, Explorer appearance and review of documented route restrictions (external OCIO self-contained preview/LUT export only; arbitrary configs and resource-linked configs are not enabled in production; multi-pass film restoration main GUI only). No main merge or release without approval. |
 
 ## Working rules
 
