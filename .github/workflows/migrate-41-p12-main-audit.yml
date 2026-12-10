@@ -34,7 +34,7 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Read only outstanding P12 source bodies
+      - name: Read final named GUI source excerpts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -42,21 +42,20 @@ jobs:
           if(!$src){throw 'MainForm.cs missing'}
           $up=$src.DirectoryName
           $patterns=@{
-            'MainForm.cs'='cbBurn|cbTc|txtMeta|MetaArgs|BurnSubs|ApeEngine|HasCover|Timecode|BurnSubsFile|timecode|\\.Fps\\s*=|LastFps'
-            'Engine.cs'='BurnSubs|Timecode|HasCover|cover\\.jpg|CoverArt|LastFps|ApeEngine|fps='
-            'Formats.cs'='ApeEngine|\\bape\\b|MLP in Matroska'
-            'AudioTracks.cs'='Cover|Timecode'
+            'MainForm.cs'='PreviewSnapshot|OpenNodes\(|TargetText\(|TestSettings|TestFrame|TestCurrent|AboutForm|AddFilesDialog\(int'
+            'Preview.cs'='PreviewSnapshot|void Make\('
+            'NodeEditor.cs'='public (class|.*\()|node view|filter graph'
+            'AboutForm.cs'='public AboutForm|Licence files|Security & provenance|NoticesText'
+            'AppInfo.cs'='NoticesText|License|Copyright|Version'
           }
           foreach($f in ($patterns.Keys | Sort-Object)){
             $lines=@(Get-Content "$up/$f")
             $selected=[System.Collections.Generic.SortedSet[int]]::new()
             for($i=0;$i -lt $lines.Count;$i++){
               if($lines[$i] -match $patterns[$f]){
-                for($k=[Math]::Max(0,$i-14);$k -le [Math]::Min($lines.Count-1,$i+14);$k++){[void]$selected.Add($k)}
+                for($k=[Math]::Max(0,$i-8);$k -le [Math]::Min($lines.Count-1,$i+35);$k++){[void]$selected.Add($k)}
               }
             }
-            foreach($k in $selected){Write-Output ("P12_REMAIN {0}:{1}: {2}" -f $f,($k+1),$lines[$k])}
+            foreach($k in $selected){Write-Output ("P12_GUI {0}:{1}: {2}" -f $f,($k+1),$lines[$k])}
           }
-          $lines=@(Get-Content "$up/Ape.cs")
-          for($i=0;$i -lt $lines.Count;$i++){Write-Output ("P12_REMAIN Ape.cs:{0}: {1}" -f ($i+1),$lines[$i])}
           $global:LASTEXITCODE=0
