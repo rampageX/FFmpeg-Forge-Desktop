@@ -42,6 +42,8 @@ Status: V = implemented and fixture-verified for the documented route; P = imple
 
 ## Actionable next work (not a claim of exhaustive parity)
 
+Current audit: [73-file coverage reconciliation](UPSTREAM-4.1-COVERAGE.md). Preliminary mapping complete; exhaustive behavior comparison remains open. G1/G2 are main per-file crop/dedup omissions, G3 is optional post-encode quality metrics (owner decision, default off), G4/G5 require further source comparison. Do not start implementation until review gate is satisfied.
+
 1. Reconcile the pinned upstream 73-file audit, particularly actual local GUI entry points, against current source and this inventory. Prior audit: [48313657778](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48313657778), job 148337165088. For each uncovered item record exact upstream file/entry, existing Lite equivalent or missing behavior, target route and test. Do not open a new batch just to expand a fixture restriction without a documented upstream requirement.
 2. Candidate batch 120: main filter-list black-bar crop integration. Confirm upstream requires it and verify existing Lite crop UI before implementing. Batch 113 duplicate-frame and batch 49 mask integration are similarly candidates, not blanket authorization to rewrite existing functionality.
 3. Resolve verified missing features within owner scope; retain explicit failure for unqualified paths. Separate actual parity gaps from optional improvements and owner-only acceptance.
@@ -52,7 +54,7 @@ Status: V = implemented and fixture-verified for the documented route; P = imple
 - On every resumed chat, read this control sheet, DEVELOPMENT.md and live branch HEAD. Inspect only relevant archived batch rows and source files; never load the full history by default.
 - One active task per feature; check latest implementation and CI before edits. Record exact gap, implementation commit, CI run and resulting status. Update this sheet in the same work cycle as the evidence; never count documentation changes as implementation batches.
 - A failed or queued CI run is not a completed batch. Do not repeat a completed route; only extend it against a named upstream requirement or reproduce a real defect.
-- Stop on context pressure with a compact handoff: branch, live HEAD, last verified batch, active commit/CI, next exact gap and blockers. Do not paste the full ledger into chat.
+- Stop on context pressure with a compact handoff: branch, live HEAD, last verified batch, active commit/CI, next exact gap and blockers. Do not paste the full ledger into chat. Proactively warn the owner when context pressure, duplicated work, scope growth, missing evidence or repeated CI failures compromise confidence; stop batch advancement rather than interpreting continued user approval as evidence of success.
 - Automated jobs may monitor CI and report changes only; do not let scheduled tasks implement features, mutate the branch, or repeatedly replay a work queue. Owner requested no per-batch confirmation; normal development remains interactive.
 - Keep evidence and owner acceptance distinct. Current reconciliation is document-only; no new runtime functionality or CI claim.
 
