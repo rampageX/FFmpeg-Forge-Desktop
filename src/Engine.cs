@@ -17,6 +17,7 @@ namespace FFmpegForge
         public long Size;
         public string Status = "Queued";
         public double Progress;      // 0..1
+        public double EncodingFps;   // FFmpeg progress fps for the current conversion
         public string Output;
         public string Error;
         public string Quality;
@@ -1041,6 +1042,11 @@ namespace FFmpegForge
 
         public static int Run(string exe, string args, double expected, Action<double> onProgress, Action<string> onLog, Func<bool> cancelled, out string lastErrors)
         {
+            return Run(exe, args, expected, onProgress, onLog, cancelled, out lastErrors, null);
+        }
+
+        public static int Run(string exe, string args, double expected, Action<double> onProgress, Action<string> onLog, Func<bool> cancelled, out string lastErrors, Action<double> onFps)
+        {
             var errs = new List<string>();
             var psi = new ProcessStartInfo(exe, args)
             {
@@ -1054,6 +1060,11 @@ namespace FFmpegForge
                 {
                     if (e.Data == null) return;
                     string l = e.Data;
+                    if (onFps != null && l.StartsWith("fps=", StringComparison.Ordinal))
+                    {
+                        double fps;
+                        onFps(double.TryParse(l.Substring(4), NumberStyles.Float, CultureInfo.InvariantCulture, out fps) && fps > 0 && !double.IsInfinity(fps) ? fps : 0);
+                    }
                     if (expected > 0 && (l.StartsWith("out_time_us=") || l.StartsWith("out_time_ms=")))
                     {
                         long us;

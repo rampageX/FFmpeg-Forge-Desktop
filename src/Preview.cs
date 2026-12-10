@@ -151,7 +151,9 @@ namespace FFmpegForge
         readonly FilmStripView view;
         readonly PreviewHeader header;
         readonly Label info;
-        readonly FlatBtn modeBtn, pauseBtn, prevBtn, nextBtn;
+        readonly FlatBtn modeBtn, pauseBtn, prevBtn, nextBtn, scopeBtn;
+        readonly Panel scopeHost;
+        readonly GradeScope scope;
         readonly Timer timer;
         DateTime tBefore, tAfter;
         string folderIn, folderOut, staticBefore;
@@ -197,13 +199,31 @@ namespace FFmpegForge
             prevBtn.Click += (s, e) => Step(-1);
             nextBtn = new FlatBtn("▶") { Dock = DockStyle.Right, Width = Theme.S(48) };
             nextBtn.Click += (s, e) => Step(1);
+            scope = new GradeScope { Dock = DockStyle.Fill };
+            scopeHost = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(210), BackColor = Theme.Bg, Visible = false };
+            var scopeBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(32), BackColor = Theme.Side, WrapContents = false };
+            var kinds = new[] { 0, 2, 3, 4 };
+            var labels = new[] { "Waveform (%)", "RGB parade", "Vectorscope", "Histogram" };
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                int kind = kinds[i];
+                var b = new FlatBtn(labels[i]) { Width = Theme.S(112), Height = Theme.S(28) };
+                b.Click += (s,e) => { scope.Kind = kind; scope.Invalidate(); };
+                scopeBar.Controls.Add(b);
+            }
+            scopeBar.Controls.Add(new Label { Text = "Display RGB (preview)", AutoSize = true, ForeColor = Theme.Muted });
+            scopeHost.Controls.Add(scope); scopeHost.Controls.Add(scopeBar);
+            scopeBtn = new FlatBtn("Scopes") { Dock = DockStyle.Right, Width = Theme.S(86) };
+            scopeBtn.Click += (s,e) => { scopeHost.Visible = !scopeHost.Visible; scopeBtn.Toggled = scopeHost.Visible; if (scopeHost.Visible) { if (Height < Theme.S(760)) Height = Theme.S(820); UpdateScopes(); } };
             bar.Controls.Add(info);
+            bar.Controls.Add(scopeBtn);
             bar.Controls.Add(modeBtn);
             bar.Controls.Add(pauseBtn);
             bar.Controls.Add(nextBtn);
             bar.Controls.Add(prevBtn);
             UpdateReviewButtons();
             Controls.Add(view);
+            Controls.Add(scopeHost);
             Controls.Add(bar);
             Controls.Add(header);
 
@@ -247,6 +267,7 @@ namespace FFmpegForge
             header.Title = title ?? "";
             latestBefore = staticBefore != null ? LoadImg(staticBefore) : null;
             if (latestBefore != null) view.SetImages(CopyPicture(latestBefore), null, false);
+            UpdateScopes();
             UpdateReviewButtons();
             UpdateInfo(); UpdateHeader();
         }
@@ -318,6 +339,30 @@ namespace FFmpegForge
             var pair = pairs[index];
             view.FrameCount = animate ? pair.Number - 1 : pair.Number;
             view.SetImages(CopyPicture(pair.Before), CopyPicture(pair.After), animate);
+            UpdateScopes();
+        }
+
+        void UpdateScopes()
+        {
+            if (!scopeHost.Visible) return;
+            var source = view.CurrentAfter ?? view.CurrentBefore;
+            scope.Data = null;
+            if (source != null)
+            {
+                double k = Math.Min(1.0, Math.Min(320.0 / source.Width, 180.0 / source.Height));
+                int w = Math.Max(1, (int)Math.Round(source.Width * k)), h = Math.Max(1, (int)Math.Round(source.Height * k));
+                using (var img = new Bitmap(source, w, h))
+                {
+                    var data = new ushort[w * h * 3];
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+                    {
+                        Color c = img.GetPixel(x, y); int i = (y * w + x) * 3;
+                        data[i] = (ushort)(c.R * 257); data[i+1] = (ushort)(c.G * 257); data[i+2] = (ushort)(c.B * 257);
+                    }
+                    scope.W = w; scope.H = h; scope.Transfer = "sdr"; scope.Data = data;
+                }
+            }
+            scope.Invalidate();
         }
 
         void AcceptFrame(Image final)
@@ -434,7 +479,10 @@ namespace FFmpegForge
                     latestBefore = before;
                     before = null;
                     if (after == null && view.CurrentAfter == null)
+                    {
                         view.SetImages(CopyPicture(latestBefore), null, false);
+                        UpdateScopes();
+                    }
                 }
                 if (after != null) AcceptFrame(after);
             }

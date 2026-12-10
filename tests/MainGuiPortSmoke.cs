@@ -51,6 +51,22 @@ class MainGuiPortSmoke {
             var list=(ListBox)typeof(LocalSettingsSearch).GetField("results",flags).GetValue(d);
             Check(list.Items.Count==1&&((LocalSettingsSearch.Hit)list.Items[0]).Filter=="loudnorm","Search selection");d.Close();
         }
+        double rate=0; string fpsError;
+        int rc=Runner.Run(Runner.FFmpeg,"-hide_banner -nostdin -loglevel error -progress pipe:1 -nostats -re -f lavfi -i testsrc2=size=160x90:rate=25:duration=1.2 -f null -",1.2,x=>{},x=>{},()=>false,out fpsError,x=>{if(x>0)rate=x;});
+        Check(rc==0&&rate>0,"Actual FFmpeg encoding FPS: "+fpsError);
+        string still=Path.Combine(root,"scope.png");
+        using(var img=new System.Drawing.Bitmap(32,24)){img.SetPixel(0,0,System.Drawing.Color.Red);img.Save(still,System.Drawing.Imaging.ImageFormat.Png);}
+        using(var preview=new PreviewWindow()){
+            preview.Show();Application.DoEvents();
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var host=(Panel)typeof(PreviewWindow).GetField("scopeHost",flags).GetValue(preview);
+            host.Visible=true;preview.NewJob("Scopes",still,null,null);Application.DoEvents();
+            var sc=typeof(PreviewWindow).GetField("scope",flags).GetValue(preview);
+            var data=(ushort[])sc.GetType().GetField("Data").GetValue(sc);
+            Check(data!=null&&data.Length==32*24*3&&data[0]==65535,"Preview scopes use current image");
+            preview.NewJob("Reset",null,null,null);Check(sc.GetType().GetField("Data").GetValue(sc)==null,"Scope reset");preview.Close();
+        }
+        Console.WriteLine("PASS: actual encoding FPS and preview scope binding");
         Console.WriteLine("PASS: actual main XDCAM HD422, MXF HQX/OP-Atom, mastering HEVC, raw/MKA MLP decoded PCM, disc tree and settings search");
     }
 }

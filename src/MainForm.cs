@@ -207,6 +207,7 @@ namespace FFmpegForge
             list.Columns.Add("Duration", Theme.S(80));
             list.Columns.Add("Size", Theme.S(80));
             list.Columns.Add("Status", Theme.S(170));
+            list.Columns.Add("FPS", Theme.S(56));
             list.DrawColumnHeader += List_DrawColumnHeader;
             list.DrawItem += (s, e) => { };
             list.DrawSubItem += List_DrawSubItem;
@@ -1355,7 +1356,7 @@ namespace FFmpegForge
         {
             if (list.Columns.Count < 6) return;
             int others = 0;
-            for (int i = 1; i < 6; i++) others += list.Columns[i].Width;
+            for (int i = 1; i < list.Columns.Count; i++) others += list.Columns[i].Width;
             int w = list.ClientSize.Width - others - 2;
             if (w > Theme.S(160)) list.Columns[0].Width = w;
         }
@@ -2109,7 +2110,7 @@ namespace FFmpegForge
                 if (!existing.Add(f)) continue;
                 var job = new Job { Path = f, Kind = Formats.KindFromExt(f) };
                 try { job.Size = new FileInfo(f).Length; } catch { }
-                var it = new ListViewItem(new[] { Path.GetFileName(f), Formats.KindName(job.Kind), "analyzing…", "", FmtSize(job.Size), job.Status }) { Tag = job, ToolTipText = f };
+                var it = new ListViewItem(new[] { Path.GetFileName(f), Formats.KindName(job.Kind), "analyzing…", "", FmtSize(job.Size), job.Status, "" }) { Tag = job, ToolTipText = f };
                 list.Items.Add(it);
                 newJobs.Add(job);
             }
@@ -2153,6 +2154,8 @@ namespace FFmpegForge
                     }
                 }
                 it.SubItems[5].Text = st;
+                while (it.SubItems.Count < 7) it.SubItems.Add("");
+                it.SubItems[6].Text = j.Status == StConverting && j.EncodingFps > 0 ? j.EncodingFps.ToString(j.EncodingFps < 10 ? "0.0" : "0", CultureInfo.InvariantCulture) : "";
                 list.Invalidate(it.Bounds);
                 break;
             }
@@ -2468,7 +2471,7 @@ namespace FFmpegForge
 
             var jobs = new List<Job>();
             var targets = list.SelectedItems.Count > 1 ? list.SelectedItems.Cast<ListViewItem>() : list.Items.Cast<ListViewItem>();
-            foreach (var it in targets) { var j = (Job)it.Tag; j.Status = StQueued; j.Progress = 0; j.Error = null; jobs.Add(j); }
+            foreach (var it in targets) { var j = (Job)it.Tag; j.Status = StQueued; j.Progress = 0; j.EncodingFps = 0; j.Error = null; jobs.Add(j); }
             list.Invalidate();
             SaveSessionQueue();
             foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null))Log("AutoPilot per-file override: "+Path.GetFileName(j.Path)+" — "+j.AutoPilotRepair.Summary,Theme.Accent1);
@@ -2966,12 +2969,14 @@ namespace FFmpegForge
                             UI(() => { overall.Value = ov; RefreshRow(job); });
                         };
                         Action<string> logLine = line => { if (line.Contains("Guessed Channel Layout") || line.Contains("before.jpg") || line.Contains("after.jpg") || (withPv && (line.Contains("deprecated pixel format") || line.Contains("Last message repeated")))) return; UI(() => Log("   " + line, Color.FromArgb(200, 170, 110))); };
-                        code = Runner.Run(exe, runArgs, expected, prog, logLine, () => cancelRequested, out lastErr);
+                        Action<double> reportFps = fps => job.EncodingFps = fps;
+                        code = Runner.Run(exe, runArgs, expected, prog, logLine, () => cancelRequested, out lastErr, reportFps);
                         if (code != 0 && code != -1 && withPv && !cancelRequested)
                         {
                             // never let the preview break an export: run again without it
                             UI(() => Log("   (preview unavailable for this file — converting without it)", Theme.Muted));
-                            code = Runner.Run(exe, args, expected, prog, logLine, () => cancelRequested, out lastErr);
+                            job.EncodingFps = 0;
+                            code = Runner.Run(exe, args, expected, prog, logLine, () => cancelRequested, out lastErr, reportFps);
                         }
                     }
                 }
