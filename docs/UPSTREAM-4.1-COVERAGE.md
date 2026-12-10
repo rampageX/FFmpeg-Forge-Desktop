@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — source coverage reconciliation
 
-2026-12-10. Reviewed HEAD 44e267af2a8f05d947540d86d8376f38a0c68480. Runtime unchanged since batch 119. Functional development remains frozen.
+2026-12-10. Historical baseline audit: 44e267af2a8f05d947540d86d8376f38a0c68480. P01–P06 closure status reconciled at ee26713b699e85e9d2c4dce6a889c0e616dd2dd0; only the active MIGRATION checklist controls remaining work.
 
 Evidence: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48313657778/job/148337165088) verified all 73 C# hashes. Retrieved log contains 73 MODULE, 895 ENTRY, 980 SOURCE and 619 INTEGRATION lines. Compared current Git tree, archived CI records and targeted current source. This is a 73/73 file inventory and preliminary mapping, not exhaustive method-by-method parity. No functional completion percentage is justified.
 
@@ -8,9 +8,9 @@ Evidence: [pinned source audit](https://github.com/rampageX/FFmpeg-Forge-Desktop
 
 | ID | Upstream evidence | Current status / requirement |
 |---|---|---|
-| G1 | MainFormTools.cs:97–144, Smart Crop checkbox and per-file worker filter | MainForm/Engine lack SmartCrop hook; Toolbox/Pipeline already verified (119). Reuse CropTools for main per-file integration. |
-| G2 | MainFormTools.cs:104,121,145–153, Smart Dedup checkbox and mpdecimate/VFR worker | MainForm/Engine lack SmartDedup hook; standalone tool verified (113). Main per-file VFR dedup and sound sync missing. |
-| G3 | QualityCheck.cs:48–50,55,68,117, output/reference VMAF, PSNR, SSIM | No metric hook found in targeted current MainForm/Engine/ToolkitQc source. Existing technical QC is distinct. Owner 2026-12-10: post-encode quality check must be optional. Default OFF (conservative design choice); no extra decode/metric pass when OFF. When ON report supported comparable metrics, explicit unavailable/incompatible routes, no silent re-encode or removal of successful output. |
+| G1 | MainFormTools.cs:97–144, Smart Crop checkbox and per-file worker filter | MainForm/Engine lack SmartCrop hook; Toolbox/Pipeline already verified (119). Reuse CropTools for main per-file integration. | P02 closed: per-source Smart Crop integrated, reusing existing detector. |
+| G2 | MainFormTools.cs:104,121,145–153, Smart Dedup checkbox and mpdecimate/VFR worker | MainForm/Engine lack SmartDedup hook; standalone tool verified (113). Main per-file VFR dedup and sound sync missing. | P02 closed: per-source VFR Smart Dedup retains original timestamps and audio sync. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48462267303). |
+| G3 | QualityCheck.cs:48–50,55,68,117, output/reference VMAF, PSNR, SSIM | No metric hook found in targeted current MainForm/Engine/ToolkitQc source. Existing technical QC is distinct. Owner 2026-12-10: post-encode quality check must be optional. Default OFF (conservative design choice); no extra decode/metric pass when OFF. When ON report supported comparable metrics, explicit unavailable/incompatible routes, no silent re-encode or removal of successful output. | P03 closed: optional post-encode reference metrics, default OFF, explicit unavailable/incompatible routes; successful output retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48463243400). |
 | G4 | Integrations.cs:87,94,108,118,163,203 (MediaInfo, OIIO, RAW, MKVToolNix, ExifTool, VapourSynth) | Audit actual equivalent functionality before opening implementation tasks. Named entries absent in targeted current files do not prove absence of functionality. Locally installed helpers only; no new network install workflow. |
 | G5 | QuickConvert.cs and batches 117–118 | Compare exact remaining resolution/codec variants, not a blanket expansion. |
 
@@ -24,10 +24,10 @@ Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desk
 
 | Upstream tool number / entry | Current evidence and remaining gap |
 |---|---|
-| 1, lines 340–349 | Batch 119 verified export/measure; missing add-to-main-filter action. Keep distinct from G1 per-source automatic processing; reuse the same measurement core. |
-| 2, 351–381 | Scene CSV and EDL exist (10,14); per-scene pictures missing. |
-| 3, 383–392 | Frame-exact FFV1 split exists (14); keyframe-aligned stream-copy split missing. H.264 route needs comparison, not a new scene detector. |
-| 4–5, 394–409 | Silence editing and duplicate removal exist (111–113); compare remaining parameters; G2 covers main queue. |
+| 1, lines 340–349 | P01 closed: measured crop handoff to existing main conversion filters. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48458322192). |
+| 2, 351–381 | P04 closed: scene CSV/EDL plus timecoded JPEG scene contact sheet (upstream first 100 scenes). |
+| 3, 383–392 | P04 closed: keyframe stream-copy and H.264 segment routes added; existing frame-exact FFV1 retained. [CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48464397059). |
+| 4–5, 394–409 | Existing silence editing and duplicate removal verified (111–113); P02 closed main-queue Smart Dedup. Do not treat this historical row as an open implementation task. |
 | 6–11, 434–475 | P05 pinned source audit: #7 blurred background is an independent FFmpeg graph, ported. #6, #8–11 excluded: even the classical Haar/CSRT branches require upstream `VisionAi.Missing`, `AiDenoise.Python`, `AiExtras.Vision` and `forge_vision.py` in the AI runtime. No new standalone OpenCV runtime or algorithm rewrite. [Exact source evidence](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48465161893). |
 | 12, 476 | P05 visual chroma key port reuses existing EditorBase/FrameView and FFmpeg key/despill filters; preview, alpha/opaque export and safe key-only main filter handoff. |
 | 13–14, 477–490 | Depth Anything and depth-driven 2D→3D excluded. |
@@ -82,7 +82,7 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | DiscRip.cs | B | Existing counterparts; compare actual baseline-to-upstream deltas |
 | Dsd.cs | B | Existing counterparts; compare actual baseline-to-upstream deltas |
 | EditorForms.cs | E | MetadataEditors/MaskEditorForm/Multitrack*/EditorBase; 11,39,43–50,116 |
-| Engine.cs | G | Main worker gaps G1–G3; other deltas open |
+| Engine.cs | G | G1–G3 closed (P02–P03); remaining GUI review P12 |
 | Filters.cs | R | Existing modules/Engine/PipelineExec; 80–92 do not prove main-route parity |
 | ForgeServer.cs | X | New AI/network excluded; inspect mixed conventional features |
 | ForgeToolkit.cs | E | Toolkit*/SmartEditing/CropTools/DuplicateFrames/metadata; 10–14,39–50,111–113,116,119; G4 |
@@ -99,8 +99,8 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | LosslessTools.cs | E | HdrTools/LosslessTools/VerifiedMkv; 1,35–39,99,110,116 |
 | Loudness.cs | E | Loudness/LoudnessProduction; 18 |
 | Ltx.cs | X | New AI/network excluded; inspect mixed conventional features |
-| MainForm.cs | G | Main worker gaps G1–G3; other deltas open |
-| MainFormTools.cs | G | Main worker gaps G1–G3; other deltas open |
+| MainForm.cs | G | G1–G3 closed (P02–P03); remaining GUI review P12 |
+| MainFormTools.cs | G | G1–G3 closed (P02–P03); remaining GUI review P12 |
 | ModelManager.cs | X | New AI/network excluded; inspect mixed conventional features |
 | Multitrack.cs | E | MetadataEditors/MaskEditorForm/Multitrack*/EditorBase; 11,39,43–50,116 |
 | NodeEditor.cs | E | PipelineModel/PipelineExec/PipelineStudio/LocalPipelineScript; 8–9,19–21,77–93,95,97,103,105–109,119 |
@@ -112,7 +112,7 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | Program.cs | R | Preview/Program/TimelinePreview/LocalQuickShell; audit new local behavior |
 | ProTools.cs | E | Benchmark/resume/cache/recovery/presets/plugins/timeline; 51–76,93,95 |
 | Qtgmc.cs | B | Existing counterparts; compare actual baseline-to-upstream deltas |
-| QualityCheck.cs | G | G3; no metric hook found in targeted main source |
+| QualityCheck.cs | G | G3 closed (P03); QualityCheck integrated |
 | QuickConvert.cs | E | LocalWatchFolders/LocalQuickShell; 94–96,98,114–115,117–118 |
 | RazorNext.cs | R | Preserve baseline; audit conventional deltas; no new AI/network |
 | Restoration.cs | E | Restoration/RestorationProduction; 2,5,15,24–25 |
