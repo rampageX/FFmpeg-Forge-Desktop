@@ -16,7 +16,7 @@ namespace FFmpegForge
         static string S(object o,string k){return MiniJson.Str(o,k)??"";}
         static double N(object o,string k,double def=0){return MiniJson.Num(o,k,def);}
         static object Inventory(string path){
-            var d=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f matroska -show_format -show_streams -show_chapters -of json "+Fx.Q(path)));
+            var d=MiniJson.Parse(Fx.Probe("-protocol_whitelist file -f "+(VerifiedMkv.IsMp4(path)?"mov":"matroska")+" -show_format -show_streams -show_chapters -of json "+Fx.Q(path)));
             Need(d!=null&&Items(d,"streams").Count>0,"Invalid stream inventory.");return d;
         }
         static string Local(string path){
@@ -73,7 +73,7 @@ namespace FFmpegForge
                     if(!new[]{"subrip","ass","ssa","webvtt","mov_text","text"}.Contains(S(stream,"codec_name"))){c.Log("First subtitle track is not textual; numbered chapter titles used (no OCR).");return;}
                     Need(N(stream,"start_time",0)>=0,"Negative subtitle timestamp is not supported.");
                     tmp=Path.Combine(Path.GetDirectoryName(path),".forge-"+Guid.NewGuid().ToString("N")+".srt");
-                    string error;int rc=Fx.Run("-copyts -protocol_whitelist file -f matroska -i "+Fx.Q(path)+" -map 0:s:0 -c:s srt -f srt "+Fx.Q(tmp),chapters.Last().End,null,c.Log,c.Cancel,out error);
+                    string error;int rc=Fx.Run("-copyts -protocol_whitelist file -f "+(VerifiedMkv.IsMp4(path)?"mov":"matroska")+" -i "+Fx.Q(path)+" -map 0:s:0 -c:s srt -f srt "+Fx.Q(tmp),chapters.Last().End,null,c.Log,c.Cancel,out error);
                     Toolkit.CheckCancel(c.Cancel);Need(rc==0&&File.Exists(tmp),"Text subtitle extraction failed: "+error);subtitle=tmp;
                 }
                 Need(new FileInfo(subtitle).Length<=4*1024*1024,"Subtitle file exceeds 4 MiB.");
@@ -87,7 +87,7 @@ namespace FFmpegForge
             }finally{if(tmp!=null)try{File.Delete(tmp);}catch{}}
         }
         public static string Chapters(TCtx c,string path){
-            Toolkit.CheckCancel(c.Cancel);path=Local(path);VerifiedMkv.CheckPath(path);
+            Toolkit.CheckCancel(c.Cancel);path=VerifiedMkv.EditorPath(path);
             double min=c.N("min"),threshold=c.N("thr"),db=c.N("db"),dur=c.N("dur");
             Need(min>=1&&min<=3600&&threshold>=1&&threshold<=60&&db>=-90&&db<=-10&&dur>=0.1&&dur<=30&&(c.B("scenes")||c.B("silence")),"Invalid smart chapter settings.");
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
@@ -105,15 +105,17 @@ namespace FFmpegForge
                 var chapters=ChapterList(j.Duration,min,candidates);
                 if(c.B("titles"))TitleChapters(c,path,inv,chapters);
                 c.Log(chapters.Count+" chapters from "+candidates.Count+" detected boundaries; existing chapters in the new copy will be replaced.");
-                string output=Fx.OutPath(path,"smart chapters",".mkv");
+                bool write=!c.V.ContainsKey("write")||c.B("write");
+                string output=Fx.OutPath(path,"smart chapters",Path.GetExtension(path));
                 Toolkit.CheckCancel(c.Cancel);
                 // Optional OGM export is prepared before the verified media copy.
-                string textPath=c.B("text")?Fx.OutPath(path,"smart chapters",".txt"):null;
+                string textPath=c.B("text")||!write?Fx.OutPath(path,"smart chapters",".txt"):null;
                 string temp=textPath==null?null:Path.Combine(Path.GetDirectoryName(textPath),".forge-"+Guid.NewGuid().ToString("N")+".txt");
                 bool published=false;
                 try{
                     if(temp!=null)File.WriteAllText(temp,VerifiedMkv.ChaptersToText(chapters),new UTF8Encoding(false,true));
-                    string result=VerifiedMkv.WriteChapters(path,chapters,output,c.Log,c.Cancel);published=true;
+                    if(!write){Toolkit.CheckCancel(c.Cancel);File.Move(temp,textPath);c.Progress(1);return textPath;}
+                    string result=VerifiedMkv.WriteEditorChapters(path,chapters,output,c.Log,c.Cancel);published=true;
                     if(temp!=null){Toolkit.CheckCancel(c.Cancel);File.Move(temp,textPath);c.Outputs.Add(textPath);}
                     c.Progress(1);return result;
                 }catch{if(published)try{File.Delete(output);}catch{}throw;}

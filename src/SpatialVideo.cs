@@ -21,7 +21,7 @@ namespace FFmpegForge
             "Half SBS -> full SBS","Full SBS -> half SBS","Half Top/Bottom -> full Top/Bottom",
             "Full Top/Bottom -> half Top/Bottom","SBS -> red/cyan Dubois anaglyph",
             "Top/Bottom -> red/cyan Dubois anaglyph","SBS -> left eye only",
-            "Top/Bottom -> left eye only","Swap eyes (SBS, right first)"
+            "Top/Bottom -> left eye only","Swap eyes (SBS, right first)","SBS -> row interleaved (passive 3D TV)"
         };
         sealed class Plan {public int W,H;public string Filter,Tag,InputTag;public bool Complex;}
         static void Need(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
@@ -73,7 +73,8 @@ namespace FFmpegForge
             }else if(k==6||k==7||k==8||k==9){
                 ow=tb?w:w/2;oh=tb?h/2:h;tag=k<=7?"anaglyph_cyan_red":"mono";
                 filter="stereo3d="+(tb?"abl":"sbsl")+":"+(k<=7?"arcd":"ml");
-            }else{tag="right_left";filter="stereo3d=sbsl:sbsr";}
+            }else if(k==10){tag="right_left";filter="stereo3d=sbsl:sbsr";}
+            else{ow=w/2;oh=h*2;tag="row_interleaved_lr";filter="stereo3d=sbsl:irl";}
             p.W=ow;p.H=oh;p.Tag=tag;p.Filter=p.Complex?filter:filter+",setsar=1";
             return p;
         }
@@ -81,10 +82,16 @@ namespace FFmpegForge
             string actual=Tag(v);
             Need(tag=="mono"?(actual==""||actual=="mono"):actual==tag,"Matroska stereo mode does not match the chosen layout.");
             var sides=Items(v,"side_data_list");
-            if(tag=="left_right"||tag=="right_left"||tag=="top_bottom"){
+            if(tag=="left_right"||tag=="right_left"||tag=="top_bottom"||tag=="row_interleaved_lr"){
                 var s=sides.FirstOrDefault(x=>S(x,"side_data_type")=="Stereo 3D");
-                Need(s!=null&&S(s,"type")== (tag=="top_bottom"?"top and bottom":"side by side")&&N(s,"inverted")== (tag=="right_left"?1:0),"Matroska stereo side data mismatch.");
+                Need(s!=null&&S(s,"type")== (tag=="top_bottom"?"top and bottom":tag=="row_interleaved_lr"?"interleaved lines":"side by side")&&N(s,"inverted")== (tag=="right_left"?1:0),"Matroska stereo side data mismatch.");
             }
+        }
+        static readonly string[] StereoHandoff={"sbsl:abl","abl:sbsl","sbs2l:sbsl","sbsl:sbs2l","ab2l:abl","abl:ab2l","sbsl:arcd","abl:arcd","sbsl:ml","abl:ml","sbsl:sbsr","sbsl:irl"};
+        public static bool IsHandoff(string s){
+            if(s==null||s.Length>400)return false;
+            if(StereoHandoff.Any(x=>s=="stereo3d="+x))return true;
+            return System.Text.RegularExpressions.Regex.IsMatch(s,@"\Av360=(?:e:c3x2|c3x2:e|dfisheye:e|fisheye:hequirect|e:flat|flat:e|e:sg|e:eac|e:e)(?::(?:ih_fov|iv_fov|h_fov|v_fov|pitch|yaw|w|h)=-?[0-9]{1,5}(?:\.[0-9]{1,6})?|:in_stereo=sbs|:out_stereo=sbs)*:interp=lanczos,setsar=1\z");
         }
         public static string Vr(TCtx c,string path){return Export(c,path,true);}
         public static string Stereo(TCtx c,string path){return Export(c,path,false);}
@@ -102,6 +109,12 @@ namespace FFmpegForge
             Need(originalTag==""||originalTag==p.InputTag,"Existing stereo tag conflicts with selected source layout.");
             Need(Items(v,"side_data_list").All(x=>S(x,"side_data_type")=="Stereo 3D"),"Source rotation, spherical or other stream side data is not supported.");
             if(originalTag!="")VerifyTag(v,p.InputTag);
+            if(c.B("tofilters")){
+                Need(c.Host!=null&&c.Files.Count<=1,"Add to filters requires one source and the main conversion window.");
+                string expr=vr?p.Filter:"stereo3d="+StereoHandoff[c.I("mode")];
+                Need(IsHandoff(expr),"Unsupported spatial filter handoff.");
+                c.Host.AddVideoFilter(expr);c.Log("Added spatial filter; review output size and stereo metadata in the main conversion settings.");c.Progress(1);return null;
+            }
             var times=ProfessionalSequence.Scan("-f matroska -i "+Fx.Q(path),w,h,"yuv420p",true,c.Cancel);
             int enc=c.I("enc");Need(enc==0||enc==1,"Unknown video codec.");
             string dest=Fx.OutPath(path,vr?"VR projection":"stereo layout",".mkv");
