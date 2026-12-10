@@ -112,6 +112,21 @@ class MainGuiPortSmoke {
         Run(removeArgs.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
         Check(String.IsNullOrEmpty(Fx.Info(removed).Timecode),"Timecode removed");
         Console.WriteLine("PASS: metadata, actual SMPTE timecode write/remove, embedded and external text subtitle burn");
+        bool paused=true,stopped=false,announced=false,passed=false;
+        var gate=new System.Threading.Thread(()=>{passed=QueuePauseSignal.Wait(()=>paused,()=>stopped,()=>announced=true);});
+        gate.Start();System.Threading.Thread.Sleep(250);Check(announced&&gate.IsAlive,"Queue blocks before next file");paused=false;Check(gate.Join(2000)&&passed,"Queue resumes");
+        paused=true;stopped=true;Check(!QueuePauseSignal.Wait(()=>paused,()=>stopped,()=>{}),"Cancel while paused");
+        var previewSettings=common.Clone();previewSettings.Filters.Add(new FilterEntry{Kind='V',Expr="negate",Enabled=true});
+        string frameRoot=Path.Combine(root,"one-frame");
+        FrameSettingsPreview.Render(j,previewSettings,frameRoot,()=>false);
+        string frameBefore=Path.Combine(frameRoot,"before.jpg"),frameAfter=Path.Combine(frameRoot,"after.jpg");
+        Check(File.Exists(frameBefore)&&File.Exists(frameAfter),"Actual short encode preview pair");
+        using(var b=new System.Drawing.Bitmap(frameBefore))using(var a=new System.Drawing.Bitmap(frameAfter)){
+            var c=b.GetPixel(b.Width/2,b.Height/2);var d=a.GetPixel(a.Width/2,a.Height/2);
+            Check(Math.Abs(c.R-d.R)+Math.Abs(c.G-d.G)+Math.Abs(c.B-d.B)>90,"Preview applies actual negate filter");
+        }
+        using(var pw=new PreviewWindow()){pw.Show();Application.DoEvents();pw.NewJob("Settings",null,null,null);pw.SetStillPair(frameBefore,frameAfter);Check(pw.RetainedFrames==1,"Still preview retained comparison");pw.Close();}
+        Console.WriteLine("PASS: queue pause/resume/cancel and actual settings frame preview");
         string artSource=Path.Combine(root,"covered.flac");
         Run("-i "+Fx.Q(src)+" -i "+Fx.Q(still)+" -map 0:a -map 1:v -c:a flac -c:v copy -disposition:v:0 attached_pic -metadata title=CoverTest "+Fx.Q(artSource));
         var artJob=Fx.Info(artSource);

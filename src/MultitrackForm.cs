@@ -243,6 +243,18 @@ namespace FFmpegForge
             var ed=new MultitrackForm(host);
             try{ed.LoadFrom(path);ed.Show();ed.Seek(0);}catch{ed.Dispose();throw;}
         }
+        public void ImportQueue(string[] paths){
+            if(paths.Length==1){ImportInitial(paths[0]);return;}
+            var p=Project;
+            Work(()=>{
+                int last=-1,track=1;
+                foreach(var path in paths){
+                    var j=Fx.Info(path);if(!j.Probed||(!j.HasVideo&&!j.HasAudio))throw new InvalidOperationException("Unsupported queue media: "+path);
+                    track=j.HasVideo?1:2;last=Append(p,new[]{path},track,-1,()=>cancel);
+                }
+                return ()=>Commit(p,last,track);
+            });
+        }
         public void ImportInitial(string path){
             var p=Project;
             Work(()=>{

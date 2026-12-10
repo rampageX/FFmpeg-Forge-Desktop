@@ -33,7 +33,7 @@ namespace FFmpegForge
         LogView log;
         GradientBar overall;
         Label statusLbl;
-        FlatBtn btnConvert, btnCancel, btnOpenOut;
+        FlatBtn btnConvert, btnCancel, btnPause, btnOpenOut;
         FlatBtn catVideo, catAudio, catImage;
         ComboBox cbFormat;
         Label formatHint;
@@ -117,7 +117,7 @@ namespace FFmpegForge
         FlatBtn btnBrowseOut;
 
         MediaKind category = MediaKind.Video;
-        volatile bool running, cancelRequested;
+        volatile bool running, cancelRequested, pauseRequested;
         string lastOutput;
         readonly List<FilterEntry> filters = new List<FilterEntry>();
         readonly Dictionary<string, string> settings = new Dictionary<string, string>();
@@ -192,7 +192,7 @@ namespace FFmpegForge
             var center = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(Theme.S(22), Theme.S(16), Theme.S(14), Theme.S(12)) };
 
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(62), BackColor = Theme.Bg, WrapContents = false, Padding = new Padding(0, 0, 0, Theme.S(14)) };
-            var bAddF = Btn("Add files", 158); bAddF.Primary = true; bAddF.Icon = "file"; bAddF.Click += (s, e) => AddFilesDialog();
+            var bAddF = Btn("Add files", 158); bAddF.Primary = true; bAddF.Icon = "file"; bAddF.Click += (s, e) => ShowAddFilesMenu(bAddF);
             var bAddD = Btn("Add folder", 142); bAddD.Icon = "plus"; bAddD.Click += (s, e) => AddFolderDialog();
             var bRem = Btn("Remove", 120); bRem.Icon = "trash"; bRem.Click += (s, e) => RemoveSelected();
             var bClr = Btn("Clear all", 118); bClr.Icon = "broom"; bClr.Click += (s, e) => ClearAll();
@@ -213,6 +213,7 @@ namespace FFmpegForge
             list.Columns.Add("Size", Theme.S(80));
             list.Columns.Add("Status", Theme.S(170));
             list.Columns.Add("FPS", Theme.S(56));
+            list.Columns.Add("Target", Theme.S(110));
             list.DrawColumnHeader += List_DrawColumnHeader;
             list.DrawItem += (s, e) => { };
             list.DrawSubItem += List_DrawSubItem;
@@ -224,7 +225,7 @@ namespace FFmpegForge
             list.ContextMenuStrip = BuildContextMenu();
 
             dropHint = new DropHint { Dock = DockStyle.Fill, AllowDrop = true };
-            dropHint.Click += (s, e) => AddFilesDialog();
+            dropHint.Click += (s, e) => ShowAddFilesMenu(dropHint);
             dropHint.DragEnter += OnDragEnter; dropHint.DragDrop += OnDragDrop;
             dropHint.DragLeave += (s, e) => { dropHint.Highlight = false; dropHint.Invalidate(); };
             var listInner = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(0) };
@@ -434,6 +435,7 @@ namespace FFmpegForge
             chkPreview = Check("Live before / after preview while exporting");
             chkPreview.Checked = true;
             AddRow(secVideo, null, chkPreview);
+            var bTestFrame=new FlatBtn("Test current settings on one frame…"){Height=Theme.S(30),Dock=DockStyle.Fill};bTestFrame.Click+=(sender,ev)=>PreviewSettingsFrame();AddRow(secVideo,null,bTestFrame);
             tips.SetToolTip(chkPreview, "Opens a preview window during video exports: the original frame and the final rendered frame,\nwith a slider to compare them (or side by side). Updated about once per second of video.");
             chkAutoCrop=Check("Remove black bars automatically (detected per file)");
             chkDedup=Check("Drop duplicate frames (VFR, sound kept in sync)");
@@ -881,15 +883,17 @@ namespace FFmpegForge
             var footer = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(96), BackColor = Theme.Side, Padding = new Padding(Theme.S(28), Theme.S(18), Theme.S(24), Theme.S(18)) };
             footer.Paint += (s2, e2) => { using (var pen = new Pen(Theme.Border)) e2.Graphics.DrawLine(pen, 0, 0, footer.Width, 0); };
             var fRight = new FlowLayoutPanel { Dock = DockStyle.Right, Width = Theme.S(700), FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Theme.Side };
-            btnConvert = Btn("CONVERT", 270); btnConvert.Glow = true; btnConvert.Icon = "refresh"; btnConvert.Height = Theme.S(60);
+            btnConvert = Btn("CONVERT", 234); btnConvert.Glow = true; btnConvert.Icon = "refresh"; btnConvert.Height = Theme.S(60);
             btnConvert.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
             btnConvert.Click += (s, e) => StartConversion();
-            btnCancel = Btn("Cancel", 150); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(56); btnCancel.Enabled = false;
+            btnCancel = Btn("Cancel", 110); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(56); btnCancel.Enabled = false;
             btnCancel.Click += (s, e) => { cancelRequested = true; Log("⏹  Cancelling…", Theme.Error); };
-            btnOpenOut = Btn("Open folder", 206); btnOpenOut.Icon = "folder"; btnOpenOut.Height = Theme.S(56); btnOpenOut.Font = new Font("Segoe UI Semibold", 10.5f);
+            btnOpenOut = Btn("Open folder", 166); btnOpenOut.Icon = "folder"; btnOpenOut.Height = Theme.S(56); btnOpenOut.Font = new Font("Segoe UI Semibold", 10.5f);
             btnCancel.Font = new Font("Segoe UI Semibold", 10.5f);
             btnOpenOut.Click += (s, e) => OpenOutputFolder();
-            foreach (var b in new[] { btnConvert, btnCancel, btnOpenOut }) { b.Margin = new Padding(Theme.S(18), b == btnConvert ? 0 : Theme.S(2), 0, 0); fRight.Controls.Add(b); }
+            btnPause=Btn("Pause",106);btnPause.Height=Theme.S(56);btnPause.Font=btnCancel.Font;btnPause.Icon="pause";btnPause.Enabled=false;
+            btnPause.Click+=(sender,ev)=>{if(!running)return;pauseRequested=!pauseRequested;UpdatePauseButton();if(pauseRequested)Log("Queue pauses after the current file.",Theme.Accent1);};
+            foreach (var b in new[] { btnConvert, btnCancel, btnPause, btnOpenOut }) { b.Margin = new Padding(Theme.S(14), b == btnConvert ? 0 : Theme.S(2), 0, 0); fRight.Controls.Add(b); }
             var fLeft = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Side, Padding = new Padding(0, Theme.S(2), Theme.S(24), 0) };
             statusLbl = new DotLabel { Dock = DockStyle.Top, Height = Theme.S(24), ForeColor = Theme.Text, BackColor = Theme.Side, Text = "Ready.", Font = new Font("Segoe UI", 10.5f) };
             hardwareLabel=new Label{Dock=DockStyle.Top,Height=Theme.S(20),AutoEllipsis=true,ForeColor=Theme.Muted,BackColor=Theme.Side,Font=fSmall,Text="Hardware readings pending"};
@@ -1154,6 +1158,8 @@ namespace FFmpegForge
             m.Items.Add("Open source file", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell(j.Path); });
             m.Items.Add("Show in Explorer", null, (s, e) => { var j = SelectedJob(); if (j != null) Shell("explorer.exe", "/select,\"" + (File.Exists(j.Output ?? "") ? j.Output : j.Path) + "\""); });
             m.Items.Add("Show FFmpeg command", null, (s, e) => PreviewCommand());
+            m.Items.Add("Test current settings on one frame…",null,(s,e)=>PreviewSettingsFrame());
+            m.Items.Add("Multitrack editor…",null,(s,e)=>{if(!ReadyForLiteTool())return;var editor=new MultitrackForm(this);editor.Show();var files=((IToolHost)this).QueueFiles().Where(File.Exists).ToArray();if(files.Length>0)editor.ImportQueue(files);});
             m.Items.Add("Search settings and filters…   Ctrl+F",null,(s,e)=>OpenSettingsSearch());
             m.Items.Add("Save the batch report…",null,(s,e)=>SaveBatchReport());
             m.Items.Add("Use the current settings for the selected files",null,(s,e)=>LockSettings(true));
@@ -1279,8 +1285,9 @@ namespace FFmpegForge
                 using (var f = new RoutingForm(j != null ? j.AudioChannels : 2))
                     if (f.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(f.Expr))
                     {
-                        filters.Add(new FilterEntry { Kind = 'A', Expr = f.Expr });
-                        RefreshFilterList(filters.Count - 1);
+                        int previous=filters.FindIndex(x=>x.Kind=='A'&&x.Name=="pan");var entry=new FilterEntry{Kind='A',Expr=f.Expr,Enabled=true};
+                        if(previous>=0)filters[previous]=entry;else filters.Add(entry);
+                        RefreshFilterList(previous>=0?previous:filters.Count-1);
                     }
             });
             m.Items.Add(new ToolStripSeparator());
@@ -2103,9 +2110,20 @@ namespace FFmpegForge
             SaveSettings();
         }
 
-        void AddFilesDialog()
+        void ShowAddFilesMenu(Control owner)
         {
-            using (var d = new OpenFileDialog { Multiselect = true, Title = "Add files to convert", Filter = Formats.OpenDialogFilter() })
+            if(running)return;
+            var menu=DarkMenu();string[] names={"Add files…","Add videos…","Add audio…","Add images…","Any file type…"};
+            for(int i=0;i<names.Length;i++){int k=i+1;menu.Items.Add(names[i],null,(sender,ev)=>AddFilesDialog(k));}
+            menu.Items.Add("Add folder…",null,(sender,ev)=>AddFolderDialog());
+            menu.Items.Add("Rip DVD / Blu-ray…",null,(sender,ev)=>OpenRip());
+            menu.Closed+=(sender,ev)=>menu.Dispose();menu.Show(owner,new Point(0,owner.Height));
+        }
+        void AddFilesDialog(){AddFilesDialog(1);}
+        void AddFilesDialog(int type)
+        {
+            if(running)return;
+            using (var d = new OpenFileDialog { Multiselect = true, Title = "Add files to convert", Filter = Formats.OpenDialogFilter(),FilterIndex=type })
                 if (d.ShowDialog(this) == DialogResult.OK) AddPaths(d.FileNames);
         }
 
@@ -2203,7 +2221,8 @@ namespace FFmpegForge
                     }
                 }
                 it.SubItems[5].Text = (j.OwnSettings!=null?"★ ":"")+st;
-                while (it.SubItems.Count < 7) it.SubItems.Add("");
+                while (it.SubItems.Count < 8) it.SubItems.Add("");
+                it.SubItems[7].Text=(j.OwnSettings!=null?"★ ":"")+(j.Target??(j.OwnSettings!=null?j.OwnSettings.Format.Ext.ToUpperInvariant():""));
                 it.SubItems[6].Text = j.Status == StConverting && j.EncodingFps > 0 ? j.EncodingFps.ToString(j.EncodingFps < 10 ? "0.0" : "0", CultureInfo.InvariantCulture) : "";
                 list.Invalidate(it.Bounds);
                 break;
@@ -2230,7 +2249,7 @@ namespace FFmpegForge
             foreach(ListViewItem item in list.SelectedItems)
             {
                 var j=(Job)item.Tag;
-                j.OwnSettings=on?Snapshot():null;
+                j.OwnSettings=on?Snapshot():null;j.Target=null;
                 RefreshRow(j);
             }
             Log(on?"★ "+list.SelectedItems.Count+" file(s) keep their own settings for this session; not saved in projects or recovery.":list.SelectedItems.Count+" file(s) use common settings again.",Theme.Muted);
@@ -2504,6 +2523,41 @@ namespace FFmpegForge
             try { Clipboard.SetText("\"" + (Runner.FFmpeg.Length > 0 ? Runner.FFmpeg : "ffmpeg") + "\" " + shown); Log("(command copied to clipboard)", Theme.Muted); } catch { }
         }
 
+        void UpdatePauseButton(){btnPause.Text=pauseRequested?"Resume":"Pause";btnPause.Icon=pauseRequested?"play":"pause";}
+        void PreviewSettingsFrame()
+        {
+            if(!ReadyForLiteTool())return;
+            if(sessionConfigNeedsReview||sessionRawNeedsReview||sessionPendingStartup!=null){Log("Review recovered settings before previewing.",Theme.Accent1);return;}
+            var job=SelectedJob();if(job==null){Log("Select a video first.",Theme.Accent1);return;}
+            if(!job.Probed)Runner.Probe(job);
+            var common=Snapshot();if(common.Format==null)return;
+            string error;var chosen=SourceTrim.ForJob(job,job.SettingsFor(common),out error);
+            if(chosen!=null)chosen=AutoPilotProduction.ForJob(job,chosen,out error);
+            if(chosen==null){Log(error,Theme.Error);return;}
+            using(var dialog=new PreviewWindow()){
+                string root=Path.Combine(Path.GetTempPath(),"Forge-settings-"+Guid.NewGuid().ToString("N"));
+                bool busy=true;var cancel=new QueuePauseSignal();
+                dialog.Text="FFmpeg Forge — Settings preview";dialog.StartPosition=FormStartPosition.CenterParent;
+                dialog.NewJob(Path.GetFileName(job.Path),null,null,null);dialog.SetStatus("Rendering test frame…");
+                dialog.FormClosing+=(sender,ev)=>{if(busy){cancel.Request();ev.Cancel=true;dialog.SetStatus("Cancelling…");}};
+                dialog.Shown+=(sender,ev)=>new Thread(()=>{
+                    string failure=null;
+                    try{FrameSettingsPreview.Render(job,chosen,root,cancel.Requested);}
+                    catch(Exception ex){failure=ex.Message;}
+                    try{dialog.BeginInvoke((Action)(()=>{
+                        busy=false;
+                        try{
+                            if(cancel.Requested()){dialog.Close();return;}
+                            if(failure!=null){dialog.SetStatus("failed: "+failure);Log("Settings preview: "+failure,Theme.Error);return;}
+                            dialog.SetStillPair(Path.Combine(root,"before.jpg"),Path.Combine(root,"after.jpg"));dialog.SetStatus("done — actual encoded frame");
+                        }finally{try{Directory.Delete(root,true);}catch{}}
+                    }));}
+                    catch{try{Directory.Delete(root,true);}catch{}}
+                }){IsBackground=true}.Start();
+                dialog.ShowDialog(this);
+            }
+        }
+
         void StartConversion()
         {
             if (running) return;
@@ -2541,14 +2595,14 @@ namespace FFmpegForge
                     if(!File.Exists(x)){MessageBox.Show(this,"Extra input not found:\n"+x,"FFmpeg Forge",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
             }
             SaveSettings();
-            foreach(var j in jobs){j.Status=StQueued;j.Progress=0;j.EncodingFps=0;j.Error=null;RefreshRow(j);}
+            foreach(var j in jobs){j.Status=StQueued;j.Progress=0;j.EncodingFps=0;j.Error=null;var target=j.OwnSettings??s;j.Target=target.Format.Ext.ToUpperInvariant()+(target.ResW>0||target.ResH>0?" "+(target.ResW>0?target.ResW.ToString():"auto")+"×"+(target.ResH>0?target.ResH.ToString():"auto"):"");RefreshRow(j);}
             list.Invalidate();
             SaveSessionQueue();
             foreach(var j in jobs.Where(j=>j.AutoPilotRepair!=null))Log("AutoPilot per-file override: "+Path.GetFileName(j.Path)+" — "+j.AutoPilotRepair.Summary,Theme.Accent1);
             foreach(var j in jobs.Where(j=>j.TimelineTrim!=null))Log("Timeline per-file override: "+Path.GetFileName(j.Path)+" — "+SourceTrim.Hms(j.TimelineTrim.In)+" → "+SourceTrim.Hms(j.TimelineTrim.Out),Theme.Accent1);
 
-            running = true; cancelRequested = false;
-            btnConvert.Enabled = false; btnCancel.Enabled = true;
+            running = true; cancelRequested = false;pauseRequested=false;
+            btnConvert.Enabled = false; btnCancel.Enabled = true;btnPause.Enabled=true;UpdatePauseButton();
             overall.Value = 0;
             Log("", Theme.Muted);
             int nf = s.Filters.Count(f => f.Enabled) + (string.IsNullOrWhiteSpace(s.FilterComplex) ? 0 : 1);
@@ -2587,7 +2641,7 @@ namespace FFmpegForge
             var sw = Stopwatch.StartNew();
             for (int i = 0; i < jobs.Count; i++)
             {
-                if (cancelRequested) { for (int k = i; k < jobs.Count; k++) jobs[k].Status = StCancelled; break; }
+                if(!QueuePauseSignal.Wait(()=>pauseRequested,()=>cancelRequested,()=>UI(()=>{statusLbl.Text="Paused — click Resume for the next file.";Log("Queue paused.",Theme.Accent1);}))) { for (int k = i; k < jobs.Count; k++) jobs[k].Status = StCancelled; break; }
                 var job = jobs[i];
                 job.Quality=null;
                 int index = i;
@@ -2643,7 +2697,7 @@ namespace FFmpegForge
                         string destination=MakeOutPath(job,s,false);
                         job.Output=destination;
                         UI(()=>{statusLbl.Text="Resumable encoding "+(index+1)+" / "+jobs.Count+" — "+Path.GetFileName(job.Path);RefreshRow(job);});
-                        var ctx=new TCtx{Cancel=()=>cancelRequested,Log=line=>UI(()=>Log("   "+line,Theme.Muted)),
+                        var ctx=new TCtx{Cancel=()=>cancelRequested,Log=line=>UI(()=>Log("   "+line,Theme.Muted)),Fps=fps=>{job.EncodingFps=fps;UI(()=>RefreshRow(job));},
                             Progress=p=>{job.Progress=p;UI(()=>{overall.Value=(index+p)/jobs.Count;RefreshRow(job);});}};
                         ResumeEncoding.EncodeQueue(ctx,job,s,destination,ResumeEncoding.Root);
                         job.Status=StDone;job.Progress=1;lastOutput=destination;ok++;
@@ -3199,7 +3253,7 @@ namespace FFmpegForge
             UI(() =>
             {
                 running = false;
-                btnConvert.Enabled = true; btnCancel.Enabled = false;
+                btnConvert.Enabled = true; btnCancel.Enabled = false;btnPause.Enabled=false;pauseRequested=false;UpdatePauseButton();
                 overall.Value = cancelRequested ? overall.Value : 1;
                 string msg = (cancelRequested ? "Conversion cancelled. " : "Finished! ") + ok + " succeeded" + (fail > 0 ? ", " + fail + " failed" : "") + " — " + FmtDur(total);
                 statusLbl.Text = msg;

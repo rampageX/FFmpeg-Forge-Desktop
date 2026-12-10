@@ -29,6 +29,7 @@ namespace FFmpegForge
         public List<string> Files = new List<string>();
         public Action<string> Log = s => { };
         public Action<double> Progress = p => { };
+        public Action<double> Fps;
         public Func<bool> Cancel = () => false;
         public Func<string,bool> ConfirmLocalTool;
         public Action<string> Image = s => { };

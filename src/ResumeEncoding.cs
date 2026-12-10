@@ -184,10 +184,10 @@ namespace FFmpegForge
             StreamSideData(v,signal,true);
             return Frames(path,fps,signal,cancel,true);
         }
-        static void Run(string args,double expected,TCtx c,Action<double> progress)
+        static void Run(string args,double expected,TCtx c,Action<double> progress,bool encoding=false)
         {
             Toolkit.CheckCancel(c.Cancel);
-            string err;int ec=Fx.Run("-xerror "+args,expected,progress,c.Log,c.Cancel,out err);
+            string err;int ec=Runner.Run(Runner.FFmpeg,"-hide_banner -nostdin -n -loglevel warning -progress pipe:1 -nostats -xerror "+args,expected,progress,c.Log,c.Cancel,out err,encoding?c.Fps:null);
             Toolkit.CheckCancel(c.Cancel);Need(ec==0,"FFmpeg failed: "+err);
         }
         static string Segment(string dir,int i){return Path.Combine(dir,"seg"+i.ToString("D6")+".mkv");}
@@ -306,7 +306,7 @@ namespace FFmpegForge
                                     " -filter_complex "+Fx.Q(graph)+" -map \"[vout]\" -an -sn -dn -map_metadata -1 -map_chapters -1 -frames:v "+n.ToString(Fx.IC)+" -fps_mode passthrough"+signal.Tags+
                                     va+IndependentGop(encoder,step,signal)+" "+Fx.Q(partial)+
                                     " -map \"[proof]\" -an -sn -dn -c:v rawvideo -pix_fmt "+signal.Pix+" -fps_mode passthrough -frames:v "+n.ToString(Fx.IC)+" -f framehash -hash sha256 "+Fx.Q(proof);
-                                Run(args,n/(double)fps,c,p=>{});
+                                Run(args,n/(double)fps,c,p=>{},true);if(c.Fps!=null)c.Fps(0);
                                 Need(ReadProof(proof,c.Cancel).SequenceEqual(sourceFrames.Skip(first).Take(n)),
                                     "Seek returned different decoded frames at "+seek+" seconds; segment not committed.");
                                 c.Log("Verified source-frame seek at "+seek+" seconds ("+n+" frames).");

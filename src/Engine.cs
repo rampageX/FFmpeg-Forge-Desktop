@@ -37,6 +37,7 @@ namespace FFmpegForge
         public long VideoBitrate, AudioBitrate, TotalBitrate;
         public int AudioStreams, SubtitleStreams;
         public string Timecode;
+        public string Target;
         public int CoverVideoIndex=-1;
         public string CoverCodec;
         public readonly List<string> SubtitleCodecs = new List<string>();

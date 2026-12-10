@@ -385,6 +385,17 @@ namespace FFmpegForge
             UpdateHeader();
         }
 
+        public void SetStillPair(string before,string after)
+        {
+            timer.Stop();
+            using(var a=LoadImg(after)){
+                if(a==null)throw new InvalidOperationException("Missing rendered preview frame.");
+                if(latestBefore!=null)latestBefore.Dispose();latestBefore=LoadImg(before);
+                AcceptFrame(a);
+            }
+            held=true;UpdateReviewButtons();
+        }
+
         public void SetFolders(string inFolder, string outFolder) { folderIn = inFolder; folderOut = outFolder; }
 
         void UpdateInfo()
