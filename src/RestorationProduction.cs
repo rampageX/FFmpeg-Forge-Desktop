@@ -128,7 +128,7 @@ namespace FFmpegForge
         {
             string reason=Prepared(source,s);Need(reason==null,reason);
             var j=Fx.Info(output);
-            Need(j.Probed&&j.PixFmt=="yuv420p"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.Width==source.Width&&j.Height==source.Height,"Stabilised output signal or size changed.");
+            Need(j.Probed&&j.PixFmt=="yuv420p"&&j.ColorPrimaries=="bt709"&&j.ColorTransfer=="bt709"&&j.ColorSpace=="bt709"&&j.ColorRange=="tv"&&j.Width==source.Width&&j.Height==source.Height,"Stabilised output signal or size changed: "+j.PixFmt+" "+j.ColorPrimaries+"/"+j.ColorTransfer+"/"+j.ColorSpace+"/"+j.ColorRange+" "+j.Width+"x"+j.Height);
             long frames=-1;bool error=false;
             var psi=new ProcessStartInfo(Runner.FFprobe,"-v error -protocol_whitelist file -f matroska -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "+Fx.Q(output)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             using(var proc=new Process{StartInfo=psi}){

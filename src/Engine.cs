@@ -423,6 +423,7 @@ namespace FFmpegForge
                         }
                         if(ColorProduction.HdrLightActive(s))vf=Join(vf,"sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA");
                         if(ColorProduction.HdrLightActive(s))va+=" -x265-params "+Q("hdr10=1:repeat-headers=1"+(s.HdrStudioMaster==null?"":":master-display="+s.HdrStudioMaster)+":max-cll="+s.Grade.HdrMaxCll.ToString(CultureInfo.InvariantCulture)+","+s.Grade.HdrMaxFall.ToString(CultureInfo.InvariantCulture));
+                        if(StabilizationProduction.Active(s)&&s.Restore.Color)vf=Join(vf,"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
                         post.Add(va);
                         if(HdrStudioProduction.Active(job,s)||ColorProduction.HdrLightActive(s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");
                         else if(ColorProduction.Managed(s))post.Add("-color_primaries "+ColorProduction.OutputPrimaries(s)+" -color_trc bt709 -colorspace "+ColorProduction.OutputMatrix(s)+" -color_range tv");
