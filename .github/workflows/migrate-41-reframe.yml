@@ -34,14 +34,27 @@ jobs:
           if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd7056813e23f0037cd8fa86d055d33677eed1f866dfbf4af75cc485cfeeaadf') { throw 'Upstream archive mismatch' }
           7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-      - name: Inspect exact upstream implementations and dependencies
+      - name: Compile and package using existing Lite baseline (internal candidate only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Build-Portable.ps1 -Version 2.3.5 -UpstreamTag 2.3.0 -OutputDir dist
+      - name: Existing full STA regressions
         shell: pwsh
         run: |
-          $source = @(Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ToolboxForm.cs | Where-Object { $_.Directory.Name -eq 'src' })
-          if ($source.Count -ne 1) { throw 'Expected exactly one upstream source tree' }
-          $root=$source[0].Directory.FullName
-          foreach($entry in @(@{Name='ToolboxForm.cs';Start=425;End=476},@{Name='EditorForms.cs';Start=1;End=440},@{Name='VisionAi.cs';Start=1;End=197})){
-            $lines=@(Get-Content -LiteralPath (Join-Path $root $entry.Name))
-            for($i=$entry.Start-1;$i -lt [Math]::Min($entry.End,$lines.Count);$i++){Write-Output ("PORT {0}:{1}: {2}" -f $entry.Name,($i+1),$lines[$i])}
-          }
-          Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter '*.py' | ForEach-Object { Write-Output ("PYFILE "+$_.FullName); if($_.Name -match 'vision|track'){Select-String -LiteralPath $_.FullName -Pattern 'import |def .*track|def .*blur|CascadeClassifier|CSRT|RetinaFace|torchvision|def main' | ForEach-Object {Write-Output $_.ToString()}} }
+          $p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-Sta','-ExecutionPolicy','Bypass','-File','scripts/Test-Ui.ps1') -NoNewWindow -PassThru
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'UI regression timeout' }
+            if ($p.ExitCode -ne 0) { throw "UI regression failed: $($p.ExitCode)" }
+          } finally { $p.Dispose() }
+      - name: Actual conventional reframe and chroma key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $root = Join-Path $env:RUNNER_TEMP 'Chroma & tests'
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/ConventionalReframeSmoke.exe /r:dist/FFmpegForge.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll (Join-Path $PWD 'tests\ConventionalReframeSmoke.cs')
+          if ($LASTEXITCODE -ne 0) { throw 'Reframe smoke compilation failed' }
+          & dist/ConventionalReframeSmoke.exe $ff.FullName $root
+          if ($LASTEXITCODE -ne 0) { throw 'Reframe smoke failed' }

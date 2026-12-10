@@ -1451,7 +1451,7 @@ namespace FFmpegForge
             if(InvokeRequired){Invoke((Action)(()=>((IToolHost)this).AddVideoFilter(expression)));return;}
             if(running)throw new InvalidOperationException("Conversion is running.");
             // Toolbox crop uses only literal, nonnegative integer geometry; retain plugin validation for all other filters.
-            if(!System.Text.RegularExpressions.Regex.IsMatch(expression??"",@"\Acrop=[1-9][0-9]{0,8}:[1-9][0-9]{0,8}:[0-9]{1,9}:[0-9]{1,9}\z"))LocalPlugins.ValidateFilter(expression);
+            if(!System.Text.RegularExpressions.Regex.IsMatch(expression??"",@"\Acrop=[1-9][0-9]{0,8}:[1-9][0-9]{0,8}:[0-9]{1,9}:[0-9]{1,9}\z"))if(!ChromaKeySettings.IsHandoff(expression))LocalPlugins.ValidateFilter(expression);
             filters.Add(new FilterEntry{Kind='V',Expr=expression,Enabled=true});
             RefreshFilterList(filters.Count-1);sessionRawNeedsReview=true;SaveSessionQueue();
             Log("Local filter added. Review before conversion.",Theme.Text);

@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P04, [9ee66141329a](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/9ee66141329a5ad10995ba2768ba3b81e549216d), 10/10 push CI passed; [scene outputs](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48464397059). Next: P05.
+Branch: `test/upstream-4.1-lite`. Last verified: P04, [9ee66141329a](https://github.com/rampageX/FFmpeg-Forge-Desktop/commit/9ee66141329a5ad10995ba2768ba3b81e549216d), 10/10 push CI passed; [scene outputs](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48464397059). Active: P05 submitted, CI pending.
 
 Completed: P01–P04. Remaining: P05–P14 (10 groups). Groups include review items, not necessarily new implementations.
 
@@ -8,7 +8,7 @@ Completed: P01–P04. Remaining: P05–P14 (10 groups). Groups include review it
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P05 | Review/port | Toolbox #6–12 conventional reframing/tracking only where independent of excluded AI; visual chroma key; no AI dependencies. |
+| P05 | CI pending | Toolbox #6–12 conventional reframing/tracking only where independent of excluded AI; visual chroma key; no AI dependencies. |
 | P06 | Review/port | Toolbox #15–23 specific missing stereo, sheet, thumbnail, MP4 chapter and metadata actions; keep existing equivalent tools. |
 | P07 | Review/port | Toolbox #24–29 local MediaInfo/MKVToolNix/ExifTool/OIIO/RAW and standalone VapourSynth actions; existing local helpers, no new installers. |
 | P08 | Open | Toolbox #30–31 missing upstream image sequence choices and proxy timecode; reuse current output paths. |

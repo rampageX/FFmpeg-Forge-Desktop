@@ -23,7 +23,7 @@ namespace FFmpegForge
         public static readonly string[] ProxyKinds = { "ProRes 422 Proxy (MOV)", "DNxHR LB (MOV)", "H.264 low bitrate (MP4)", "MJPEG intra (MOV)" };
 
         static void Need(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
-        static Job Input(string path)
+        internal static Job Input(string path)
         {
             var j=Fx.Info(path);
             Need(j.Probed&&j.HasVideo&&j.Duration>0&&j.Width>0&&j.Height>0,"Readable video with known duration required.");
@@ -31,13 +31,13 @@ namespace FFmpegForge
             Need(!j.IsInterlaced,"Deinterlace the input before using these tools.");
             return j;
         }
-        static void Run(TCtx c,string args,double duration)
+        internal static void Run(TCtx c,string args,double duration)
         {
             Toolkit.CheckCancel(c.Cancel);string error;
             int code=c.Ff(args,duration,out error);
             Toolkit.CheckCancel(c.Cancel);Need(code==0,"FFmpeg failed: "+error);
         }
-        static string Output(TCtx c,string output,Action<string> action)
+        internal static string Output(TCtx c,string output,Action<string> action)
         {
             Need(!File.Exists(output)&&!Directory.Exists(output),"Output exists: "+output);
             string tmp=Path.Combine(Path.GetDirectoryName(output),".forge-"+Guid.NewGuid().ToString("N")+Path.GetExtension(output));
@@ -46,6 +46,13 @@ namespace FFmpegForge
                 Toolkit.CheckCancel(c.Cancel);Need(File.Exists(tmp)&&new FileInfo(tmp).Length>0,"No output produced.");
                 File.Move(tmp,output);return output;
             }finally{try{File.Delete(tmp);}catch{}}
+        }
+        // Independent FFmpeg-only branch of upstream VisionAi.Reframe (4.1).
+        public static string VerticalBlur(TCtx c,string path)
+        {
+            path=AdvancedRecovery.RequireLocalResource(path);var j=Input(path);
+            const string graph="[0:v:0]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:4,eq=brightness=-0.08[bg];[b]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]";
+            return Output(c,Fx.OutPath(path,"vertical",".mp4"),tmp=>Run(c,"-xerror -protocol_whitelist file -i "+Fx.Q(path)+" -filter_complex "+Fx.Q(graph)+" -map \"[v]\" -map 0:a? -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart "+Fx.Q(tmp),j.Duration));
         }
         public static string Animate(TCtx c,string path)
         {

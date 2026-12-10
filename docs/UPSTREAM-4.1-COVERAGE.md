@@ -28,8 +28,8 @@ Found newer [pinned feature audit](https://github.com/rampageX/FFmpeg-Forge-Desk
 | 2, 351–381 | Scene CSV and EDL exist (10,14); per-scene pictures missing. |
 | 3, 383–392 | Frame-exact FFV1 split exists (14); keyframe-aligned stream-copy split missing. H.264 route needs comparison, not a new scene detector. |
 | 4–5, 394–409 | Silence editing and duplicate removal exist (111–113); compare remaining parameters; G2 covers main queue. |
-| 6–11, 434–475 | AI subject/background/vehicle detection excluded. Distinguish conventional fixed blurred-background reframing, classical OpenCV face fallback and CSRT manual object tracking (#10) from AI detection; inspect source/dependencies before deciding scope. No new AI runtime. |
-| 12, 476 | Interactive visual chroma key (key picker, similarity, softness, despill and background preview); not present in current Toolbox registrations; sticker colorkey is not equivalent. |
+| 6–11, 434–475 | P05 pinned source audit: #7 blurred background is an independent FFmpeg graph, ported. #6, #8–11 excluded: even the classical Haar/CSRT branches require upstream `VisionAi.Missing`, `AiDenoise.Python`, `AiExtras.Vision` and `forge_vision.py` in the AI runtime. No new standalone OpenCV runtime or algorithm rewrite. [Exact source evidence](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48465161893). |
+| 12, 476 | P05 visual chroma key port reuses existing EditorBase/FrameView and FFmpeg key/despill filters; preview, alpha/opaque export and safe key-only main filter handoff. |
 | 13–14, 477–490 | Depth Anything and depth-driven 2D→3D excluded. |
 | 15–20, 506–568 | VR, stereo, animations, stickers, contact sheet, thumbnails exist (12,41–42); compare interleaved stereo, PNG sheet and representative-frame avoidance behavior; do not duplicate core. |
 | 21–23, 575–589 | Smart chapters and MKV chapter/tag editing exist (11,39,111–112,116); MP4 chapter write/edit, chapter import/export syntax and advanced track/global metadata review; use verified copy. |
