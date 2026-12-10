@@ -22,9 +22,10 @@ namespace FFmpegForge
             public string Key,Label;
             public MenuEntry(string key,string label){Key=key;Label=label;}
         }
-        const string ProfessionalGroup="group-professional",MoreVideo="group-video";
+        const string ProfessionalGroup="group-professional",MoreVideo="group-video",MasterVideo="group-mastering",MasterImage="group-image-mastering";
         static bool IsProfessional(LocalQuickConvert.Profile p){return p.Kind==MediaKind.Video&&(p.Key.StartsWith("prores",StringComparison.Ordinal)||p.Key.StartsWith("dnxhr",StringComparison.Ordinal));}
         public static LocalQuickConvert.Profile[] DialogProfiles(string preset){
+            if(preset==MasterVideo||preset==MasterImage)return QuickStudio.Profiles.Where(p=>p.Kind==(preset==MasterVideo?MediaKind.Video:MediaKind.Image)).ToArray();
             if(preset==ProfessionalGroup)return LocalQuickConvert.Profiles.Where(IsProfessional).ToArray();
             if(preset==MoreVideo)return LocalQuickConvert.Profiles.Where(p=>p.Kind==MediaKind.Video).ToArray();
             var p0=LocalQuickConvert.Find(preset);
@@ -33,7 +34,7 @@ namespace FFmpegForge
         static MenuEntry[] Entries(string extension){
             var kind=Video.Contains(extension)?MediaKind.Video:Audio.Contains(extension)?MediaKind.Audio:MediaKind.Image;
             var profiles=LocalQuickConvert.Profiles.Where(x=>x.Kind==kind).ToArray();
-            if(kind!=MediaKind.Video)return profiles.Select(p=>new MenuEntry(p.Key,p.Label)).ToArray();
+            if(kind!=MediaKind.Video){var e=profiles.Select(p=>new MenuEntry(p.Key,p.Label));if(kind==MediaKind.Image)e=e.Concat(new[]{new MenuEntry(MasterImage,"Mastering / resize…")});return e.ToArray();}
             // Explorer can truncate large static cascades. Keep a bounded
             // first level, with every other codec reachable in a visible
             // chooser. Existing activation keys remain valid.
@@ -41,6 +42,7 @@ namespace FFmpegForge
             var entries=shortcuts.Select(k=>LocalQuickConvert.Find(k)).Where(p=>p!=null).Select(p=>new MenuEntry(p.Key,p.Label)).ToList();
             entries.Add(new MenuEntry(ProfessionalGroup,"ProRes / DNxHR profiles…"));
             entries.Add(new MenuEntry(MoreVideo,"All video formats…"));
+            entries.Add(new MenuEntry(MasterVideo,"Mastering codec / resolution…"));
             return entries.ToArray();
         }
         public static bool Parse(string[] args,out string path,out string preset){
@@ -48,10 +50,10 @@ namespace FFmpegForge
             if(args==null||args.Length==0||args[0]!=Activation)return false;
             if(args.Length!=3)throw new InvalidOperationException("Invalid local quick dialog activation.");
             var profile=LocalQuickConvert.Find(args[1]);
-            bool group=args[1]==ProfessionalGroup||args[1]==MoreVideo;
+            bool group=args[1]==ProfessionalGroup||args[1]==MoreVideo||args[1]==MasterVideo||args[1]==MasterImage;
             if(profile==null&&!group)throw new InvalidOperationException("Unknown quick dialog preset.");
             path=AdvancedRecovery.RequireLocalResource(args[2]);
-            if(Formats.KindFromExt(path)!=(group?MediaKind.Video:profile.Kind)||!Extensions.Contains(Formats.ExtOf(path)))throw new InvalidOperationException("Input does not match the quick dialog preset.");
+            if(Formats.KindFromExt(path)!=(group?(args[1]==MasterImage?MediaKind.Image:MediaKind.Video):profile.Kind)||!Extensions.Contains(Formats.ExtOf(path)))throw new InvalidOperationException("Input does not match the quick dialog preset.");
             preset=args[1];return true;
         }
         static string Key(string ext){return "."+ext+@"\shell\"+Verb;}

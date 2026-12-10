@@ -158,6 +158,35 @@ class LocalWatchSmoke
         }
         Console.WriteLine("PASS: bounded Explorer shortcut menu, professional group form and all-video access");
         Console.WriteLine("PASS: per-user Explorer menu registration, GUI activation, ownership and watch lease");
+        Check(QuickStudio.Profiles.Length==25&&QuickStudio.SizesFor("studio-h263").Length==5&&QuickStudio.SizesFor("studio-dnxhd").Length==2,"Mastering inventory");
+        Check(QuickStudio.Profiles.Count(p=>QuickStudio.SizesFor(p.Key).Any(z=>z.Key=="32k"))==3,"32K PNG-only limit");
+        int mw,mh,fw,fh;QuickStudio.Geometry("studio-h264-10","720",144,160,out mw,out mh,out fw,out fh);
+        Check(mw==720&&mh==1280&&fw==720&&fh==800,"Portrait video frame and fit");
+        QuickStudio.Geometry("studio-png16","720",160,144,out mw,out mh,out fw,out fh);
+        Check(mw==800&&mh==720,"Still fit without padding");
+        using(var dialog=new QuickStudioSizeForm("studio-h264-10")){dialog.Show();System.Windows.Forms.Application.DoEvents();Check(dialog.SizeKey=="src"&&dialog.ModelKey=="lanczos","Actual size chooser");dialog.Close();}
+        foreach(string key in new[]{"studio-h264-10","studio-h265-10","studio-av1","studio-hevc422","studio-hevc444","studio-huffyuv","studio-magicyuv","studio-prores-xq"}){
+            string file=QuickStudio.Convert(professional,output,key,"src","lanczos",Console.WriteLine,()=>false);
+            Check(File.Exists(file),"Mastering codec "+key);
+        }
+        string cif=QuickStudio.Convert(fresh,output,"studio-h263","qcif","lanczos",Console.WriteLine,()=>false);
+        Check(Fx.Info(cif).Width==176&&Fx.Info(cif).Height==144,"CIF mastering geometry");
+        string resized=QuickStudio.Convert(fresh,output,"studio-h264-8","720","lanczos",Console.WriteLine,()=>false);
+        Check(Fx.Info(resized).Width==1280&&Fx.Info(resized).Height==720,"Video master frame");
+        foreach(string key in new[]{"studio-seqpng","studio-seqjpg"}){
+            string folder=QuickStudio.Convert(fresh,output,key,"src","lanczos",Console.WriteLine,()=>false);
+            Check(Directory.GetFiles(folder).Length==25,"Mastering sequence "+key);
+        }
+        string png16=QuickStudio.Convert(alpha,output,"studio-png16","src","lanczos",Console.WriteLine,()=>false);
+        Check(File.ReadAllBytes(png16)[24]==16&&File.ReadAllBytes(png16)[25]==6,"PNG16 alpha");
+        string scaled=QuickStudio.Convert(opaque,output,"studio-png8","720","bicubic",Console.WriteLine,()=>false);
+        Check(Fx.Info(scaled).Width==800&&Fx.Info(scaled).Height==720,"Image mastering fit");
+        string hugeSmall=Path.Combine(output,"streaming-writer-test.png"),hugeError;
+        int hugeCode=Huge32K.Run("-hide_banner -nostdin -v error -f lavfi -i color=red:size=16x16:rate=1 -frames:v 1 -f rawvideo -pix_fmt rgb24 pipe:1",16,16,3,false,hugeSmall,false,1,null,()=>false,out hugeError);
+        Check(hugeCode==0&&Fx.Info(hugeSmall).Width==32&&Fx.Info(hugeSmall).Height==32,"Pinned 32K writer small fixture: "+hugeError);
+        Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"group-mastering",fresh},out sp,out sk)&&LocalQuickShell.DialogProfiles(sk).Length==19,"Mastering video group");
+        Check(LocalQuickShell.Parse(new[]{LocalQuickShell.Activation,"group-image-mastering",opaque},out sp,out sk)&&LocalQuickShell.DialogProfiles(sk).Length==6,"Mastering image group");
+        Console.WriteLine("PASS: P11 mastering chooser, codec-specific sizes, actual new codec variants, padded video, fitted image, PNG16 alpha, PNG/JPG sequences and pinned streaming PNG writer");
         Console.WriteLine("PASS: local quick conversion and watch folder stability, duplicate/output loop refusal, lossless pixels, audio output, saved rule reload");
     }
 }

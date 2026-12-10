@@ -133,11 +133,11 @@ namespace FFmpegForge
             }
         }
 
-        static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
+        internal static readonly Dictionary<string,string> ImageDemuxers=new Dictionary<string,string>{
             {"png","png_pipe"},{"jpg","jpeg_pipe"},{"jpeg","jpeg_pipe"},{"bmp","bmp_pipe"},{"webp","webp_pipe"}
         };
         public sealed class ImageInfo {public int Width,Height;public string Pixel,Codec;public bool Alpha;}
-        static ImageInfo ImageProbe(string path,string demuxer)
+        internal static ImageInfo ImageProbe(string path,string demuxer,long maxPixels=33554432)
         {
             string raw=Fx.Probe("-protocol_whitelist file -f "+demuxer+" -count_frames -show_entries stream=codec_type,codec_name,width,height,pix_fmt,nb_read_frames -of json "+Fx.Q(path),30000);
             var root=MiniJson.Parse(raw) as Dictionary<string,object>;object value;
@@ -146,13 +146,13 @@ namespace FFmpegForge
                 throw new InvalidOperationException("Quick image conversion requires exactly one decoded still frame and no other streams.");
             string pixel=MiniJson.Str(streams[0],"pix_fmt");
             var info=new ImageInfo{Width=(int)MiniJson.Num(streams[0],"width",0),Height=(int)MiniJson.Num(streams[0],"height",0),Pixel=pixel,Codec=MiniJson.Str(streams[0],"codec_name")};
-            info.Alpha=new[]{"rgba","bgra","argb","abgr","yuva420p","yuva422p","yuva444p","ya8","gbrap"}.Contains(pixel);
-            if(info.Width<1||info.Height<1||(long)info.Width*info.Height>33554432)
+            info.Alpha=pixel!=null&&(pixel.StartsWith("rgba")||pixel.StartsWith("bgra")||pixel.StartsWith("yuva")||pixel.StartsWith("gbrap")||pixel.StartsWith("ya")||pixel=="argb"||pixel=="abgr");
+            if(info.Width<1||info.Height<1||(long)info.Width*info.Height>maxPixels)
                 throw new InvalidOperationException("Quick image size is outside the supported range.");
             return info;
         }
 
-        static void RejectAnimation(string path,string demux)
+        internal static void RejectAnimation(string path,string demux)
         {
             if(demux!="png_pipe"&&demux!="webp_pipe")return;
             using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
@@ -364,10 +364,11 @@ namespace FFmpegForge
             }
         }
         public void Start(string file,string destination,string preset){StartMany(new[]{file},destination,preset);}
-        public void StartMany(IEnumerable<string> files,string destination,string preset)
+        public void StartMany(IEnumerable<string> files,string destination,string preset,string size=null,string model=null)
         {
             if(stop||busy||!allowed())throw new InvalidOperationException("Another conversion is running.");
-            var profile=LocalQuickConvert.Find(preset);
+            var studio=QuickStudio.Find(preset);var profile=LocalQuickConvert.Find(preset)??studio;
+            if(studio!=null&&(size==null||model==null||!QuickStudio.ScalersFor(preset,size).Contains(model)))throw new InvalidOperationException("Choose a valid mastering resolution and scaler.");
             var inputs=files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if(profile==null||inputs.Length==0||inputs.Length>100)throw new InvalidOperationException("Select 1–100 files and a valid quick preset.");
             foreach(string file in inputs){AdvancedRecovery.RequireLocalResource(file);if(Formats.KindFromExt(file)!=profile.Kind)throw new InvalidOperationException("All files must match the selected preset.");}
@@ -377,7 +378,7 @@ namespace FFmpegForge
                 try{
                     foreach(string file in inputs){
                         if(stop||cancelCurrent)throw new OperationCanceledException();
-                        try{log("Local quick conversion: "+file);log("Completed: "+LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop||cancelCurrent));}
+                        try{log("Local quick conversion: "+file);log("Completed: "+(studio==null?LocalQuickConvert.ConvertFile(file,destination,preset,log,()=>stop||cancelCurrent):QuickStudio.Convert(file,destination,preset,size,model,log,()=>stop||cancelCurrent)));}
                         catch(OperationCanceledException){throw;}
                         catch(Exception ex){log("Local quick conversion failed: "+ex.Message);}
                     }
@@ -403,7 +404,7 @@ namespace FFmpegForge
             ClientSize=new Size(Theme.S(880),Theme.S(420));MinimumSize=new Size(Theme.S(700),Theme.S(360));
             var top=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Theme.S(48),Padding=new Padding(Theme.S(8)),WrapContents=false};
             profiles=new DarkCombo{Width=Theme.S(300),DropDownStyle=ComboBoxStyle.DropDownList};
-            var choices=source==null?LocalQuickConvert.Profiles:LocalQuickShell.DialogProfiles(preset);
+            var choices=source==null?LocalQuickConvert.Profiles.Concat(QuickStudio.Profiles).ToArray():LocalQuickShell.DialogProfiles(preset);
             foreach(var p in choices)profiles.Items.Add(p);profiles.SelectedIndex=Math.Max(0,Array.FindIndex(choices,p=>p.Key==preset));top.Controls.Add(profiles);
             AddButton(top,"Convert file…",145,()=>Quick());
             AddButton(top,"Add watch…",125,()=>Add());
@@ -425,8 +426,14 @@ namespace FFmpegForge
         void RefreshRules(int selected=-1){list.Items.Clear();foreach(var r in service.Rules)list.Items.Add(r);if(selected>=0&&selected<list.Items.Count)list.SelectedIndex=selected;}
         void Quick(){
             using(var d=new OpenFileDialog{Filter=Formats.OpenDialogFilter(),Multiselect=true,FileName=initialSource??""})if(d.ShowDialog(this)==DialogResult.OK)
-            using(var outdir=new FolderBrowserDialog{Description="Choose local output folder"})if(outdir.ShowDialog(this)==DialogResult.OK){
-                service.StartMany(d.FileNames,outdir.SelectedPath,Selected().Key);status.Text="Conversion started; see main log.";
+            {
+                string key=Selected().Key,size=null,model=null;
+                if(QuickStudio.Find(key)!=null)using(var chooser=new QuickStudioSizeForm(key)){
+                    if(chooser.ShowDialog(this)!=DialogResult.OK)return;size=chooser.SizeKey;model=chooser.ModelKey;
+                }
+                using(var outdir=new FolderBrowserDialog{Description="Choose local output folder"})if(outdir.ShowDialog(this)==DialogResult.OK){
+                    service.StartMany(d.FileNames,outdir.SelectedPath,key,size,model);status.Text="Conversion started; see main log.";
+                }
             }
         }
         void ShellMenu(){
@@ -449,6 +456,7 @@ namespace FFmpegForge
         }
         void Add(){
             EnsureEditable();
+            if(QuickStudio.Find(Selected().Key)!=null)throw new InvalidOperationException("Choose an existing watch preset; mastering size choices apply to manual quick conversion.");
             using(var d=new FolderBrowserDialog{Description="Choose a local watched folder"})if(d.ShowDialog(this)==DialogResult.OK){
                 string dest=Path.Combine(d.SelectedPath,"Converted");
                 using(var o=new FolderBrowserDialog{Description="Choose output folder (different from every watch folder)",SelectedPath=d.SelectedPath}){
