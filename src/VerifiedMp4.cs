@@ -99,9 +99,12 @@ namespace FFmpegForge
                     var args=new StringBuilder("-copyts -protocol_whitelist file -f mov -i "+Fx.Q(input));
                     // Always regenerate the chapter representation, never copy
                     // the muxer's internal text track as independent data.
-                    if(target.Count>0){meta=Fx.Temp("toolbox",".ffmeta");File.WriteAllText(meta,ChaptersToFfmetadata(target,duration),new UTF8Encoding(false));args.Append(" -protocol_whitelist file -f ffmetadata -i "+Fx.Q(meta));}
+                    if(target.Count>0){meta=Fx.Temp("toolbox",".ffmeta");File.WriteAllText(meta,ChapterFile(target),new UTF8Encoding(false));args.Append(" -protocol_whitelist file -f ffmetadata -i "+Fx.Q(meta));}
                     args.Append(" -map 0");if(chapterTrack>=0)args.Append(" -map -0:"+chapterTrack);
                     args.Append(" -map_metadata 0 -map_chapters "+(meta==null?"-1":"1")+" -c copy -avoid_negative_ts disabled");
+                    // Match the verified MKV route: ffmetadata stores chapter times only.
+                    // FFmpeg treats a final escaped backslash as line continuation in titles.
+                    for(int k=0;k<target.Count;k++)args.Append(" -metadata:c:"+k+" "+Fx.Q("title="+target[k].Title));
                     if(edits.Count>0)args.Append(" -movflags +use_metadata_tags");
                     foreach(var t in edits.Where(t=>FlagName(t.Key)==null))args.Append((t.Stream<0?" -metadata ":" -metadata:s:"+t.Stream+" ")+Fx.Q(t.Key+"="+t.Value));
                     for(int i=0;i<streams.Count;i++){
