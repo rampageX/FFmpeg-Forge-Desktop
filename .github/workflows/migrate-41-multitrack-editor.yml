@@ -174,7 +174,15 @@ jobs:
                       if(mode==1){
                           var faded=Raw(crossOutput,"-map 0:a:0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade.pcm"));
                           var originalFade=Raw(blue,"-map 0:a:0 -af atrim=end_sample=57600,afade=t=in:ss=0:ns=19200,afade=t=out:ss=48000:ns=9600,pan=stereo|c0=c0|c1=c0 -c:a pcm_s16le -f s16le",Path.Combine(dir,"p10-fade-reference.pcm"));
-                          Check(faded.Skip(10*spf*4).SequenceEqual(originalFade),"Incoming/final audio fade differs from reference");
+                          int lead=10*spf*4;Check(faded.Length-lead==originalFade.Length,"Audio fade sample count mismatch");
+                          Check(faded.Take(lead).All(x=>x==0),"Audio fade starts before the clip");
+                          int maxFadeDelta=0;
+                          // The timeline mixes floating point then converts to s16;
+                          // independent integer afade can differ by one quantization step.
+                          for(int sample=0;sample<originalFade.Length;sample+=2)
+                              maxFadeDelta=Math.Max(maxFadeDelta,Math.Abs((int)BitConverter.ToInt16(faded,lead+sample)-BitConverter.ToInt16(originalFade,sample)));
+                          Console.WriteLine("Audio fade independent PCM16 reference maximum delta: "+maxFadeDelta);
+                          Check(maxFadeDelta<=1,"Incoming/final audio fade differs by more than one PCM16 LSB");
                       }
                   }
                   var sameKeys=new MtProject{W=160,H=96,Fps=25};sameKeys.Tracks.Add(new MtTrack{Name="V1"});
