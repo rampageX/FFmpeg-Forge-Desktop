@@ -37,7 +37,7 @@ namespace FFmpegForge
                 for (int t = 0; t < EqBand.Names.Length; t++) { int tt = t; var it = new ToolStripMenuItem(EqBand.Names[t]) { Checked = Bands[k].Type == t }; it.Click += (s, ev) => { Bands[k].Type = tt; Fire(); }; m.Items.Add(it); }
                 m.Items.Add(new ToolStripSeparator());
                 m.Items.Add("Delete this band", null, (s, ev) => { Bands.RemoveAt(k); sel = -1; Fire(); });
-                m.Closed += (sender, ev) => m.Dispose(); m.Show(this, e.Location); return;
+                TransientMenu.DisposeAfterClose(this,m); m.Show(this, e.Location); return;
             }
             drag = sel >= 0 && e.Button == MouseButtons.Left;
             Invalidate();

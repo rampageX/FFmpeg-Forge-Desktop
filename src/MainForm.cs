@@ -2142,7 +2142,7 @@ namespace FFmpegForge
             for(int i=0;i<names.Length;i++){int k=i+1;menu.Items.Add(names[i],null,(sender,ev)=>AddFilesDialog(k));}
             menu.Items.Add("Add folder…",null,(sender,ev)=>AddFolderDialog());
             menu.Items.Add("Rip DVD / Blu-ray…",null,(sender,ev)=>OpenRip());
-            menu.Closed+=(sender,ev)=>menu.Dispose();menu.Show(owner,new Point(0,owner.Height));
+            TransientMenu.DisposeAfterClose(owner,menu);menu.Show(owner,new Point(0,owner.Height));
         }
         void AddFilesDialog(){AddFilesDialog(1);}
         void AddFilesDialog(int type)

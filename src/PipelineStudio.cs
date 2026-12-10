@@ -478,7 +478,7 @@ namespace FFmpegForge
             public override Color MenuItemSelectedGradientEnd { get { return Theme.Selection; } }
         }
 
-        void Show(ContextMenuStrip m) { m.Closed += (sender,e) => m.Dispose(); m.Show(Cursor.Position); }
+        void Show(ContextMenuStrip m) { TransientMenu.DisposeAfterClose(this,m); m.Show(Cursor.Position); }
 
         public bool ImportClipboardJson(string json){
             if(busy||String.IsNullOrEmpty(json)||json.Length>1048576){Log("Invalid or oversized pipeline JSON.");return false;}
