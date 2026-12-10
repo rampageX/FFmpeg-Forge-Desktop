@@ -112,6 +112,34 @@ class MainGuiPortSmoke {
         Run(removeArgs.Substring("-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ".Length));
         Check(String.IsNullOrEmpty(Fx.Info(removed).Timecode),"Timecode removed");
         Console.WriteLine("PASS: metadata, actual SMPTE timecode write/remove, embedded and external text subtitle burn");
+        string artSource=Path.Combine(root,"covered.flac");
+        Run("-i "+Fx.Q(src)+" -i "+Fx.Q(still)+" -map 0:a -map 1:v -c:a flac -c:v copy -disposition:v:0 attached_pic -metadata title=CoverTest "+Fx.Q(artSource));
+        var artJob=Fx.Info(artSource);
+        Check(artJob.CoverVideoIndex>=0&&artJob.CoverCodec=="png"&&artJob.HasAudio,"Probe attached cover");
+        string artOut=Encode(artJob,locked.Format,"auto",root);
+        AttachedCover.ApplyMlp(artJob,artOut,()=>false,Console.WriteLine);
+        string extracted=Path.Combine(root,"mka-extracted.png");
+        Run("-i "+Fx.Q(artOut)+" -map 0:v:0 -frames:v 1 -c:v copy -f image2 -update 1 "+Fx.Q(extracted));
+        Check(File.ReadAllBytes(still).SequenceEqual(File.ReadAllBytes(extracted)),"MKA cover byte identity");
+        string pcm="-map 0:a:0 -c:a pcm_s24le -f hash -hash sha256 -";
+        Check(Fx.Capture("-v error -i "+Fx.Q(artSource)+" "+pcm).Trim()==Fx.Capture("-v error -i "+Fx.Q(artOut)+" "+pcm).Trim(),"MKA decoded PCM after attaching cover");
+        Console.WriteLine("PASS: MLP/MKA source cover byte identity and decoded PCM");
+        var apeSettings=new ConvSettings{Format=Formats.All.First(f=>f.Ext=="ape"),ApeLevel=2};
+        string apeError,apeOut=Path.Combine(root,"covered.ape");
+        if(args.Length>2){
+            ApeEngine.UserPath=args[2];
+            var ap=ApeEngine.Build(artJob,apeSettings,apeOut,out apeError);
+            Check(ap!=null,"APE plan: "+apeError);
+            int apeRc=ApeEngine.Run(ap,p=>{},Console.WriteLine,()=>false,out apeError);
+            Check(apeRc==0&&File.Exists(apeOut),"APE encode: "+apeError);
+            Check(Fx.Capture("-v error -i "+Fx.Q(artSource)+" "+pcm).Trim()==Fx.Capture("-v error -i "+Fx.Q(apeOut)+" "+pcm).Trim(),"APE decoded PCM");
+            Check(Fx.Probe("-show_entries format_tags=title -of default=nw=1 "+Fx.Q(apeOut)).Contains("CoverTest"),"APE title");
+            Check(Fx.Info(apeOut).CoverVideoIndex>=0,"APE cover");
+            Console.WriteLine("PASS: actual official MAC.exe APE encoding, PCM identity, title and cover");
+        }else if(ApeEngine.ExePath==null){
+            Check(ApeEngine.Build(artJob,apeSettings,apeOut,out apeError)==null&&!String.IsNullOrEmpty(apeError),"Missing MAC.exe explicit refusal");
+            Console.WriteLine("PASS: MAC.exe missing dependency refusal (real APE encode requires external helper)");
+        }
         Console.WriteLine("PASS: actual encoding FPS and preview scope binding");
         Console.WriteLine("PASS: actual main XDCAM HD422, MXF HQX/OP-Atom, mastering HEVC, raw/MKA MLP decoded PCM, disc tree and settings search");
     }

@@ -40,7 +40,9 @@ namespace FFmpegForge
         TableLayoutPanel secVideo, secAudio, secImage, secFilters, secTrim, secOut;
         // video
         ComboBox cbVCodec, cbQuality, cbPreset, cbFps, cbRotate, cbACodec;
-        ComboBox cbBurn, cbTc;
+        ComboBox cbBurn, cbTc, cbApeLevel;
+        Label lblApeLevel, lblApeStatus;
+        FlatBtn btnApePath;
         TextBox txtTc, txtMetaTitle, txtMetaAuthor, txtMetaCopy, txtMetaComment;
         string burnFile;
         NumericUpDown nuNvCrf; Label lblNvCrf, lblNvCrfHint;
@@ -646,6 +648,14 @@ namespace FFmpegForge
             cbCh.SelectedIndexChanged += (s2, e2) => UpdateUpmixRow();
             AddRow(secAudio, "Volume (%)", nuVolume);
             AddRow(secAudio, null, chkNorm);
+            cbApeLevel=Combo(ApeEngine.LevelNames.Cast<object>().ToArray());cbApeLevel.SelectedIndex=2;
+            lblApeLevel=AddRow(secAudio,"APE compression",cbApeLevel);
+            btnApePath=new FlatBtn("Monkey’s Audio encoder…"){Height=Theme.S(32),Dock=DockStyle.Fill};
+            btnApePath.Click+=(sender,ev)=>{if(running)return;using(var d=new OpenFileDialog{Filter="Monkey’s Audio encoder (MAC.exe)|MAC.exe",CheckFileExists=true})
+                if(d.ShowDialog(this)==DialogResult.OK){ApeEngine.UserPath=d.FileName;UpdateApeRows();SaveSettings();}};
+            AddRow(secAudio,null,btnApePath);
+            lblApeStatus=new Label{AutoSize=true,MaximumSize=new Size(Theme.S(400),0),ForeColor=Theme.Muted};
+            AddRow(secAudio,null,lblApeStatus);
             stack.Controls.Add(secAudio);
 
             // Audio tracks (2.1.6): change only the audio, add tracks, video untouched
@@ -1435,6 +1445,14 @@ namespace FFmpegForge
 
         OutFormat CurrentFormat { get { return cbFormat.SelectedItem as OutFormat; } }
 
+        void UpdateApeRows()
+        {
+            if(cbApeLevel==null)return;
+            var f=CurrentFormat;bool on=f!=null&&f.Kind==MediaKind.Audio&&ApeEngine.IsApe(f.ACodec);
+            cbApeLevel.Visible=lblApeLevel.Visible=btnApePath.Visible=lblApeStatus.Visible=on;
+            if(on)lblApeStatus.Text=ApeEngine.Status();
+        }
+
         void OnFormatChanged()
         {
             if (cbFormat.SelectedItem is Separator)
@@ -1458,12 +1476,13 @@ namespace FFmpegForge
             }
             if (f.Kind == MediaKind.Audio)
             {
-                bool lossless = f.ACodec == "flac" || f.ACodec == "alac" || f.ACodec.StartsWith("pcm") || f.ACodec.StartsWith("codec:pcm") || f.ACodec == "wavpack" || f.ACodec == "tta" || f.ACodec == "amr" || DsdEngine.IsDsd(f.ACodec);
+                bool lossless = f.ACodec == "flac" || f.ACodec == "alac" || f.ACodec.StartsWith("pcm") || f.ACodec.StartsWith("codec:pcm") || f.ACodec == "wavpack" || f.ACodec == "tta" || f.ACodec == "amr" || f.ACodec == "mlp" || ApeEngine.IsApe(f.ACodec) || DsdEngine.IsDsd(f.ACodec);
                 cbAKbps.Enabled = !lossless;
-                cbACodec.Enabled = true;
+                cbACodec.Enabled = !ApeEngine.IsApe(f.ACodec);
                 cbACodec.SelectedIndex = 0;
             }
             else cbAKbps.Enabled = true;
+            UpdateApeRows();
             if (f.Kind == MediaKind.Image)
             {
                 bool q = f.VCodec == "mjpeg" || f.VCodec == "webp" || f.VCodec == "avif" || f.VCodec == "heic" || f.VCodec == "jxl" || f.Dynamic;
@@ -1994,6 +2013,10 @@ namespace FFmpegForge
             string why;
             {
                 string ak = s.ACodec == "auto" ? s.Format.ACodec : s.ACodec;
+                if(s.Format.Kind==MediaKind.Audio&&ApeEngine.IsApe(s.Format.ACodec))
+                {
+                    var ap=ApeEngine.Build(job,s,outPath,out err);expected=ap!=null?ap.Expected:0;args=ap!=null?ap.Text():null;return ap!=null;
+                }
                 if (DsdEngine.IsDsd(ak))
                 {
                     expected = 0;
@@ -2388,6 +2411,7 @@ namespace FFmpegForge
             s.Seed = SeedSnapshot(s.Format.Kind);
             s.Vision = VisionSnapshot(s.Format.Kind);
             s.ACodec = cbACodec.SelectedItem is Choice ? ((Choice)cbACodec.SelectedItem).Key : "auto";
+            s.ApeLevel=cbApeLevel.SelectedIndex+1;
             int kb = 0; if (cbAKbps.SelectedIndex > 0) int.TryParse(cbAKbps.Text, out kb);
             s.AKbps = cbAKbps.Enabled ? kb : 0;
             s.SampleRate = RateValues[cbRate.SelectedIndex];
@@ -2911,7 +2935,16 @@ namespace FFmpegForge
                 try
                 {
                     string dsdKey = rs.ACodec == "auto" ? rs.Format.ACodec : rs.ACodec;
-                    if (s.Format.Kind == MediaKind.Audio && DsdEngine.IsDsd(dsdKey))
+                    if(s.Format.Kind==MediaKind.Audio&&ApeEngine.IsApe(s.Format.ACodec))
+                    {
+                        string apeError;var ap=ApeEngine.Build(rjob,rs,outPath,out apeError);
+                        if(ap==null){code=3;lastErr=apeError;}
+                        else{
+                            UI(()=>Log("   Monkey’s Audio: "+ap.Bits+"-bit · "+ApeEngine.LevelNames[ap.Level/1000-1],Theme.Muted));
+                            code=ApeEngine.Run(ap,p=>{job.Progress=pBase+pScale*p;long now=jsw.ElapsedMilliseconds;if(now-lastUi<120&&p<1)return;lastUi=now;double ov=(index+job.Progress)/jobs.Count;UI(()=>{overall.Value=ov;RefreshRow(job);});},line=>UI(()=>Log("   "+line,Theme.Muted)),()=>cancelRequested,out lastErr);
+                        }
+                    }
+                    else if (s.Format.Kind == MediaKind.Audio && DsdEngine.IsDsd(dsdKey))
                     {
                         string derr;
                         var dp = DsdEngine.Build(rjob, rs, dsdKey, outPath, out derr);
@@ -3076,6 +3109,11 @@ namespace FFmpegForge
                     if (!Cover.Supported(cext)) UI(() => Log("   Cover / thumbnail: not supported for ." + cext + " files (MP4, M4V and MKV only) — skipped.", Theme.Accent1));
                     else if (Cover.Apply(outPath, sUser, out cerr2)) UI(() => Log("   Cover / thumbnail added (" + (cext == "mkv" ? "cover.jpg attachment" : "attached picture") + ").", Theme.Success));
                     else UI(() => Log("   Cover / thumbnail could not be added: " + cerr2 + " (the video itself is fine).", Theme.Accent1));
+                }
+                if(code==0&&!cancelRequested&&AttachedCover.MlpMka(job,s)){
+                    try{AttachedCover.ApplyMlp(job,outPath,()=>cancelRequested,line=>UI(()=>Log("   "+line,Theme.Muted)));UI(()=>Log("   MKA source cover attached.",Theme.Success));}
+                    catch(OperationCanceledException){code=-1;}
+                    catch(Exception ex){code=3;lastErr=ex.Message;}
                 }
                 if(measuredDestination!=null){
                     try{
@@ -3972,6 +4010,7 @@ namespace FFmpegForge
             { string ca; double cav; if (settings.TryGetValue("cover_at", out ca) && double.TryParse(ca, NumberStyles.Float, CultureInfo.InvariantCulture, out cav)) nuCoverAt.Value = (decimal)Math.Max(0, Math.Min(86400, cav)); }
             cbCover.SelectedIndex = Math.Max(0, Math.Min(2, gi("cover", 0)));
             cbTc.SelectedIndex=Math.Max(0,Math.Min(2,gi("tc_mode",0)));if(settings.TryGetValue("tc_start",out v))txtTc.Text=v;
+            cbApeLevel.SelectedIndex=Math.Max(0,Math.Min(4,gi("ape_level",3)-1));if(settings.TryGetValue("mac_path",out v))ApeEngine.UserPath=v;UpdateApeRows();
             {
                 string sh;
                 if (settings.TryGetValue("speedhist", out sh))
@@ -4058,6 +4097,7 @@ namespace FFmpegForge
                 settings["suggest"] = chkSuggest.Checked ? "1" : "0";
                 settings["cover"] = cbCover.SelectedIndex.ToString(CultureInfo.InvariantCulture);
                 settings["tc_mode"]=cbTc.SelectedIndex.ToString(CultureInfo.InvariantCulture);settings["tc_start"]=txtTc.Text;
+                settings["ape_level"]=(cbApeLevel.SelectedIndex+1).ToString(CultureInfo.InvariantCulture);settings["mac_path"]=ApeEngine.UserPath??"";
                 settings["cover_at"] = ((double)nuCoverAt.Value).ToString(CultureInfo.InvariantCulture);
                 settings["cover_path"] = coverPath ?? "";
                 settings["speedhist"] = string.Join(";", Compression.History.Select(kv => kv.Key + "=" + kv.Value.ToString("0.####", CultureInfo.InvariantCulture)).ToArray());
@@ -4100,8 +4140,8 @@ namespace FFmpegForge
         // Stable choice keys and exact labels prevent index-based codec substitution.
         KeyValuePair<string,Control>[] SessionControls()
         {
-            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","quality_check","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite","burn_subtitles","timecode_mode","timecode_start","meta_title","meta_author","meta_copyright","meta_comment"};
-            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,chkQualityCheck,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite,cbBurn,cbTc,txtTc,txtMetaTitle,txtMetaAuthor,txtMetaCopy,txtMetaComment};
+            string[] names={"video_codec","audio_codec","quality","preset","fps","rotate","image_rotate","video_bitrate","nvenc_cq","still_seconds","subtitles","preview","resume","smart_crop","smart_dedup","quality_check","sequence","deint","field_order","hdr","hdr_peak","image_hdr","image_hdr_peak","keep_video","existing_audio","video_w","video_h","video_aspect","image_w","image_h","image_aspect","audio_bitrate","sample_rate","channels","upmix","volume","normalize","image_quality","extract","extract_value","scale_type","scale_factor","scale_sharpness","scale_optimized","scale_fidelity","scale_chroma","scale_enabled","opti_mult","opti_kernel","opti_sharpness","opti_contrast","opti_enabled","cover_at","cover_mode","trim_start","trim_end","output_dir","same_dir","overwrite","burn_subtitles","timecode_mode","timecode_start","meta_title","meta_author","meta_copyright","meta_comment","ape_level"};
+            Control[] controls={cbVCodec,cbACodec,cbQuality,cbPreset,cbFps,cbRotate,cbImgRotate,nuVBitrate,nuNvCrf,nuStill,chkSubs,chkPreview,chkResumable,chkAutoCrop,chkDedup,chkQualityCheck,cbSeqExport,cbDeint,cbDeintOrder,cbHdr,cbHdrPeak,cbHdrImg,cbHdrPeakImg,chkKeepVideo,cbExistingAudio,resVideo.W,resVideo.H,resVideo.Mode,resImage.W,resImage.H,resImage.Mode,cbAKbps,cbRate,cbCh,cbUpmix,nuVolume,chkNorm,tbImgQ,cbExtract,nuExtractVal,cbScaleType,cbScaleFactor,tbScaleSharp,chkScaleOpt,chkScaleFid,chkScale444,chkScale,cbOptiMult,cbOptiKernel,tbOptiSharp,chkOptiContrast,chkOpti,nuCoverAt,cbCover,txtStart,txtEnd,txtOutDir,chkSameDir,chkOverwrite,cbBurn,cbTc,txtTc,txtMetaTitle,txtMetaAuthor,txtMetaCopy,txtMetaComment,cbApeLevel};
             return names.Select((n,i)=>new KeyValuePair<string,Control>(n,controls[i])).ToArray();
         }
 
@@ -4210,6 +4250,7 @@ namespace FFmpegForge
                 d.Add("burn_subtitles","Off");d.Add("timecode_mode","Keep the source timecode");d.Add("timecode_start","01:00:00:00");
                 foreach(var key in new[]{"meta_title","meta_author","meta_copyright","meta_comment"})d.Add(key,"");
             }
+            if(!d.ContainsKey("ape_level")){d=new Dictionary<string,string>(d);d.Add("ape_level",ApeEngine.LevelNames[2]);}
             bool old=d["schema"]=="forge-conversion-1", catalog=d["schema"]=="forge-conversion-4", advanced=catalog||d["schema"]=="forge-conversion-3";
             SessionRequire((old||advanced||d["schema"]=="forge-conversion-2")&&d.Count==controls.Length+5+(old?0:8)+(advanced?7:0)+(catalog?3:0)&&d.ContainsKey("category")&&d.ContainsKey("format")&&d.ContainsKey("unsupported")&&d.ContainsKey("measured_loudness"),"Unknown or incomplete conversion configuration.");
             SessionRequire(d["unsupported"]=="","Snapshot requires manual restoration: "+d["unsupported"]);

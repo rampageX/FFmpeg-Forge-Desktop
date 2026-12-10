@@ -37,6 +37,8 @@ namespace FFmpegForge
         public long VideoBitrate, AudioBitrate, TotalBitrate;
         public int AudioStreams, SubtitleStreams;
         public string Timecode;
+        public int CoverVideoIndex=-1;
+        public string CoverCodec;
         public readonly List<string> SubtitleCodecs = new List<string>();
         public bool IsHdr { get { return ColorTransfer == "smpte2084" || ColorTransfer == "arib-std-b67"; } }
         public bool Is10Bit { get { return PixFmt != null && (PixFmt.Contains("10") || PixFmt.Contains("12") || PixFmt.Contains("16")); } }
@@ -98,6 +100,7 @@ namespace FFmpegForge
         // audio
         public string ACodec = "auto";
         public int AKbps;
+        public int ApeLevel=3;
         public int SampleRate;
         public string ChLayout = "";
         public int UpmixStyle;        // 0 auto, 1 music, 2 cinema, 3 live, 4 off
@@ -210,17 +213,6 @@ namespace FFmpegForge
             if(s.BurnSubs<0)return null;
             return "subtitles=filename="+FilterCatalog.EscapeValue(s.BurnSubs==999?s.BurnSubsFile:j.Path)+(s.BurnSubs==999?"":":si="+s.BurnSubs);
         }
-        // Quote one Windows process argument, including trailing backslashes and literal quotes.
-        static string Arg(string value)
-        {
-            var b=new StringBuilder("\"");int slashes=0;
-            foreach(char c in value){
-                if(c=='\\'){slashes++;continue;}
-                if(c=='"')b.Append('\\',slashes*2+1);else b.Append('\\',slashes);
-                b.Append(c);slashes=0;
-            }
-            b.Append('\\',slashes*2).Append('"');return b.ToString();
-        }
         public static string Args(Job j,ConvSettings s)
         {
             var f=s.Format;var a=new List<string>();
@@ -229,14 +221,14 @@ namespace FFmpegForge
                 string tc=s.TimecodeMode==1?s.StartTimecode:j.Timecode;
                 if(s.TimecodeMode==2){if(mov)a.Add("-write_tmcd 0");a.Add("-metadata timecode= -metadata:s:v:0 timecode=");}
                 else if(TcValid(tc)){
-                    if(f.Ext=="mkv")a.Add("-metadata "+Arg("timecode="+tc));
-                    else a.Add("-timecode "+Arg(tc));
+                    if(f.Ext=="mkv")a.Add("-metadata "+Fx.Q("timecode="+tc));
+                    else a.Add("-timecode "+Fx.Q(tc));
                 }
             }
             var keys=new[]{"title",f.Kind==MediaKind.Audio?"artist":"author","copyright","comment"};
             var values=new[]{s.MetaTitle,s.MetaAuthor,s.MetaCopyright,s.MetaComment};
             if(mov&&values.Any(v=>!String.IsNullOrWhiteSpace(v)))a.Add("-movflags +use_metadata_tags");
-            for(int i=0;i<keys.Length;i++)if(!String.IsNullOrWhiteSpace(values[i]))a.Add("-metadata "+Arg(keys[i]+"="+values[i].Trim()));
+            for(int i=0;i<keys.Length;i++)if(!String.IsNullOrWhiteSpace(values[i]))a.Add("-metadata "+Fx.Q(keys[i]+"="+values[i].Trim()));
             return String.Join(" ",a.ToArray());
         }
     }
@@ -272,6 +264,7 @@ namespace FFmpegForge
             var post = new List<string>();
             var fmt = s.Format;
             if(fmt.VCodec=="heic"){error="HEIC is a verified two-stage GUI route.";return null;}
+            if(fmt.Kind==MediaKind.Audio&&fmt.Ext=="ape"){error="APE is a two-stage local MAC.exe route.";return null;}
             MediaKind src = job.Kind == MediaKind.Unknown ? (job.HasVideo ? MediaKind.Video : MediaKind.Audio) : job.Kind;
             bool animated = IsAnimatedImageSource(job);
             if (animated) src = MediaKind.Video;
@@ -749,7 +742,7 @@ namespace FFmpegForge
         public static bool HiResPcm(string akey)
         {
             if (akey == null) return false;
-            return akey.StartsWith("pcm") || akey.StartsWith("codec:pcm") || akey == "flac" || akey == "alac" || akey == "wavpack" || akey == "tta" || akey == "mlp" || akey.StartsWith("dsf") || akey.StartsWith("dff");
+            return akey.StartsWith("pcm") || akey.StartsWith("codec:pcm") || akey == "flac" || akey == "alac" || akey == "wavpack" || akey == "tta" || akey == "mlp" || akey == "ape" || akey.StartsWith("dsf") || akey.StartsWith("dff");
         }
 
         public static string AudioFormatArgs(ConvSettings s, bool reencode)
@@ -1058,9 +1051,10 @@ namespace FFmpegForge
                 string o = RunCapture(FFprobe, "-v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,color_transfer,color_primaries,color_space,color_range,field_order,start_time,bit_rate,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate:stream_disposition=attached_pic:stream_tags=timecode:format_tags=timecode -of default=nw=1 \"" + job.Path + "\"", 20000);
                 string codec = null, curCodec = null, curType = null, cfr = null, cafr = null; int cchan = 0, crate = 0; string clay = null; int w = 0, h = 0, cw = 0, ch = 0; bool attached = false;
                 string cprof = null, cpix = null, ctrc = null, cprim = null, cmatrix = null, crange = null, cfo = null; long cbr = 0; bool inFormat = false; double cst = double.NaN;
-                job.AudioStreams = 0; job.AudioRate = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0; job.Timecode=null; job.SubtitleCodecs.Clear();
+                job.AudioStreams = 0; job.AudioRate = 0; job.SubtitleStreams = 0; job.AudioBitrate = 0; job.Timecode=null; job.SubtitleCodecs.Clear(); job.CoverVideoIndex=-1;job.CoverCodec=null;int videoIndex=0;
                 Action flush = () =>
                 {
+                    if(curType=="video"){if(attached&&job.CoverVideoIndex<0){job.CoverVideoIndex=videoIndex;job.CoverCodec=curCodec;}videoIndex++;}
                     if (curType == "video" && !attached) { job.HasVideo = true; if (codec == null) { codec = curCodec; w = cw; h = ch; job.Width = cw; job.Height = ch; SetFps(job, cfr, cafr); job.VideoCodec = curCodec; job.VideoProfile = cprof; job.PixFmt = cpix; job.ColorTransfer = ctrc; job.ColorPrimaries = cprim; job.ColorSpace = cmatrix; job.ColorRange = crange; job.FieldOrder = cfo; job.VideoBitrate = cbr; job.VideoStart = cst; } }
                     if (curType == "audio") { if (job.AudioStreams==0) { job.AudioRate=crate; job.AudioChannels = cchan; job.AudioCodec = curCodec; job.AudioLayout = clay; job.AudioStart = cst; } job.HasAudio = true; job.AudioStreams++; job.AudioBitrate += cbr; if (codec == null && !job.HasVideo) codec = curCodec; }
                     if (curType == "subtitle") { job.SubtitleStreams++; job.SubtitleCodecs.Add(curCodec??""); }

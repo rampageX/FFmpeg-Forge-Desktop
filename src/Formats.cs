@@ -203,6 +203,7 @@ namespace FFmpegForge
             A("mka",  "MKA — Matroska Audio (Opus)", "opus");
             A("wv",   "WV — WavPack (lossless)", "wavpack");
             A("tta",  "TTA — True Audio (lossless)", "tta");
+            A("ape",  "APE — Monkey’s Audio (external MAC.exe)", "ape");
             A("caf",  "CAF — Core Audio (ALAC)", "alac");
             A("au",   "AU — Sun / NeXT", "pcm16be");
             A("w64",  "W64 — Sony Wave64", "pcm24");
