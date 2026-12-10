@@ -133,6 +133,23 @@ E = evidenced equivalent exists for some routes; B = baseline counterpart; G = c
 | VisionNext.cs | R | Preserve baseline; audit conventional deltas; no new AI/network |
 | WatchFolders.cs | E | LocalWatchFolders/LocalQuickShell; 94–96,98,114–115,117–118 |
 
+## Three-way audit result (2026-12-10)
+
+[Run 48455527718](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48455527718), job 148842493718, audit commit 5e1fe3fa9d251510dd6fa8fee0abc18a12d35d81: completed/success. All seven substantive steps passed. Artifact [forge41-reconciliation-evidence](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48455527718/artifacts/16357314892), expires 2026-12-24. Log RECONCILE contains 73 rows (normalized text hashes).
+
+| Relation to original Lite / current branch | Count |
+|---|---:|
+| Upstream equals baseline; current equals upstream | 7 |
+| Upstream equals baseline; current diverged | 1 |
+| Upstream changed; current equals baseline | 11 |
+| Upstream changed; current diverged | 6 |
+| No same-name baseline; current same-name file diverges from upstream | 14 |
+| No same-name baseline or current file | 34 |
+
+The 11 inherited files with unapplied upstream text changes are AiDenoise, AudioTracks, Controls, Design216, DiscRip, Filters, Qtgmc, RazorNext, RipForm, SeedVR2, VisionNext. Review actual deltas, separating conventional behavior from excluded AI features and intentional Lite UI differences. Six changed inherited files with independently modified current implementations: Engine, Formats, MainForm, Preview, Program, Rtx. Compression diverges locally even though upstream matches baseline. Neither a changed hash nor an absent same-name file proves a missing feature. The 34 absent same-name files include excluded modules and split/renamed implementations.
+
+Artifact publication and log inventory verified; individual diff contents not yet reviewed in full. Review gate remains open; no runtime implementation or batch 120.
+
 ## Review gate
 
 Next: exact local entry and behavior diff for R/B/E items, particularly Toolbox registrations, UI and main queue, then consolidate actionable gaps. Do not turn fixture admission limits into new features unless a named upstream requirement warrants it. No batch 120 until the remaining work inventory is reviewed. Keep owner hardware/UI acceptance separate. Document-only changes are not implementation batches. If context pressure, missing evidence, duplication, unexpected scope growth or repeated CI failures threaten correctness, explicitly warn owner and stop advancing batch numbers. Do not silently replay the queue. Automated tasks remain CI-only, no branch mutation.
