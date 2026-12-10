@@ -102,4 +102,11 @@ jobs:
               }
             }
           }
+          # QuickConvert studio resolution/codec families and non-AI fitting.
+          $quick = @(Get-Content -LiteralPath (Join-Path $up 'QuickConvert.cs'))
+          for ($i=0; $i -lt $quick.Count; $i++) {
+            if ($i -ge 77 -and $i -lt 193 -or $i -ge 260 -and $i -lt 510) {
+              Write-Output ("QUICK_AUDIT {0}: {1}" -f ($i+1),$quick[$i])
+            }
+          }
           "Source comparison is inventory evidence, not feature parity certification." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
