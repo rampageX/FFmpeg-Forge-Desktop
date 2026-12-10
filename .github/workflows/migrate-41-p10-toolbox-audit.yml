@@ -46,3 +46,7 @@ jobs:
           foreach($f in Get-ChildItem $root -Filter '*.cs' | Where-Object {$_.Name -match 'Multitrack|Benchmark|Recovery|Session|Plugin|Preset|PipelineStudio|NodeEditor|Report|Monitor|ProTools|MainFormTools|PipelineEngine'}){
             Select-String -Path $f.FullName -Pattern 'new FlatBtn|Button\(|Btn\(|\.Items.Add\(|new ToolStripMenuItem|new TTool|new NodeDef|Register\(|public (static )?(class|void|string|bool)' | ForEach-Object {Write-Output ("P10 {0}:{1}: {2}" -f $f.Name,$_.LineNumber,$_.Line)}
           }
+          foreach($spec in @(@('ProTools.cs',585,735),@('Multitrack.cs',392,490),@('Multitrack.cs',690,765),@('PipelineStudio.cs',260,286),@('PipelineStudio.cs',610,640))){
+            $lines=@(Get-Content (Join-Path $root $spec[0]))
+            for($i=$spec[1];$i -le [Math]::Min($spec[2],$lines.Count);$i++){Write-Output ("P10_DETAIL {0}:{1}: {2}" -f $spec[0],$i,$lines[$i-1])}
+          }
