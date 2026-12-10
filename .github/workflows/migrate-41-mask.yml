@@ -3,7 +3,7 @@ name: Forge Lite 4.1 migration - graphic mask
 on:
   push:
     branches: [test/upstream-4.1-lite]
-    paths: ['src/MulticamTimeline.cs','src/GraphicMask.cs','src/MaskEditorForm.cs','src/MulticamDelivery.cs','.github/workflows/migrate-41-mask.yml']
+    paths: ['src/MulticamTimeline.cs','src/GraphicMask.cs','src/MaskEditorForm.cs','src/MulticamDelivery.cs','src/MainForm.cs','src/ToolboxForm.cs','.github/workflows/migrate-41-mask.yml']
   workflow_dispatch:
 
 permissions:
@@ -138,6 +138,33 @@ jobs:
                           using(var b=new Bitmap(c.Width,c.Height))c.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));
                       }
                       ed.Close();
+                  }
+                  // Actual host acceptance, session serialization and normal CommandBuilder conversion.
+                  using(var host=new MainForm()){
+                      var iface=(IToolHost)host;
+                      m.Encoder=1;m.Effect=5;m.Feather=12;m.Invert=false;
+                      string reference=GraphicMask.Export(src,m,C());
+                      GraphicMask.AddToFilters(src,s,m,iface,C());
+                      var filters=(List<FilterEntry>)typeof(MainForm).GetField("filters",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(host);
+                      Check(filters.Count==1&&filters[0].Enabled&&GraphicMask.IsHandoff(filters[0].Expr),"Main filter list handoff");
+                      string expr=filters[0].Expr;
+                      Check(!GraphicMask.IsHandoff(expr+",movie=evil")&&!GraphicMask.IsHandoff(expr.Replace("drawbox=c=black:t=fill","movie=evil")),"Unexpected filter accepted");
+                      var copy=FilterEntry.Parse(filters[0].Serialize());
+                      Check(copy!=null&&copy.Expr==expr,"Filter serialization");
+                      var settings=new ConvSettings{Format=Formats.All.First(x=>x.Ext=="mkv"&&x.VCodec=="ffv1"),Filters=new List<FilterEntry>{copy},ExistingAudio=1};
+                      string target=Path.Combine(dir,"main-mask.mkv"),err;double expected;
+                      string command=CommandBuilder.Build(Fx.Info(src),settings,target,out expected,out err);
+                      Check(command!=null&&command.Contains("maskedmerge"),"Main command omitted mask: "+err);
+                      Check(Fx.Run(command,expected,null,Console.WriteLine,()=>false,out err)==0,"Main conversion failed: "+err);
+                      var decoded=Raw(target,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"main-mask.yuv"));
+                      var referenceRaw=Raw(reference,"-map 0:v:0 -pix_fmt yuv420p -c:v rawvideo -f rawvideo",Path.Combine(dir,"main-reference.yuv"));
+                      Check(decoded.SequenceEqual(referenceRaw),"Main conversion mask differs from standalone export");
+                      // Chained ordinary filters must still be accepted by the single-input/output graph.
+                      settings.Filters.Insert(0,new FilterEntry{Kind='V',Expr="null"});
+                      settings.Filters.Add(new FilterEntry{Kind='V',Expr="hflip"});
+                      command=CommandBuilder.Build(Fx.Info(src),settings,Path.Combine(dir,"main-chain.mkv"),out expected,out err);
+                      Check(command!=null&&Fx.Run(command,expected,null,Console.WriteLine,()=>false,out err)==0,"Chained mask conversion: "+err);
+                      Console.WriteLine("PASS: main filter host, strict handoff grammar, session expression roundtrip, normal lossless conversion equals standalone mask, neighboring filters");
                   }
                   Console.WriteLine("PASS: rectangle/ellipse/polygon raster, feather, inversion, all nine effect exports, half-open time range, exact unselected pixels, preview identity, copied two audio tracks, H264, cancel and STA mouse drawing");
               }

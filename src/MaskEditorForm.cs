@@ -122,7 +122,8 @@ namespace FFmpegForge
             button("Preview effect",()=>RequestPreview(true));
             encoder=Combo(new[]{"H.264 CRF17 (CPU)","FFV1 lossless (CPU)"});encoder.SelectedIndex=1;field("Output codec",encoder);
             button("Export masked video",ExportAsync);
-            var hint=new Label{Text="Polygon: click vertices, double-click to finish. Static source-coordinate mask. Output MKV, copied audio. Main conversion-filter integration not enabled.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};
+            if(host!=null)button("Add to the conversion filters",()=>AddToFilters(host));
+            var hint=new Label{Text="Polygon: click vertices, double-click to finish. Static source-coordinate mask. Output MKV, copied audio. Add to filters uses source coordinates and conversion-input frame numbers; review the queue and filter order.",Dock=DockStyle.Fill,ForeColor=Theme.Muted};
             int hr=table.RowCount++;table.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(85)));table.Controls.Add(hint,0,hr);table.SetColumnSpan(hint,2);
             settings.Controls.Add(table);
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Theme.S(330)));body.Controls.Add(images,0,0);body.Controls.Add(settings,1,0);
@@ -166,6 +167,7 @@ namespace FFmpegForge
             if(source==null)return;var p=path;var s=source;int f=(int)frame.Value;var m=filtered?Snapshot():null;
             Work(()=>{var b=GraphicMask.Preview(p,s,m,f,Context());return ()=>{if(filtered){ClearResult();result.Image=b;}else{SetSourceImage(b);ClearResult();}};});
         }
+        void AddToFilters(IToolHost host){if(source==null)return;var m=Snapshot();var p=path;var s=source;Work(()=>{GraphicMask.AddToFilters(p,s,m,host,Context());return null;});}
         void ExportAsync(){if(source==null)return;var m=Snapshot();var p=path;Work(()=>{string o=GraphicMask.Export(p,m,Context());return ()=>Log("Exported: "+o);});}
     }
 }

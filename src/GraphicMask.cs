@@ -134,6 +134,52 @@ namespace FFmpegForge
             string codes="setparams=range=full:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
             return "[0:v:0]split[orig0][fx];[orig0]"+codes+"[orig];[fx]"+m.EffectFilter()+",format=yuv420p,"+Tags+","+codes+"[processed];[1:v:0]"+codes+"[mask];[orig][processed][mask]maskedmerge=enable='"+on+"'"+trim+",setsar=1,"+Tags+"[out]";
         }
+        // Upstream hands a persistent local mask and a single-input/output
+        // filter chain to the conversion window. Reuse the exact native-plane
+        // raster rather than recomputing it as an RGB overlay.
+        static string HandoffPath(string id){
+            return Path.Combine(AppPaths.DataDir,"masks","mask_"+id+".mkv");
+        }
+        const string FullCodes="setparams=range=full:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+        static string HandoffChain(string id,string effect,int first,int last){
+            string p=HandoffPath(id),l="gm"+id;
+            Need(p.IndexOfAny(new[]{'\'','"','\r','\n'})<0,"Mask asset directory contains an unsupported quote or newline.");
+            return "split["+l+"o]["+l+"f];["+l+"o]"+FullCodes+"["+l+"a];["+l+"f]"+effect+",format=yuv420p,"+Tags+","+FullCodes+"["+l+"b];movie=filename='"+Fx.FilterPath(p)+"':format_name=matroska:dec_threads=1,"+FullCodes+"["+l+"m];["+l+"a]["+l+"b]["+l+"m]maskedmerge=enable='gte(n,"+first+")*lt(n,"+last+")',setsar=1,"+Tags;
+        }
+        public static bool IsHandoff(string expression){
+            if(String.IsNullOrEmpty(expression)||expression.Length>4096)return false;
+            var id=Regex.Match(expression,@"\Asplit\[gm([a-f0-9]{32})o\]");
+            var range=Regex.Match(expression,@"maskedmerge=enable='gte\(n,([0-9]{1,5})\)\*lt\(n,([0-9]{1,5})\)'");
+            if(!id.Success||!range.Success)return false;
+            int first=int.Parse(range.Groups[1].Value,Fx.IC),last=int.Parse(range.Groups[2].Value,Fx.IC);
+            if(first<0||last<=first||last>18000)return false;
+            string key=id.Groups[1].Value;
+            try{
+                if(!File.Exists(AdvancedRecovery.RequireLocalResource(HandoffPath(key))))return false;
+                for(int mode=0;mode<Effects.Length;mode++)for(int strength=0;strength<=100;strength++){
+                    var m=new GraphicMask{Effect=mode,Strength=strength};
+                    if(expression==HandoffChain(key,m.EffectFilter(),first,last))return true;
+                }
+            }catch(InvalidOperationException){}
+            return false;
+        }
+        public static void AddToFilters(string path,Source s,GraphicMask m,IToolHost host,TCtx c){
+            Need(host!=null,"Main conversion window is required.");
+            Toolkit.CheckCancel(c.Cancel);m.Validate(s.W,s.H,s.Frames);
+            var f=new FileInfo(path);Need(f.Exists&&f.Length==s.Size&&f.LastWriteTimeUtc==s.Stamp,"Source changed since loading the mask.");
+            string id=Guid.NewGuid().ToString("N"),asset=HandoffPath(id);
+            string chain=HandoffChain(id,m.EffectFilter(),m.First,m.Last<0?s.Frames:m.Last);
+            string raw=Fx.Temp("mask-alpha",".yuv");
+            bool accepted=false;
+            try{
+                Directory.CreateDirectory(Path.GetDirectoryName(asset));
+                File.WriteAllBytes(raw,m.Raster(s.W,s.H,c.Cancel));
+                Run(c,"-f rawvideo -pixel_format yuv420p -video_size "+s.W+"x"+s.H+" -framerate "+s.Fps+" -i "+Fx.Q(raw)+" -frames:v 1 -an -c:v ffv1 -pix_fmt yuv420p "+Fx.Q(asset),0);
+                Toolkit.CheckCancel(c.Cancel);Need(File.Exists(asset)&&new FileInfo(asset).Length>0,"Mask asset missing.");
+                host.AddVideoFilter(chain);accepted=true;
+                c.Log("Added to the conversion filters. Static source-coordinate mask; frame range is relative to the conversion input. Keep the mask asset: "+asset);
+            }finally{try{File.Delete(raw);}catch{}if(!accepted)try{File.Delete(asset);}catch{}}
+        }
         static string Inputs(string path,string mask,Source s){
             return "-copyts -f matroska -noautorotate -i "+Fx.Q(path)+" -f rawvideo -pixel_format yuv420p -video_size "+s.W+"x"+s.H+" -framerate "+s.Fps+" -i "+Fx.Q(mask);
         }
