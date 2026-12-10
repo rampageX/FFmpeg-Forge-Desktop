@@ -24,8 +24,15 @@ namespace FFmpegForge
             if(Method==0)chain="format=yuva444p,chromakey=color="+hex+":similarity="+Fx.F(Similarity)+":blend="+Fx.F(Softness);
             else if(Method==1)chain="format=rgba,colorkey=color="+hex+":similarity="+Fx.F(Similarity*1.6)+":blend="+Fx.F(Softness);
             else{
-                double max=Math.Max(Key.R,Math.Max(Key.G,Key.B)),min=Math.Min(Key.R,Math.Min(Key.G,Key.B));
-                chain="format=yuva444p,hsvkey=hue="+Fx.F(Key.GetHue())+":sat="+Fx.F(max==0?0:(max-min)/max)+":val="+Fx.F(max/255)+":similarity="+Fx.F(Similarity)+":blend="+Fx.F(Softness);
+                // hsvkey measures polar YUV chroma and luma, not System.Drawing HSL/HSV.
+                // Use the SDR BT.601 limited-range reference (same RGB-to-YUV convention as chromakey).
+                // vf_hsvkey.c applies its own hue rotation: (526 - hue_opt) modulo 360.
+                double y=16+0.257*Key.R+0.504*Key.G+0.098*Key.B;
+                double u=-0.148*Key.R-0.291*Key.G+0.439*Key.B;
+                double v=0.439*Key.R-0.368*Key.G-0.071*Key.B;
+                double hue=(526-(Math.Atan2(u,v)+Math.PI)*180/Math.PI)%360;
+                double sat=Math.Sqrt(u*u+v*v)/(127.5*Math.Sqrt(2));
+                chain="format=yuva444p,hsvkey=hue="+Fx.F(hue)+":sat="+Fx.F(sat)+":val="+Fx.F(y/255)+":similarity="+Fx.F(Similarity)+":blend="+Fx.F(Softness);
             }
             if(Spill>0)chain+=",format=gbrap,despill=type="+(Spill==1?"green":"blue")+":mix="+Fx.F(SpillMix)+":expand="+Fx.F(SpillMix*0.5);
             // Same upstream alpha-only erosion/softening, expressed as a simple filter chain.
@@ -97,7 +104,7 @@ namespace FFmpegForge
         public ChromaKeyForm(string file,IToolHost host):base("Chroma key",file){
             this.host=host;
             Head("Key colour");swatch=new Panel{Dock=DockStyle.Top,Height=Theme.S(30),BackColor=key};AddSide(swatch);
-            Button("Pick the colour on the picture",()=>{if(original==null)return;picking=true;View.Cursor=Cursors.Cross;Log("Click the screen colour.");});
+            Button("Pick the colour on the picture",()=>{if(original==null)return;picking=true;View.Image=new Bitmap(original);View.Cursor=Cursors.Cross;Log("Click the screen colour on the original picture.");});
             Button("Choose a colour…",()=>{using(var dialog=new ColorDialog{Color=key,FullOpen=true})if(dialog.ShowDialog(this)==DialogResult.OK){key=dialog.Color;swatch.BackColor=key;Changed();}});
             Head("Keying");
             mode=Combo("Method",0,"chromakey (YUV, soft edges)","colorkey (RGB)","hsvkey (hue based)");
@@ -162,7 +169,7 @@ namespace FFmpegForge
                 try{
                     BeginInvoke((Action)(()=>{
                         previewBusy=false;
-                        if(!IsDisposed&&Src!=null&&Src.Path==path&&seq==revision&&error==null&&!refreshPending){
+                        if(!IsDisposed&&Src!=null&&Src.Path==path&&seq==revision&&error==null&&!refreshPending&&!picking){
                             if(original!=null)original.Dispose();original=orig;orig=null;
                             var old=View.Under;View.Under=under;under=null;if(old!=null)old.Dispose();
                             View.Checker=settings.Background==0;View.Image=keyed;keyed=null;
