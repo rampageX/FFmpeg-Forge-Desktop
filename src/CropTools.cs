@@ -41,7 +41,8 @@ namespace FFmpegForge
             Toolkit.CheckCancel(c.Cancel);VerifiedMkv.CheckPath(path);path=AdvancedRecovery.RequireLocalResource(path);
             AdvancedRecovery.RequireLocalResource(Runner.FFmpeg);AdvancedRecovery.RequireLocalResource(Runner.FFprobe);
             string dir=LocalQuickConvert.LocalDirectory(Path.GetDirectoryName(path),false);
-            int action=c.I("action");Need(action==0||action==1,"Unknown crop action.");
+            int action=c.I("action");Need(action>=0&&action<=2,"Unknown crop action.");
+            if(action==2)Need(c.Host!=null&&c.Files.Count==1,"Select exactly one source to add a crop filter to the main window.");
             using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
                 var j=Fx.Info(path);var inv=Inventory(path);var streams=Items(inv,"streams");
                 Need(ColorProduction.SdrSpace(j)=="709"&&j.PixFmt=="yuv420p"&&j.Width>=16&&j.Height>=16&&j.Width%2==0&&j.Height%2==0&&(long)j.Width*j.Height<=33554432&&j.FpsDen>0&&j.FpsNum%j.FpsDen==0,"Crop export requires tagged progressive Rec.709 8-bit CFR.");
@@ -53,6 +54,7 @@ namespace FFmpegForge
                 var crop=Measure(path,"matroska",j.Width,j.Height,frames,c.Cancel,vp=>c.Progress(vp*0.3));
                 c.Log("Scanned "+crop.Frames+" frames: "+(crop.Expression??"no consistent black bars."));
                 if(action==0||crop.Expression==null){c.Progress(1);return null;}
+                if(action==2){Toolkit.CheckCancel(c.Cancel);c.Host.AddVideoFilter(crop.Expression);c.Log("Crop added to global conversion filters; review its geometry before converting other sources.");c.Progress(1);return null;}
                 string output=Fx.OutPath(path,"cropped",".mkv"),temp=Path.Combine(dir,".forge-"+Guid.NewGuid().ToString("N")+".mkv");
                 try{
                     Need(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace>checked((long)crop.W*crop.H*2*frames+locked.Length+1048576),"Insufficient free space for lossless crop.");

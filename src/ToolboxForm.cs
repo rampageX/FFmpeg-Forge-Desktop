@@ -315,8 +315,8 @@ namespace FFmpegForge
                 if(!Toolkit.CropDetect(j,out w,out h,out x,out y,c.Cancel)){c.Log("No crop suggested.");return null;}
                 c.Log("crop="+w+":"+h+":"+x+":"+y);return null;
             }});
-            l.Add(new TTool {Cat=C,No="CROP",Name="Remove black bars (verified copy)",Desc="Scan every decoded frame, retain the union of all detected content, align crop to chroma boundaries. Export FFV1 MKV with all audio packets copied. Tagged Rec.709 8-bit progressive CFR local MKV; no chapters/extra streams. Near-black picture detail may affect measurement; review output.",Run=CropTools.Export}
-                .Add(TParam.Pick("action","Action",0,"Measure only","Export cropped copy")));
+            l.Add(new TTool {Cat=C,No="CROP",Name="Remove black bars (verified copy)",Desc="Scan every decoded frame, retain the union of all detected content, align crop to chroma boundaries. Export FFV1 MKV with all audio packets copied. Tagged Rec.709 8-bit progressive CFR local MKV; no chapters/extra streams. Near-black detail may affect measurement. Add-to-filters uses one source and affects the global conversion filter list; review before encoding.",Run=CropTools.Export}
+                .Add(includePluginApply?TParam.Pick("action","Action",0,"Measure only","Export cropped copy","Add to conversion filters"):TParam.Pick("action","Action",0,"Measure only","Export cropped copy")));
             l.Add(new TTool {Cat=C,No="2",Name="Detect scenes",Desc="FFmpeg scdet scene-change timestamps and scores in CSV. Threshold and minimum scene interval.",Run=(c,f)=>{
                 var j=Video(f);var sc=Toolkit.Scenes(f,c.N("thr"),c.N("gap"),c.Cancel,c.Progress);
                 var sb=new StringBuilder("scene,start,end,score\n");var starts=new List<double>{0};starts.AddRange(sc.Where(x=>x.Key>0&&x.Key<j.Duration).Select(x=>x.Key));

@@ -1,7 +1,7 @@
 # Forge Lite 3.0.0 — 4.1 migration control sheet
 
-Updated 2026-12-10. Functional work frozen for reconciliation at batch 119.
-117 retained batches (1–71, 74–119) have recorded passing Windows CI; 72–73 withdrawn. No batch 120 implementation yet. Last verified implementation: 1f252988f29a352d5b643e73d7c525f31cab72a0. Last pre-reconciliation HEAD: 7e550df43b75daeb4834ce11c54e1116b2020ba7.
+Updated 2026-12-10. Reconciliation is sufficient to resume the bounded porting queue; final feature coverage is not certified. Active work: P01 Toolbox crop filter handoff, implementation submitted; CI pending.
+117 retained batches (1–71, 74–119) have recorded passing Windows CI; 72–73 withdrawn. Batch 120 candidate P01 is active, not yet verified. Last verified implementation: 1f252988f29a352d5b643e73d7c525f31cab72a0. Last pre-reconciliation HEAD: 7e550df43b75daeb4834ce11c54e1116b2020ba7.
 
 **Read this short control sheet first.** Detailed evidence: [CI history 1–119](UPSTREAM-4.1-CI-HISTORY.md). Historical outstanding-gate prose is superseded; preserved in Git at the pre-reconciliation HEAD. This sheet reconciles recorded evidence, not a fresh exhaustive upstream-source audit. Do not infer feature parity from a passing test or missing filename.
 
@@ -44,16 +44,30 @@ Status: V = implemented and fixture-verified for the documented route; P = imple
 
 Port existing upstream 4.1 non-AI local GUI features, not new product development. Prefer direct transplantation with minimal adaptations and existing Lite equivalents; fix only obvious demonstrable bugs or integration blockers. No new AI upgrades, CLI, network features, OFX or Photoshop. Preserve Lite UI and existing functionality. Scope expansion, algorithm redesign, extra formats or edge-case matrices beyond actual upstream behavior belong in a separate optional TODO, not the release gate. Freeze a finite, uniquely numbered feature checklist and completion criteria before restarting implementation. Close items on proportionate CI evidence and retain consolidated final owner acceptance, not per-feature manual tests. Proactively stop and report scope creep or lost context.
 
-## Actionable next work (not a claim of exhaustive parity)
+## Active bounded porting checklist
 
-Second reconciliation pass: Toolbox and QuickConvert entry deltas recorded in COVERAGE.md; independently confirmed all 16 push CI runs on batch 119. All 29 original Lite C# files retained (22 identical Git blobs, seven modified). Added an audit-only, non-scheduled three-way source comparison to existing audit-41-completion.yml at 5e1fe3fa9d251510dd6fa8fee0abc18a12d35d81; its CI passed on run [48455527718](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48455527718), all 73 module relations and artifact publication verified. Eleven inherited files retain baseline text despite upstream changes; six inherited files have both upstream and Lite changes. Review actual diffs and feature equivalence before closing the review gate; individual diff contents are not yet fully reviewed. No implementation batch or runtime changes; do not resume functional migration solely on the basis of source file counts or prior green CI.
+Audit: [source coverage](UPSTREAM-4.1-COVERAGE.md), [three-way CI 48455527718](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48455527718), last verified implementation 119 (16/16 push workflows success). Preserve existing Lite and excluded AI-related baseline files; unchanged or differently named source is not an implementation task. The broad inventory above is historical route evidence only, not a work queue.
 
-Current audit: [73-file coverage reconciliation](UPSTREAM-4.1-COVERAGE.md). Preliminary mapping complete; exhaustive behavior comparison remains open. G1/G2 are main per-file crop/dedup omissions, G3 is optional post-encode quality metrics (owner decision, default off), G4/G5 require further source comparison. Do not start implementation until review gate is satisfied.
+The following fixed feature groups are the remaining review/porting boundary. Subitems may be marked equivalent or excluded on source evidence, not reopened for extra optimization. New items require a concrete pinned upstream entry and a documented correction to this inventory, not scope expansion.
 
-1. Reconcile the pinned upstream 73-file audit, particularly actual local GUI entry points, against current source and this inventory. Prior audit: [48313657778](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48313657778), job 148337165088. For each uncovered item record exact upstream file/entry, existing Lite equivalent or missing behavior, target route and test. Do not open a new batch just to expand a fixture restriction without a documented upstream requirement.
-2. Candidate batch 120: main filter-list black-bar crop integration. Confirm upstream requires it and verify existing Lite crop UI before implementing. Batch 113 duplicate-frame and batch 49 mask integration are similarly candidates, not blanket authorization to rewrite existing functionality.
-3. Resolve verified missing features within owner scope; retain explicit failure for unqualified paths. Separate actual parity gaps from optional improvements and owner-only acceptance.
-4. Run consolidated Windows regression and packaging audit; produce one owner hardware/UI acceptance package. No merge or release before approval.
+| ID | State | Specific upstream behavior / completion criterion |
+|---|---|---|
+| P01 | Active / CI pending | Toolbox #1 add measured crop to main filters; one source, no export, review global filter; reuse existing measurement and host. |
+| P02 | Open | Main Smart Crop + Smart Dedup (MainFormTools.cs:97–154); per-file options, default off, existing routes and VFR sound sync. |
+| P03 | Open | QualityCheck.cs: optional post-encode VMAF/PSNR/SSIM, default off, no hidden retry. |
+| P04 | Open | Toolbox #2–3 scene pictures and keyframe stream-copy split; reuse existing scene detection. |
+| P05 | Review/port | Toolbox #6–12 conventional reframing/tracking only where independent of excluded AI; visual chroma key; no AI dependencies. |
+| P06 | Review/port | Toolbox #15–23 specific missing stereo, sheet, thumbnail, MP4 chapter and metadata actions; keep existing equivalent tools. |
+| P07 | Review/port | Toolbox #24–29 local MediaInfo/MKVToolNix/ExifTool/OIIO/RAW and standalone VapourSynth actions; existing local helpers, no new installers. |
+| P08 | Open | Toolbox #30–31 missing upstream image sequence choices and proxy timecode; reuse current output paths. |
+| P09 | Open | Toolbox #37 mask-to-main-filter handoff; reuse existing mask implementation. |
+| P10 | Review/port | Toolbox P and #32–36,39–42,47–50: compare exact missing local editor/Pipeline/benchmark/recovery/plugin/preset/QC actions, close equivalent entries; no network/CLI/AI. |
+| P11 | Review/port | QuickConvert codec/resolution chooser from pinned QuickConvert.cs; reuse existing format/engine support, no new AI. |
+| P12 | Review/port | Remaining conventional upstream main GUI, inherited AudioTracks/DiscRip/Filters/Qtgmc/RipForm, formats/GPU selector and local UI deltas; preserve Lite look and existing AI-related files. Check actual missing behaviors once; no hash parity target. |
+| P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
+| P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance. No main merge or release without approval. |
+
+No arbitrary batch target. Existing supported routes and prior regression evidence are not reopened unless a specific upstream omission or reproducible defect requires it. Optional enhancements remain outside the release gate. Remaining review groups do not block work on an independently established gap.
 
 ## Continuity / anti-loop protocol
 
@@ -62,7 +76,7 @@ Current audit: [73-file coverage reconciliation](UPSTREAM-4.1-COVERAGE.md). Prel
 - A failed or queued CI run is not a completed batch. Do not repeat a completed route; only extend it against a named upstream requirement or reproduce a real defect.
 - Stop on context pressure with a compact handoff: branch, live HEAD, last verified batch, active commit/CI, next exact gap and blockers. Do not paste the full ledger into chat. Proactively warn the owner when context pressure, duplicated work, scope growth, missing evidence or repeated CI failures compromise confidence; stop batch advancement rather than interpreting continued user approval as evidence of success.
 - Automated jobs may monitor CI and report changes only; do not let scheduled tasks implement features, mutate the branch, or repeatedly replay a work queue. Owner requested no per-batch confirmation; normal development remains interactive.
-- Keep evidence and owner acceptance distinct. Current reconciliation is document-only; no new runtime functionality or CI claim.
+- Keep evidence and owner acceptance distinct. P01 implementation is not verified until CI succeeds; retain batch 119 as last accepted batch.
 
 ## Scope
 
