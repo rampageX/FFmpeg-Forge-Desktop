@@ -110,3 +110,69 @@ jobs:
             }
           }
           "Source comparison is inventory evidence, not feature parity certification." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Reconcile all pinned modules against original Lite and current source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $base = '4a585bd2c56bbb5115373767d30a829a03cd3fa0'
+          git fetch --no-tags --depth=1 origin $base
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot retrieve pinned Lite baseline' }
+          $tmp = Join-Path $env:RUNNER_TEMP 'forge41-reconciliation'
+          $out = Join-Path $tmp 'evidence'
+          $oldRoot = Join-Path $tmp 'baseline'
+          New-Item -ItemType Directory -Force -Path $out,$oldRoot | Out-Null
+          $zip = Join-Path $tmp 'baseline.zip'
+          git archive --format=zip --output=$zip $base src
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline archive failed' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $oldRoot -Force
+          $roots = @(Get-ChildItem unpacked -Recurse -Directory -Filter Source | Where-Object { Test-Path (Join-Path $_.FullName 'src/MainForm.cs') })
+          if ($roots.Count -ne 1) { throw 'Ambiguous upstream source root' }
+          $up = Join-Path $roots[0].FullName 'src'
+          $old = Join-Path $oldRoot 'src'
+          $now = (Resolve-Path src).Path
+          $files = @(Get-ChildItem $up -File -Filter '*.cs' | Sort-Object Name)
+          if ($files.Count -ne 73) { throw 'Expected 73 verified upstream modules' }
+          function NormalizedHash([string]$p) {
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return 'ABSENT' }
+            $t = [IO.File]::ReadAllText($p).Replace(([string][char]13+[char]10),[string][char]10).Replace([string][char]13,[string][char]10)
+            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($t))).ToLowerInvariant()
+          }
+          $rows = foreach ($f in $files) {
+            $o = Join-Path $old $f.Name
+            $n = Join-Path $now $f.Name
+            $uHash = NormalizedHash $f.FullName
+            $oHash = NormalizedHash $o
+            $nHash = NormalizedHash $n
+            $relation = if ($oHash -eq 'ABSENT') { 'no-same-name-baseline' } elseif ($uHash -eq $oHash) { 'upstream-equals-baseline' } else { 'upstream-delta' }
+            $current = if ($nHash -eq 'ABSENT') { 'no-same-name-current' } elseif ($uHash -eq $nHash) { 'current-equals-upstream' } elseif ($nHash -eq $oHash) { 'current-equals-baseline' } else { 'current-diverged' }
+            Write-Host ("RECONCILE {0} {1} {2}" -f $f.Name,$relation,$current)
+            if ($relation -eq 'upstream-delta') {
+              $diff = @(git -c core.quotepath=false diff --no-index --ignore-space-at-eol --no-color --unified=2 -- $o $f.FullName)
+              if ($LASTEXITCODE -gt 1) { throw "Diff failed: $($f.Name)" }
+              $diff | Set-Content -Encoding utf8 (Join-Path $out ($f.BaseName+'.baseline-upstream.diff'))
+            }
+            [pscustomobject]@{ File=$f.Name; Upstream=$uHash; Baseline=$oHash; Current=$nHash; UpstreamRelation=$relation; CurrentRelation=$current }
+          }
+          $rows | Export-Csv -Delimiter ([char]9) -NoTypeInformation -Encoding utf8 (Join-Path $out 'module-relations.tsv')
+          foreach ($side in @(@{Label='upstream';Root=$up},@{Label='current';Root=$now},@{Label='baseline';Root=$old})) {
+            $index = foreach ($f in @(Get-ChildItem $side.Root -File -Filter '*.cs' | Sort-Object Name)) {
+              $lines = @(Get-Content -LiteralPath $f.FullName)
+              for ($i=0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*(?:(?:public|private|protected|internal|static|sealed|partial|async|override|virtual)\s+)+(?:[^;{]+\s+)?\w+\s*\(' -or $lines[$i] -match '(?i)(new TTool|new FlatBtn\(|new ToolStripMenuItem\(|\.Click\s*\+=|\bT\("|\bnew StudioCodec\(|\bnew StudioSize\()') {
+                  [pscustomobject]@{File=$f.Name;Line=$i+1;Entry=$lines[$i].Trim()}
+                }
+              }
+            }
+            $index | Export-Csv -Delimiter ([char]9) -NoTypeInformation -Encoding utf8 (Join-Path $out ($side.Label+'-entries.tsv'))
+          }
+          "Reviewed commit: $env:GITHUB_SHA. 73 modules inventoried. Text equality is evidence only; split/renamed equivalent implementations still require review." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $global:LASTEXITCODE = 0
+      - name: Upload compact reconciliation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge41-reconciliation-evidence
+          path: ${{ runner.temp }}/forge41-reconciliation/evidence
+          retention-days: 14
+          if-no-files-found: error
