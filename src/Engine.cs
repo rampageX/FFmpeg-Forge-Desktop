@@ -421,6 +421,7 @@ namespace FFmpegForge
                             string pix=va.Contains("_nvenc")?"p010le":"yuv420p10le";
                             va=va.Contains("-pix_fmt yuv420p")?va.Replace("-pix_fmt yuv420p","-pix_fmt "+pix):va+" -pix_fmt "+pix;
                         }
+                        if(ColorProduction.HdrLightActive(s))vf=Join(vf,"sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA");
                         if(ColorProduction.HdrLightActive(s))va+=" -x265-params "+Q("hdr10=1:repeat-headers=1"+(s.HdrStudioMaster==null?"":":master-display="+s.HdrStudioMaster)+":max-cll="+s.Grade.HdrMaxCll.ToString(CultureInfo.InvariantCulture)+","+s.Grade.HdrMaxFall.ToString(CultureInfo.InvariantCulture));
                         post.Add(va);
                         if(HdrStudioProduction.Active(job,s)||ColorProduction.HdrLightActive(s))post.Add("-color_primaries bt2020 -color_trc "+job.ColorTransfer+" -colorspace bt2020nc -color_range tv");

@@ -163,7 +163,7 @@ jobs:
                   var pro=new Pipeline();var ps=pro.Add("source",0,0);
                   var formats=Formats.All.Where(x=>x.Kind==MediaKind.Video||x.Kind==MediaKind.Audio).ToList();
                   var keys=new[]{"prores_proxy","prores_lt","prores_std","prores","dnxhr_lb","dnxhr_sq","dnxhr","dnxhr_hqx","dnxhr_444"};
-                  var choices=formats.Where(x=>keys.Contains(x.VCodec)&&(x.Ext=="mov"||x.Ext=="mkv"||x.Ext=="mxf")).ToList();
+                  var choices=formats.Where(x=>keys.Contains(x.VCodec)&&x.ACodec=="pcm24"&&(x.Ext=="mov"||x.Ext=="mkv"&&x.VCodec=="prores"||x.Ext=="mxf"&&x.VCodec=="dnxhr")).ToList();
                   Check(choices.Count==11,"Professional fixture formats");
                   foreach(var fmt in choices){var node=Output(pro,ps," (pro "+fmt.Ext+" "+fmt.VCodec+")");node.P["format"]=formats.IndexOf(fmt).ToString();}
                   var pp=Plan(pro,proSrc,dir);
@@ -185,7 +185,7 @@ jobs:
                   // Exercise the actual curated format routes in separate bounded graphs.
                   var deliveryFormats=Formats.All.Where(x=>x.Kind==MediaKind.Video||x.Kind==MediaKind.Audio).ToList();
                   var videoFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Video&&new[]{"webm","avi","wmv","flv","m4v","ts","m2ts","mpg","vob","3gp","3g2","ogv","asf","nut"}.Contains(x.Ext)||x.Kind==MediaKind.Video&&x.Ext=="mov"&&x.VCodec=="h264").ToList();
-                  var audioFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Audio&&new[]{"mp3","m4a","aac","wav","flac","ogg","opus","wma","aiff","ac3","eac3","mp2","mka","wv","tta","au","w64","oga"}.Contains(x.Ext)).ToList();
+                  var audioFormats=deliveryFormats.Where(x=>x.Kind==MediaKind.Audio&&new[]{"mp3","m4a","aac","wav","flac","ogg","opus","wma","aiff","ac3","eac3","mp2","mka","wv","tta","au","w64","oga"}.Contains(x.Ext)&&(x.Ext!="mka"||x.ACodec=="opus")).ToList();
                   Check(videoFormats.Count==15&&audioFormats.Count==20,"Unexpected conventional format catalog");
                   foreach(var batch in new[]{videoFormats,audioFormats.Take(12).ToList(),audioFormats.Skip(12).ToList()}){
                       var dg=new Pipeline();var ds=dg.Add("source",0,0);
