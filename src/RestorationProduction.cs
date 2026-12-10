@@ -23,8 +23,8 @@ namespace FFmpegForge
             if(hdr){string gate=HdrStudioProduction.Check(j,s);if(gate!=null)return gate;}
             else if(j.IsHdr||(!ColorProduction.Tagged10(j)&&j.PixFmt!="yuv420p")||(j.ColorPrimaries??"").StartsWith("bt2020")||s.SdrHdr>0)
                 return "Restoration requires SDR 8-bit yuv420p or explicitly tagged progressive limited-range 10-bit Rec.709 / PQ / HLG." ;
-            if(s.RtxActive||s.ScaleActive||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled)||
-                AudioTracks.Active(s)||s.SeqExport!=0||s.Deint!=0||s.Rotate!=0||!string.IsNullOrWhiteSpace(s.FilterComplex)||
+            if(s.RtxActive||(s.ScaleActive&&!(s.AutoPilotScale&&s.ScaleEnabled&&s.ScaleType=="fsr"&&!s.OptiEnabled&&!j.IsHdr&&!j.Is10Bit))||s.DnEnabled||s.CaiEnabled||(s.Seed!=null&&s.Seed.Enabled)||(s.Vision!=null&&s.Vision.Enabled)||
+                AudioTracks.Active(s)||s.SeqExport!=0||(s.Deint!=0&&!(s.AutoPilotQtgmc&&s.Deint==1&&j.IsInterlaced&&Qtgmc.Ready))||s.Rotate!=0||!string.IsNullOrWhiteSpace(s.FilterComplex)||
                 !string.IsNullOrWhiteSpace(s.CustomArgs)||s.ExtraInputs.Count>0)
                 return "Restoration cannot yet be combined with separate AI/Scale/deinterlace stages, audio track editing, rotation, image sequences, extra inputs or custom arguments/graphs.";
             if(s.Filters.Any(f=>f.Enabled&&f.Kind=='V'&&!string.IsNullOrWhiteSpace(f.Expr)))
@@ -45,7 +45,7 @@ namespace FFmpegForge
         public static string BeforeScale(Job j,ConvSettings s)
         {
             if(!Active(s))return null;
-            string d=j.IsInterlaced&&s.Restore.AutoDeint?"bwdif=mode=send_frame:parity=auto:deint=all":null;
+            string d=j.IsInterlaced&&s.Restore.AutoDeint&&!s.AutoPilotQtgmc?"bwdif=mode=send_frame:parity=auto:deint=all":null;
             string reason=StabilizationProduction.Prepared(j,s);if(reason!=null)throw new InvalidOperationException(reason);
             string p=Restoration.PreChain(j,s,s.StabTransform);
             return string.Join(",",new[]{d,p}.Where(x=>!string.IsNullOrEmpty(x)).ToArray());

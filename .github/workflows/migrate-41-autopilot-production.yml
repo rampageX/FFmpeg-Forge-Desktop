@@ -79,6 +79,16 @@ jobs:
                   var j=Fx.Info(input);var j2=Fx.Info(other);var s=S();var report=AutoPilot.Analyze(j,Console.WriteLine,()=>false);
                   Check(report!=null&&report.Error==null&&report.Complete&&report.SourceSize>0&&!report.Interlaced,"Progressive diagnostics: "+(report==null?"cancelled":report.Error));
                   Check(report.Raw.Contains("sigma=")&&!report.Raw.Contains("NaN"),"Missing measurements");
+                  Check(report.TargetW==1920&&report.TargetH==1080&&!report.UseScale&&!report.UseQtgmc,"Upstream target recommendation");
+                  if(Scaling.HasLibplacebo){
+                      report.UseScale=true;
+                      var fsr=AutoPilotProduction.Create(j,report,new RestoreSettings{Enabled=true,AutoDeint=false},s,out why);Check(fsr!=null,why);
+                      j.AutoPilotRepair=AutoPilotPlan.ParseRecovery(j.Path,fsr.SerializeRecovery());
+                      var fs=AutoPilotProduction.ForJob(j,s,out why);Check(fs!=null&&fs.ScaleEnabled&&fs.ScaleType=="fsr"&&fs.ResW==1920&&fs.ResH==1080&&!s.ScaleEnabled,why??"FSR source-bound settings");
+                      string fc=Build(j,fs,Path.Combine(dir,"FSR.mkv"));Check(fc.Contains("-init_hw_device vulkan=vk")&&fc.Contains("libplacebo=")&&fc.Contains("pad=1920:1080"),"FSR actual command selection");
+                      Check(!AutoPilotProduction.ForJob(j2,s,out why).ScaleEnabled,"FSR leaked to other job");
+                      report.UseScale=false;j.AutoPilotRepair=null;
+                  }
                   Check(AutoPilot.Analyze(j,Console.WriteLine,()=>true)==null,"Cancelled diagnostic accepted");
                   var reviewed=new RestoreSettings{Enabled=true,Source="custom",Denoise=true,Deband=true,AutoDeint=false,Strength=1};
                   Check(AutoPilotProduction.Create(j2,report,reviewed,s,out why)==null,"Cross-file report accepted");

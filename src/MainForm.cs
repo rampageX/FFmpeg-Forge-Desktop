@@ -1219,7 +1219,7 @@ namespace FFmpegForge
                         if(preview.ShowDialog(this)!=DialogResult.OK)return;
                         string reason;var plan=AutoPilotProduction.Create(j,f.Report,preview.Result,j.SettingsFor(Snapshot()),out reason);
                         if(plan==null){MessageBox.Show(this,reason,"AutoPilot — repair not applied",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
-                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder, resolution and other settings are unchanged."+(f.ConvertNow?"\nStart conversion of this file only.":"\nConversion will not start automatically."),"AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                        if(MessageBox.Show(this,"Apply this reviewed repair to "+Path.GetFileName(j.Path)+" only?\n"+plan.Summary+(preview.Result.Stabilize?"\nTwo-pass motion analysis runs on conversion; still preview does not show stabilisation.":"")+"\nThis overrides global Restoration for this file only. Encoder and other settings are unchanged; only selected AutoPilot engines change resolution/deinterlacing."+(f.ConvertNow?"\nStart conversion of this file only.":"\nConversion will not start automatically."),"AutoPilot",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
                         j.AutoPilotRepair=plan;Log("AutoPilot source repair: "+Path.GetFileName(j.Path)+" — "+plan.Summary,Theme.Accent1);SaveSessionQueue();
                         if(f.ConvertNow)BeginInvoke((Action)(()=>StartConversion(j)));
                     }
@@ -2795,6 +2795,7 @@ namespace FFmpegForge
                     continue;
                 }
                 bool srcHasPicture = job.Kind == MediaKind.Video || job.Kind == MediaKind.Image || CommandBuilder.IsAnimatedImageSource(job);
+                job.Target=TargetText(job,s);
                 bool pv = usePreview && PreviewFrames.Supported && !s.SmartResume && srcHasPicture && s.Format.Kind == MediaKind.Video;
                 if(pv&&ColorProduction.HdrManaged(job,s)){
                     pv=false;
@@ -2837,6 +2838,7 @@ namespace FFmpegForge
                 if (Qtgmc.Wanted(job, s) && !cancelRequested)
                 {
                     bool q = Qtgmc.Ready;
+                    if(s.AutoPilotQtgmc&&!q){job.Status=StError;job.Error="Selected QTGMC is no longer available; no fallback.";fail++;UI(()=>{Log("✗ "+job.Error,Theme.Error);RefreshRow(job);});continue;}
                     string ordTxt = Qtgmc.OrderText(job, s);
                     bool plainPath = !q && !(s.Vision != null && s.Vision.Enabled) && !(s.Seed != null && s.Seed.Enabled) && !s.RtxActive && !s.DnEnabled && !s.CaiEnabled && s.Rotate == 0 && string.IsNullOrWhiteSpace(s.FilterComplex);
                     if (plainPath)
@@ -2885,6 +2887,7 @@ namespace FFmpegForge
                                 Runner.Probe(rjob);
                                 rs = s.Clone();
                                 rs.TrimStart = -1; rs.TrimEnd = -1;
+                                if(s.AutoPilotQtgmc){rs.AutoPilotQtgmc=false;rs.Deint=0;rs.Restore=s.Restore.Clone();rs.Restore.AutoDeint=false;}
                                 if (rs.Fps <= 0) rs.Fps = Qtgmc.ExactRate(rjob);   // MKV stores 59.94 as 19001/317: keep 60000/1001
                                 double e2; string err2; string exe2, args2; Rtx.DriverPlan plan2;
                                 BuildJobCommand(rjob, rs, outPath, out exe2, out args2, out e2, out err2, out plan2);

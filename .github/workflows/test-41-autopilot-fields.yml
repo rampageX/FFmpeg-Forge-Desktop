@@ -59,7 +59,7 @@ jobs:
           $t = $asm.GetType('FFmpegForge.AutoPilot',$true)
           $jt = $asm.GetType('FFmpegForge.Job',$true)
           $rt = $asm.GetType('FFmpegForge.AutoPilotReport',$true)
-          foreach ($name in @('UseSeed','UseRife','UseQtgmc','UseScale','UseQc')) {
+          foreach ($name in @('UseSeed','UseRife','UseQc')) {
             if ($rt.GetMember($name).Count -ne 0) { throw "Unexpected automatic execution setting: $name" }
           }
           $ff = Get-ChildItem "$env:RUNNER_TEMP/forge41/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
@@ -78,7 +78,7 @@ jobs:
           $method = $t.GetMethod('Analyze')
           $report = $method.Invoke($null,[object[]]@($job,$status,$cancel))
           if (-not $report -or $report.Error) { throw "Analysis failed: $($report.Error)" }
-          if ($report.TargetW -ne 320 -or $report.TargetH -ne 240 -or $report.Interlaced) { throw 'Unexpected source report' }
+          if ($report.TargetW -ne 1920 -or $report.TargetH -ne 1080 -or $report.Interlaced -or $report.UseScale -or $report.UseQtgmc) { throw 'Unexpected source recommendation or premature execution selection' }
           foreach ($p in @('Noise','Blur','Compression','Instability','Color','Flicker')) {
             $v = $report.$p
             if ($v -lt 0 -or $v -gt 100) { throw "Score outside 0-100: $p=$v" }

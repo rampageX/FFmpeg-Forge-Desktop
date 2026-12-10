@@ -191,10 +191,12 @@ namespace FFmpegForge
                             " -strict -1 -f yuv4mpegpipe -";
             }
             string m = h >= 720 ? "bt709" : "smpte170m", prim = h >= 720 ? "bt709" : (h == 576 ? "bt470bg" : "smpte170m");
+            string trc=m;
+            if(s.AutoPilotQtgmc&&job.ColorPrimaries=="bt709"&&job.ColorSpace=="bt709"&&job.ColorTransfer=="bt709"){m=prim=trc="bt709";}
             p.EncArgs = "-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats " +
                         "-thread_queue_size 64 -f yuv4mpegpipe -i - " + trim + "-i " + Q(job.Path) +
                         " -map 0:v:0 -map 1:a? -c:v ffv1 -level 3 -g 1 -slices 16 -slicecrc 0 -field_order progressive" +
-                        " -color_primaries " + prim + " -color_trc " + m + " -colorspace " + m +
+                        " -color_primaries " + prim + " -color_trc " + trc + " -colorspace " + m +
                         (job.IsDsdAudio || trim.Length > 0 ? " -c:a flac" : " -c:a copy") + " -shortest " + Q(st.Intermediate);
             st.Plan = p;
             return st;

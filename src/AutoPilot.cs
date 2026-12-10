@@ -25,6 +25,7 @@ namespace FFmpegForge
         public bool Interlaced, Mono;
         public string SourceGuess = "custom", Notes = "", Raw = "";
         public int TargetW, TargetH;
+        public bool ScaleRecommended,QtgmcRecommended,UseScale,UseQtgmc;
         public double Fps;
         public byte[] Thumb;
         public List<AutoPilotStep> Steps = new List<AutoPilotStep>();
@@ -331,13 +332,16 @@ namespace FFmpegForge
             re.AutoDeint = true;
 
             re.AutoDeint = r.Interlaced;
-            if (r.Interlaced) r.Steps.Add(new AutoPilotStep("deint", "Deinterlacing (bwdif)", "FFmpeg motion-adaptive deinterlacing in the repair preview."));
+            r.QtgmcRecommended=r.Interlaced&&Qtgmc.Ready;
+            if(r.Interlaced)r.Steps.Add(new AutoPilotStep("deint",r.QtgmcRecommended?"QTGMC — Deinterlacing":"Deinterlacing (bwdif)",r.QtgmcRecommended?"Installed QTGMC, double rate at conversion; still repair preview uses bwdif.":"QTGMC not installed: use existing same-rate bwdif repair."));
             var clean = new List<string>();
             if (re.Deblock) clean.Add("compression artefacts"); if (re.Denoise) clean.Add("noise"); if (re.Repair) clean.Add("damaged frames"); if (re.Dust) clean.Add("dust / scratches");
             if (re.Vhs) clean.Add("VHS defects"); if (re.Deflicker) clean.Add("flicker"); if (re.Deband) clean.Add("banding"); if (re.Moire) clean.Add("moire"); if (re.ChromaAb) clean.Add("chromatic aberration");
             if (clean.Count > 0) r.Steps.Add(new AutoPilotStep("clean", "Correction of " + (re.Deblock ? "compression artefacts" : clean[0]), "Restoration Studio: " + string.Join(", ", clean.ToArray()) + "."));
-            // Recommendations are not automatic encoding actions in this slice.
-            r.TargetW = job.Width; r.TargetH = job.Height;
+            r.TargetW=job.Height<=600?1920:job.Height<=1100?3840:job.Width;
+            r.TargetH=job.Height<=600?1080:job.Height<=1100?2160:job.Height;
+            r.ScaleRecommended=r.TargetH>job.Height&&Scaling.HasLibplacebo;
+            if(r.TargetH>job.Height)r.Steps.Add(new AutoPilotStep("scale","FSR — GPU upscale",r.ScaleRecommended?"AMD FSR 1 to "+r.TargetW+" × "+r.TargetH+" (fit); select to apply to this file only.":"FFmpeg libplacebo is unavailable; no CPU fallback.",true));
             if (re.Color) r.Steps.Add(new AutoPilotStep("color", "Colour correction", "Review white balance and levels in the repair preview."));
             r.StabilizationAvailable=!r.Interlaced&&StabilizationProduction.SourceCheck(job)==null;
             if(re.Stabilize||r.StabilizationAvailable)
@@ -356,8 +360,14 @@ namespace FFmpegForge
     {
         readonly string path;readonly long size;readonly DateTime write;
         readonly RestoreSettings restore;
-        internal AutoPilotPlan(AutoPilotReport r,RestoreSettings settings){path=r.File;size=r.SourceSize;write=r.SourceWrite;restore=settings.Clone();}
-        public string Summary {get{return (restore.AutoDeint?"deinterlace; ":"")+(restore.Stabilize?"two-pass libvidstab; ":"")+restore.Summary();}}
+        readonly int targetW,targetH;readonly bool qtgmc;
+        internal AutoPilotPlan(AutoPilotReport r,RestoreSettings settings){path=r.File;size=r.SourceSize;write=r.SourceWrite;restore=settings.Clone();targetW=r.UseScale?r.TargetW:0;targetH=r.UseScale?r.TargetH:0;qtgmc=r.UseQtgmc;}
+        public string Summary {get{return (qtgmc?"QTGMC double rate; ":restore.AutoDeint?"deinterlace; ":"")+(targetH>0?"FSR "+targetW+"×"+targetH+"; ":"")+(restore.Stabilize?"two-pass libvidstab; ":"")+restore.Summary();}}
+        internal void Apply(ConvSettings s){
+            s.Restore=Settings();s.AutoPilotQtgmc=qtgmc;s.AutoPilotScale=targetH>0;
+            if(qtgmc){s.Deint=1;s.DeintOrder=0;}
+            if(targetH>0){s.ScaleEnabled=true;s.ScaleType="fsr";s.ScaleFactor=0;s.ScaleSharpness=100;s.ScaleOptimized=false;s.ScaleFidelity=false;s.ScaleFullChroma=false;s.ResW=targetW;s.ResH=targetH;s.ScaleMode=1;}
+        }
         internal bool Matches(Job j){
             if(j==null||!string.Equals(path,j.Path,StringComparison.OrdinalIgnoreCase))return false;
             try{var f=new FileInfo(j.Path);return f.Exists&&f.Length==size&&f.LastWriteTimeUtc==write;}catch{return false;}
@@ -366,12 +376,14 @@ namespace FFmpegForge
         // Preserve the reviewed fingerprint, never restamp a changed source.
         public string SerializeRecovery()
         {
-            return MiniJson.Write(new[]{Path.GetFullPath(path),size.ToString(CultureInfo.InvariantCulture),write.Ticks.ToString(CultureInfo.InvariantCulture),StudioRecovery.SaveRestore(restore)});
+            var fields=new List<string>{Path.GetFullPath(path),size.ToString(CultureInfo.InvariantCulture),write.Ticks.ToString(CultureInfo.InvariantCulture),StudioRecovery.SaveRestore(restore)};
+            if(qtgmc||targetH>0)fields.AddRange(new[]{targetW.ToString(CultureInfo.InvariantCulture),targetH.ToString(CultureInfo.InvariantCulture),qtgmc?"1":"0"});
+            return MiniJson.Write(fields);
         }
         public static AutoPilotPlan ParseRecovery(string source,string json)
         {
             var fields=MiniJson.Parse(json) as List<object>;
-            if(fields==null||fields.Count!=4||fields.Any(x=>!(x is string)))throw new InvalidOperationException("Invalid AutoPilot recovery plan.");
+            if(fields==null||(fields.Count!=4&&fields.Count!=7)||fields.Any(x=>!(x is string)))throw new InvalidOperationException("Invalid AutoPilot recovery plan.");
             var a=fields.Cast<string>().ToArray();
             long length,ticks;
             if(!String.Equals(source,a[0],StringComparison.OrdinalIgnoreCase)||
@@ -380,9 +392,15 @@ namespace FFmpegForge
                 throw new InvalidOperationException("AutoPilot recovery source identity is invalid.");
             AdvancedRecovery.RequireLocalResource(source);
             var settings=StudioRecovery.LoadRestore(a[3]);
-            if(!settings.Enabled||(!settings.AnyFfmpeg&&!settings.AutoDeint)||StudioRecovery.SaveRestore(settings)!=a[3])
+            int tw=0,th=0;bool q=false;
+            if(a.Length==7){
+                if(!Int32.TryParse(a[4],NumberStyles.None,CultureInfo.InvariantCulture,out tw)||!Int32.TryParse(a[5],NumberStyles.None,CultureInfo.InvariantCulture,out th)||
+                   !((tw==0&&th==0)||(tw==1920&&th==1080)||(tw==3840&&th==2160))||(a[6]!="0"&&a[6]!="1")||(th==0&&a[6]=="0"))throw new InvalidOperationException("Invalid AutoPilot engine selection.");
+                q=a[6]=="1";
+            }
+            if(!settings.Enabled||(!settings.AnyFfmpeg&&!settings.AutoDeint&&th==0)||q&&!settings.AutoDeint||StudioRecovery.SaveRestore(settings)!=a[3])
                 throw new InvalidOperationException("Invalid AutoPilot recovery repair settings.");
-            var report=new AutoPilotReport{File=source,SourceSize=length,SourceWrite=new DateTime(ticks,DateTimeKind.Utc)};
+            var report=new AutoPilotReport{File=source,SourceSize=length,SourceWrite=new DateTime(ticks,DateTimeKind.Utc),UseScale=th>0,TargetW=tw,TargetH=th,UseQtgmc=q};
             var plan=new AutoPilotPlan(report,settings);
             if(!plan.Matches(new Job{Path=source}))throw new InvalidOperationException("AutoPilot source changed; clear the repair or analyse again: "+source);
             return plan;
@@ -399,7 +417,10 @@ namespace FFmpegForge
                 return "AutoPilot requires a real video encode with enabled restoration.";
             if(s.Restore.AutoDeint!=j.IsInterlaced)
                 return "Selected deinterlace must agree with source field-order metadata; resolve ambiguous field order manually.";
-            if(!s.Restore.AnyFfmpeg&&!s.Restore.AutoDeint)return "No production repair is selected.";
+            if(!s.Restore.AnyFfmpeg&&!s.Restore.AutoDeint&&!s.AutoPilotScale)return "No production repair is selected.";
+            if(s.AutoPilotScale&&(j.IsHdr||j.Is10Bit||j.Height>1100||s.ResH!=(j.Height<=600?1080:2160)||s.ResW!=(j.Height<=600?1920:3840)||!Scaling.HasLibplacebo))return "AutoPilot FSR requires the recommended SDR target and FFmpeg libplacebo; no fallback.";
+            if(s.AutoPilotQtgmc&&(!j.IsInterlaced||!Qtgmc.Ready))return "The selected AutoPilot QTGMC engine is unavailable or source is not interlaced; no fallback.";
+            if((s.AutoPilotScale||s.AutoPilotQtgmc)&&(s.SmartResume||s.SmartCrop||s.SmartDedup||s.Fps>0||s.TrimStart>0||s.TrimEnd>0||s.Grade!=null&&s.Grade.Enabled&&!s.Grade.IsNeutral))return "AutoPilot engine selection requires the full source, original timing controls and no separate grade.";
             if(s.Restore.Stabilize){string stab=StabilizationProduction.Check(j,s);if(stab!=null)return stab;}
             if(AutoPilot.Native10Supported(j)&&!RestorationStudioForm.Native10RepairOnly(s.Restore))return "Native 10-bit AutoPilot supports reviewed denoise/deband only.";
             return RestorationProduction.Check(j,s)??ColorProduction.Check(j,s)??AudioLabProduction.Check(j,s)??LoudnessProduction.Check(j,s);
@@ -411,7 +432,8 @@ namespace FFmpegForge
             if(!plan.Matches(j)){error="The diagnosed source changed; analyse it again.";return null;}
             if(report.Interlaced!=j.IsInterlaced||report.Native10!=AutoPilot.Native10Supported(j)){error="Source signal or field-order metadata disagree with the diagnosis; analyse again.";return null;}
             if(reviewed.Stabilize&&!report.StabilizationAvailable){error="This diagnostic report does not permit two-pass stabilisation.";return null;}
-            var candidate=current.Clone();candidate.Restore=plan.Settings();
+            if(report.UseScale&&(!report.ScaleRecommended||report.TargetH<=j.Height)||report.UseQtgmc&&(!report.QtgmcRecommended||!reviewed.AutoDeint)){error="Selected AutoPilot engine does not match the reviewed recommendation.";return null;}
+            var candidate=current.Clone();plan.Apply(candidate);
             error=Validate(j,candidate);
             return error==null?plan:null;
         }
@@ -420,7 +442,7 @@ namespace FFmpegForge
             var plan=j.AutoPilotRepair;
             if(plan==null)return s;
             if(!plan.Matches(j)){error="AutoPilot source changed; clear the plan or analyse again.";return null;}
-            s.Restore=plan.Settings();
+            plan.Apply(s);
             error=Validate(j,s);
             return error==null?s:null;
         }
@@ -544,6 +566,7 @@ namespace FFmpegForge
             {
                 var cb = new CheckBox { Text = n++ + "   " + st.Title, Checked = st.On, AutoSize = true, Font = new Font("Segoe UI", 11.5f), ForeColor = Theme.Text, Tag = st, Margin = new Padding(0, Theme.S(4), 0, 0) };
                 if (st.Key == "stab") { cb.Checked = false; cb.Enabled = r.StabilizationAvailable; }
+                if(st.Key=="scale")cb.Enabled=r.ScaleRecommended;
                 stepChecks.Add(cb);
                 pipe.Controls.Add(cb);
                 pipe.Controls.Add(new Label { Text = st.Detail, AutoSize = true, MaximumSize = new Size(Theme.S(520), 0), ForeColor = Theme.Muted, Margin = new Padding(Theme.S(30), 0, 0, Theme.S(2)) });
@@ -551,7 +574,7 @@ namespace FFmpegForge
             stack.Add(pipe);
             // target
             var tgt = Card(null);
-            tgt.Controls.Add(new Label { Text = "Source resolution (unchanged)", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 10.5f) });
+            tgt.Controls.Add(new Label { Text = r.TargetH>job.Height?"Recommended target (optional FSR)":"Source resolution (unchanged)", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 10.5f) });
             tgt.Controls.Add(new Label { Text = r.TargetW + " × " + r.TargetH, AutoSize = true, Font = new Font("Segoe UI Semibold", 26f), ForeColor = Theme.Text, Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) });
             tgt.Controls.Add(new Label { Text = new[] { "Light restoration", "Balanced restoration", "Strong restoration" }[r.Restore.Strength] + " · preview only" + (r.Restore.Grain == 1 ? " · grain kept" : ""), AutoSize = true, ForeColor = Theme.Text, Font = new Font("Segoe UI", 11f) });
             stack.Add(tgt);
@@ -573,6 +596,7 @@ namespace FFmpegForge
             re.Color = on("color") && re.Color;
             re.Stabilize = Report.StabilizationAvailable&&on("stab");
             re.AutoDeint = on("deint");
+            Report.UseQtgmc=re.AutoDeint&&Report.QtgmcRecommended;Report.UseScale=Report.ScaleRecommended&&on("scale");
             re.Source = "custom"; // preserve the measured choices in the repair preview
         }
     }

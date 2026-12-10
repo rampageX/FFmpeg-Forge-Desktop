@@ -72,6 +72,7 @@ namespace FFmpegForge
         public bool SmartPrepared { get; internal set; }
         public string SmartCropExpression { get; internal set; }
         public RestoreSettings Restore; // explicit opt-in, snapshotted from the studio
+        internal bool AutoPilotScale,AutoPilotQtgmc;
         public GradeSettings Grade;
         public AudioLabSettings AudioLab;
         public int LoudnessTarget=-1;
