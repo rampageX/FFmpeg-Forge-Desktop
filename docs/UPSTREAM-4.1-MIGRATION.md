@@ -1,6 +1,6 @@
 # Forge Lite 4.1 — active migration handoff
 
-Branch: `test/upstream-4.1-lite`. Last verified: P12 closed at `1314f275e785`; [final main GUI CI](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48494851078), 9 related regressions, and 23 preceding regression workflows passed. Next: P13.
+Branch: `test/upstream-4.1-lite`. Last verified: P13 partial at `c2a3ca3db33`; [Pipeline regression](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48499948028) and 7 related workflows passed; [AutoPilot](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48499877046) and [main restoration](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/48499583662) passed. Next: finish named P13 differences.
 
 Completed: P01–P12. Remaining: P13–P14.
 
@@ -8,7 +8,7 @@ Completed: P01–P12. Remaining: P13–P14.
 
 | ID | State | Upstream behavior / completion criterion |
 |---|---|---|
-| P13 | Review/port | Restoration, AutoPilot, Color Studio, Audio Lab, HDR, local scripts and remaining Pipeline node registrations: verify named local upstream feature parity, use existing CI evidence, no invented processing routes. |
+| P13 | Partial, CI green | Remaining named differences: AutoPilot FSR/QTGMC selection and apply-and-convert; local OCIO config selection; film/Super8 restoration with stabilization and Pipeline GPU scaler connection to existing routes. Review actual upstream behavior; reuse existing implementations, no broader route expansion. |
 | P14 | Open | Consolidated Windows regression, portable packaging and final concentrated owner acceptance, including physical GPU, large-resolution/32K output and Explorer appearance. No main merge or release without approval. |
 
 ## Working rules
