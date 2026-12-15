@@ -16,7 +16,7 @@ class EncodingLabSmoke {
    Check(err==null&&s.Frames>0&&s.W==320&&s.H==240,"sample: "+err);
    string jitter=Path.Combine(s.Dir,"jitter.mkv");
    // Same decoded images, alternating PTS offsets (no insertion/deletion).
-   Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -i \""+s.Ref+"\" -vf \"settb=1/1000,setpts=N*40+10*mod(N\\\\,2)\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 \""+jitter+"\"",null,()=>false,null,out err)==0,err);
+   Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -i \""+s.Ref+"\" -vf \"settb=1/1000,setpts=N*40+10*(N-2*floor(N/2))\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 \""+jitter+"\"",null,()=>false,null,out err)==0,err);
    var exactScores=new System.Collections.Generic.List<double>();
    var jitterScores=new System.Collections.Generic.List<double>();
    double exact=SmartEncode.Score(s,Path.GetFileName(s.Ref),"identical",exactScores,()=>false,out err);
