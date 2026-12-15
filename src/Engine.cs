@@ -968,7 +968,7 @@ namespace FFmpegForge
             return false;
         }
 
-        static string RunCapture(string exe, string args, int timeoutMs)
+        internal static string RunCapture(string exe, string args, int timeoutMs)
         {
             var psi = new ProcessStartInfo(exe, args)
             {
