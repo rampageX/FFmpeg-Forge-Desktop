@@ -1,0 +1,44 @@
+name: Forge Lite 4.2 Encoding Lab
+on:
+  push:
+    branches: [test/upstream-4.2-encoding-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Lite
+        shell: cmd
+        run: build.bat
+      - name: Obtain verified upstream FFmpeg 9.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'forge42'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download 4.2 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.2-Portable-Windows-x64.rar -D $dir
+          if ($LASTEXITCODE -ne 0) {throw 'Download failed'}
+          $rar=Join-Path $dir 'FFmpegForge-4.2-Portable-Windows-x64.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '10a468469d31c0d304d8d4bcb9395f2ae4d0c2f2e46b112edca1bdfdac651ff8') {throw 'Archive mismatch'}
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) {throw 'Extraction failed'}
+      - name: Measure real samples
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/EncodingLabSmoke.exe /r:dist/FFmpegForge.exe tests/EncodingLabSmoke.cs
+          if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
+          & dist/EncodingLabSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Lab & samples')
+          if ($LASTEXITCODE -ne 0) {throw 'Encoding Lab smoke failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FFmpegForge-EncodingLab-Test
+          path: dist/FFmpegForge.exe
+          if-no-files-found: error
