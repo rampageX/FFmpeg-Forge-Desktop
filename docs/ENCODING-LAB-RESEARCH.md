@@ -7,3 +7,8 @@ Base: accepted selective 4.2 port 3a38350f9e989648650b28e7ea9cdbd7fa5bb940. Bran
 - P05 grain synthesis and local specular/high-frequency detail metrics; visual confirmation, not a single VMAF score.
 - P06 batch sample library, low-percentile scores, speed/bitrate/size Pareto curve, report for FGS and dotOrcA; no automatic project code change.
 - P07 consolidated RTX 4080/T600 acceptance. No network workflows, AI, user-facing CLI or production integration. Optional local helper under tools/vmaf. HDR grain analysis/map presentation explicitly pending.
+
+## Accepted automated foundation (physical GPU acceptance pending)
+- Candidate `7767363b735afbd4435112eb8c82a40b273816b6`; [Windows CI 49592574741](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/49592574741) passed all steps; artifact `16903844262` contains EXE and required `tools/vmaf` directory.
+- P01: SDR v1, PQ, HLG 1000-nit PQ conversion fixture passed. Native HDR model identical signal scored 100 for both PQ and HLG. P02: VFR timestamp/counted-frame fixture passed with x264; physical NVENC, longer/mixed VFR and HDR display remain acceptance items. P03: VFR external output matched samples scored, mismatched timing rejected. Same geometry/range only. No production changes.
+- Next: P04 rate controls / matrix, then P05 local detail and grain, P06 batch experiments. Complete P03 resolution/whole-file comparison and HDR visual maps as separate scoped work before P07. Preserve the accepted basic 4.2 branch; no main merge or release yet.
