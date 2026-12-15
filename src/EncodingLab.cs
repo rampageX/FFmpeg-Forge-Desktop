@@ -97,6 +97,9 @@ namespace FFmpegForge
             var external = new FlatBtn("Compare external output…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0,Theme.S(12),0,0) };
             external.Click += (s,e) => { if (worker != null && worker.IsAlive) return; using (var f = new LabExternalForm(job)) { f.Icon = Icon; f.ShowDialog(this); } };
             lt.Controls.Add(external);
+            var matrix = new FlatBtn("Batch / parameter experiments…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0,Theme.S(6),0,0) };
+            matrix.Click += (s,e) => { if (worker != null && worker.IsAlive) return; using (var f = new LabMatrixForm(job)) { f.Icon = Icon; f.ShowDialog(this); } };
+            lt.Controls.Add(matrix);
             left.Controls.Add(lt);
 
             // ---- bottom bar
