@@ -69,6 +69,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
           & dist/LabResearchSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'HDR & VFR')
           if ($LASTEXITCODE -ne 0) {throw 'Research smoke failed'}
+      - name: Parameter matrix, grain and local detail regression
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LabBatchSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LabBatchSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Batch test compilation failed'}
+          & dist/LabBatchSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Batch & detail')
+          if ($LASTEXITCODE -ne 0) {throw 'Batch research smoke failed'}
       - uses: actions/upload-artifact@v4
         with:
           name: FFmpegForge-EncodingLab-Research

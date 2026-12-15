@@ -169,7 +169,7 @@ namespace FFmpegForge
                 int nFiles=group.Select(x=>x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 var agg=group.GroupBy(x=>x.Trial).Where(g=>g.Count()==nFiles&&g.All(x=>x.Error==null&&x.FrameCount>0)).Select(g=>{
                     var all=g.SelectMany(x=>x.Frames).OrderBy(v=>v).ToList();return new Aggregate{T=g.Key,Count=g.Count(),Mean=g.Average(x=>x.Score),P5=all[(int)Math.Floor((all.Count-1)*0.05)],Min=all[0],Bytes=g.Sum(x=>x.Estimate),Fps=g.Sum(x=>x.FrameCount)/Math.Max(0.000001,g.Sum(x=>x.EncSeconds))};}).ToList();
-                foreach(var x in agg)x.Pareto=!agg.Any(y=>y!=x&&y.Mean>=x.Mean&&y.Bytes<=x.Bytes&&y.Fps>=x.Fps&&(y.Mean>x.Mean||y.Bytes<x.Bytes||y.Fps>x.Fps));
+                foreach(var x in agg)x.Pareto=rows.Count==fileCount*trialCount&&!agg.Any(y=>y!=x&&y.Mean>=x.Mean&&y.Bytes<=x.Bytes&&y.Fps>=x.Fps&&(y.Mean>x.Mean||y.Bytes<x.Bytes||y.Fps>x.Fps));
                 b.Append("<h2>"+H(group.Key)+" ("+nFiles+" sources)</h2><table><tr><th>Configuration</th><th>Mean of source means</th><th>Pooled P5</th><th>Min</th><th>Estimated total video</th><th>fps</th><th>Pareto</th></tr>");
                 foreach(var x in agg.OrderBy(x=>x.Bytes))b.Append("<tr><td>"+H(x.T.Label)+"</td><td>"+F(x.Mean)+"</td><td>"+F(x.P5)+"</td><td>"+F(x.Min)+"</td><td>"+H(SmartEncode.Size((long)x.Bytes))+"</td><td>"+F(x.Fps)+"</td><td class=\"good\">"+(x.Pareto?"Yes":"")+"</td></tr>");
                 b.Append("</table>");

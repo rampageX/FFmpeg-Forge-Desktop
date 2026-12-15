@@ -1,0 +1,41 @@
+using System;
+using System.IO;
+using System.Linq;
+using FFmpegForge;
+class LabBatchSmoke {
+ static void Check(bool b,string why){if(!b)throw new Exception(why);}
+ static string Q(string s){return "\""+s+"\"";}
+ static void Run(string args){string e;Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -loglevel error -y "+args,null,()=>false,null,out e)==0,e);}
+ static void Main(string[] a) {
+  Runner.FFmpeg=a[0];Runner.FFprobe=Path.Combine(Path.GetDirectoryName(a[0]),"ffprobe.exe");
+  Directory.CreateDirectory(a[1]);string one=Path.Combine(a[1],"Original & highlights.mkv"),two=Path.Combine(a[1],"Other.mkv");
+  Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -vf drawbox=x=100:y=80:w=15:h=15:color=white:t=fill -c:v ffv1 "+Q(one));
+  Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -vf hflip -c:v ffv1 "+Q(two));
+  var j=new Job{Path=one};Runner.Probe(j);string err;
+  var s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,3,2),null,Console.WriteLine,()=>false,out err);
+  try {
+   Check(err==null,"sample: "+err);
+   var same=LabDetail.Measure(s,s.Ref,()=>false);
+   Check(same.TexturePixels>0&&same.HighlightPixels>0&&Math.Abs(same.TextureRatio-100)<0.001&&Math.Abs(same.HighlightRatio-100)<0.001&&same.TextureError==0,"Identical detail proxies");
+   string smooth=Path.Combine(s.Dir,"smooth.mkv");Run("-i "+Q(s.Ref)+" -vf gblur=sigma=2 -c:v ffv1 "+Q(smooth));
+   var blur=LabDetail.Measure(s,smooth,()=>false);
+   Check(blur.TextureRatio<same.TextureRatio&&blur.TextureError>0,"Blurred local texture proxy");
+   var nv=new LabTrial{CodecKey="nvav1",Mode="BPP",Value=.04,Tune="uhq",Spatial=1,Temporal=1,AqStrength=8,Lookahead=16,BFrames=2};
+   string args=nv.Args(s);
+   Check(args.Contains("-tune uhq")&&args.Contains("-spatial-aq 1")&&args.Contains("-rc-lookahead 16")&&args.Contains("-bf 2")&&args.Contains("-b:v 77k"),"NVENC BPP parameter plan: "+args);
+   nv.Mode="CBR";nv.Value=300;Check(nv.Args(s).Contains("-rc cbr -b:v 300k -maxrate 300k"),"CBR plan");
+   nv.Mode="VBR";Check(nv.Args(s).Contains("-rc vbr -b:v 300k -maxrate 600k"),"VBR plan");
+   nv.Mode="QP";nv.Value=28;Check(nv.Args(s).Contains("-rc constqp -qp 28"),"QP plan");
+   Console.WriteLine("PASS: local texture identity, blur response, bright peak identity and NVENC argument plans (no GPU execution)");
+  }finally{s.Cleanup();}
+  var trials=new[]{new LabTrial{CodecKey="h264",Mode="CRF",Value=18,Preset=0},new LabTrial{CodecKey="h264",Mode="CRF",Value=36,Preset=0}};
+  var rows=LabBatch.Run(new[]{one,two},trials,3,true,Console.WriteLine,()=>false);
+  Check(rows.Count==4&&rows.All(r=>r.Error==null&&r.FrameCount>0&&r.Detail!=null&&r.Estimate>0),"Batch rows: "+string.Join("; ",rows.Select(x=>x.Error??"OK")));
+  Check(rows[0].Score>rows[1].Score&&rows[0].Kbps>rows[1].Kbps,"Quality and bitrate discriminate");
+  var report=LabBatch.Report(rows,2,2);Check(report.Contains("Pareto")&&report.Contains("Pooled P5")&&report.Contains("Texture energy"),"Batch report");
+  var grains=new[]{new LabTrial{CodecKey="av1",Mode="CRF",Value=32,Preset=0,Grain=0},new LabTrial{CodecKey="av1",Mode="CRF",Value=32,Preset=0,Grain=8,GrainDenoise=0}};
+  var grainRows=LabBatch.Run(new[]{one},grains,3,false,Console.WriteLine,()=>false);
+  Check(grainRows.Count==2&&grainRows.All(x=>x.Error==null&&x.FrameCount>0),"SVT grain tests: "+string.Join("; ",grainRows.Select(x=>x.Error??"OK")));
+  Console.WriteLine("PASS: real two-source batch, per-frame quality, actual bitrate, Pareto HTML and SVT grain synthesis");
+ }
+}
