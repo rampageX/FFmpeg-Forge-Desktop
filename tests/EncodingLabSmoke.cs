@@ -7,7 +7,7 @@ class EncodingLabSmoke {
  static void Main(string[] a){
   Runner.FFmpeg=a[0]; Runner.FFprobe=Path.Combine(Path.GetDirectoryName(a[0]),"ffprobe.exe");
   Directory.CreateDirectory(a[1]); string src=Path.Combine(a[1],"Lab & (source).mkv"),err;
-  Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -f lavfi -i testsrc2=size=320x240:rate=25:duration=9 -c:v ffv1 -pix_fmt yuv420p \""+src+"\"",null,()=>false,null,out err)==0,err);
+  Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -f lavfi -i testsrc2=size=320x240:rate=25:duration=12 -c:v ffv1 -pix_fmt yuv420p \""+src+"\"",null,()=>false,null,out err)==0,err);
   var job=new Job{Path=src}; Runner.Probe(job);
   var windows=SmartEncode.PlanWindows(0,job.Duration,3,2);
   Check(windows.Count==3,"sample windows");
