@@ -1214,6 +1214,7 @@ namespace FFmpegForge
                     catch(Exception ex){Log("AviSynth batch: "+ex.Message,Theme.Error);}
                 }
             });
+            m.Items.Add("Encoding Lab…", null, (s, e) => OpenEncodingLab());
             m.Items.Add("Forge AutoPilot (diagnostics / source repair)…", null, (s, e) =>
             {
                 if (running||!ReadyForLiteTool()) return;

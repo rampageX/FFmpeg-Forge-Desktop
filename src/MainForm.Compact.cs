@@ -215,7 +215,7 @@ namespace FFmpegForge
         {
             var menu=list.ContextMenuStrip;
             foreach(var item in menu.Items.OfType<ToolStripMenuItem>())uiActions[item.Text]=item;
-            var nav=new Panel{Dock=DockStyle.Left,Width=Theme.S(156),Padding=new Padding(Theme.S(8)),BackColor=Theme.Side};
+            var nav=new Panel{Dock=DockStyle.Left,Width=Theme.S(156),AutoScroll=true,Padding=new Padding(Theme.S(8)),BackColor=Theme.Side};
             var flow=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,BackColor=Theme.Side};
             flow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));nav.Controls.Add(flow);
             Action<string,Action> add=(title,action)=>{
@@ -223,6 +223,7 @@ namespace FFmpegForge
                 b.Click+=(s,e)=>action();flow.Controls.Add(b);
             };
             add("Convert",()=>SelectCompactTab(0));
+            add("Encoding Lab",()=>RunCompactAction("Encoding Lab…"));
             add("AutoPilot",()=>RunCompactAction("Forge AutoPilot (diagnostics / source repair)…"));
             add("Restoration",()=>RunCompactAction("Restoration Studio…"));
             add("Color Studio",()=>RunCompactAction("Color Studio…"));
@@ -235,7 +236,7 @@ namespace FFmpegForge
             AddCompactMenu(flow,"Batch Processing",menu,new[]{"Save the batch report…","Local quick conversion / watch folders…","AviSynth+ batch script…","Projects / automatic saving…"});
             AddCompactMenu(flow,"Settings",menu,new[]{"Search settings and filters…   Ctrl+F","Local plugins…","Local preset center…","Cache management…","About FFmpeg Forge Lite…","HDR10+ / Dolby Vision tools…","Subtitle tools…","Lossless cut / merge / crop…","Audio channel routing…","Filter graph (node view)…","Measured linear loudness"});
             var launchActions=DarkMenu();
-            foreach(var key in new[]{"Forge AutoPilot (diagnostics / source repair)…","Restoration Studio…","Color Studio…","Audio Lab…","Forge Toolbox…","Pipeline Studio…","Multitrack editor…","Restoration enabled for conversion","Color Studio enabled for conversion","Audio Lab enabled for conversion"})
+            foreach(var key in new[]{"Encoding Lab…","Forge AutoPilot (diagnostics / source repair)…","Restoration Studio…","Color Studio…","Audio Lab…","Forge Toolbox…","Pipeline Studio…","Multitrack editor…","Restoration enabled for conversion","Color Studio enabled for conversion","Audio Lab enabled for conversion"})
             { var item=uiActions[key]; menu.Items.Remove(item); launchActions.Items.Add(item); }
             FormClosed+=(s,e)=>launchActions.Dispose();
             menu.Opening+=(s,e)=>{

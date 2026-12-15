@@ -101,7 +101,7 @@ namespace FFmpegForge
         }
 
         /// Immerkær noise estimate on the flattest 85 % of the picture (edges excluded), in 8-bit levels.
-        static double NoiseSigma(byte[] f, int w, int h){return NoiseSigma(f.Select(v=>(int)v).ToArray(),w,h);}
+        internal static double NoiseSigma(byte[] f, int w, int h){return NoiseSigma(f.Select(v=>(int)v).ToArray(),w,h);}
         static double NoiseSigma(int[] f, int w, int h)
         {
             var vals = new List<double>(); var grads = new List<int>();
