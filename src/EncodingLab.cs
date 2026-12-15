@@ -30,6 +30,7 @@ namespace FFmpegForge
         readonly ListView table;
         readonly Label lblGrain, lblParts, lblMap, lblSourceRate;
         LabSourceRate sourceRate;
+        double referenceScore=double.NaN;
         readonly PictureBox mapPic;
         readonly List<CheckBox> codecChecks = new List<CheckBox>();
         SmartEncode.Session session;
@@ -235,7 +236,7 @@ namespace FFmpegForge
             cancel = false;
             cbMode.Enabled = cbPreset.Enabled = cbSize.Enabled = cbSamples.Enabled = nuVmaf.Enabled = nuMB.Enabled = nuAudio.Enabled = codecBox.Enabled = false;
             bRun.Enabled = bReport.Enabled = false; bStop.Enabled = true;
-            res = new List<SmartEncode.Result>(); best = null; sourceRate=null; lblSourceRate.Text="Reading source bitrate…"; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
+            res = new List<SmartEncode.Result>(); best = null; sourceRate=null; referenceScore=double.NaN; lblSourceRate.Text="Reading source bitrate…"; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
             if (session != null) { session.Cleanup(); session = null; }
             foreach (var f in maps.Values) try { File.Delete(f); } catch { }
             maps.Clear(); cbMap.Items.Clear(); if (mapPic.Image != null) mapPic.Image.Dispose(); mapPic.Image = null;
@@ -256,6 +257,11 @@ namespace FFmpegForge
                     sourceRate=LabSourceRate.Read(s,()=>cancel);
                     UI(()=>{lblSourceRate.Text=sourceRate.Describe();Redraw();});
                     if(cancel){UI(()=>Done("Stopped."));return;}
+                    UI(() => lblStatus.Text = "Measuring original reference against itself…");
+                    string selfError;
+                    referenceScore = SmartEncode.Score(s,Path.GetFileName(s.Ref),"reference-self",null,()=>cancel,out selfError);
+                    if(double.IsNaN(referenceScore)){UI(()=>Done("Reference self-test failed: "+selfError));return;}
+                    UI(Redraw);
                     UI(() => lblStatus.Text = "Grain analysis…");
                     if (!job.IsHdr) grain = LabGrain.NoiseOf(s.Ref, s.W, s.H, () => cancel, out grainMax);
                     if (double.IsNaN(grain)) grain = -1;
@@ -287,6 +293,16 @@ namespace FFmpegForge
             else lblStatus.Text = "No codec could be measured.";
         }
 
+        string BaselineText(SmartEncode.Result r)
+        {
+            string text=sourceRate==null?"":sourceRate.Describe();
+            if(!double.IsNaN(referenceScore)){
+                text+=" Reference vs itself: "+referenceScore.ToString("0.00",CultureInfo.InvariantCulture)+".";
+                if(Target.Mode!=2&&referenceScore<Target.Target)text+=" Reference self-score is below the selected target; absolute model score may include existing defects. Target unchanged.";
+            }
+            if(r!=null)text+=" "+Decision(r);
+            return text;
+        }
         bool Saving(SmartEncode.Result r){return SmartEncode.StorageBenefit(r,AudioBytes(),srcBytes);}
         string Decision(SmartEncode.Result r)
         {
@@ -355,6 +371,7 @@ namespace FFmpegForge
             List<SmartEncode.Result> list; lock (res) list = res.Where(r => r.Best != null).ToList();
             var pick = best ?? SmartEncode.Pick(list, Target);
             string metric = session == null ? LabVmafV1.Metric(job) : session.Metric;
+            if(sourceRate!=null)lblSourceRate.Text=BaselineText(pick);
             tiles.Items = new List<string[]> {
                 new[] { "Source", SmartEncode.Size(srcBytes), "" },
                 new[] { "Estimated output", pick != null ? SmartEncode.Size(pick.PredictedBytes + AudioBytes()) : "—", Saving(pick) ? "good" : "" },
@@ -438,10 +455,10 @@ namespace FFmpegForge
             b.Append("<p class=\"m\">Target: " + H(Target.Mode == 2 ? "file size " + Target.SizeMB.ToString("0", CultureInfo.InvariantCulture) + " MB" : metric + " " + Target.Target.ToString("0.0", CultureInfo.InvariantCulture)) +
                      " · speed " + H(measuredPreset) + " · output " + H(measuredSize) + " · " + (session != null ? session.Windows.Count + " samples, " + session.RefSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, " + session.W + "×" + session.H : "") +
                      " · score " + H(metric) + (session != null && session.Metric.EndsWith("v1") ? " (" + H(session.Model) + "; frame mean)" : (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100)")) + "</p>");
-            b.Append("<div class=\"tiles\"><div class=\"tile\"><span class=\"m\">Source</span><b>" + H(SmartEncode.Size(srcBytes)) + "</b></div><div class=\"tile\"><span class=\"m\">Estimated output</span><b class=\"best\">" +
+            b.Append("<div class=\"tiles\"><div class=\"tile\"><span class=\"m\">Source</span><b>" + H(SmartEncode.Size(srcBytes)) + "</b></div><div class=\"tile\"><span class=\"m\">Estimated output</span><b" + (Saving(pick) ? " class=\"best\"" : "") + ">" +
                      (pick != null ? H(SmartEncode.Size(pick.PredictedBytes + AudioBytes())) : "—") + "</b></div><div class=\"tile\"><span class=\"m\">" + H(metric) + "</span><b>" + (pick != null ? N(pick.Score, "0.0") : "—") +
                      "</b></div><div class=\"tile\"><span class=\"m\">Best measured</span><b>" + (pick != null ? H(pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q) : "—") + "</b></div></div>");
-            b.Append("<p>"+H(Decision(pick))+" "+H(sourceRate==null?"":sourceRate.Describe())+"</p>");
+            b.Append("<p>"+H(BaselineText(pick))+"</p>");
             // bars
             b.Append("<h2>Codec comparison</h2>");
             long max = list.Count > 0 ? list.Max(r => r.PredictedBytes) : 1;

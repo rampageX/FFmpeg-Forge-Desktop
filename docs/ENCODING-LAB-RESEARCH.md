@@ -28,3 +28,5 @@ P03 remaining implementation: explicit reference-resolution Lanczos comparison o
 ## HLG owner feedback follow-up
 - Owner sample: source 140.7 MB, HEVC CQ14 missed 95, AV1 CQ21 reached at estimated 228.7 MB. Existing compressed reference is not a raw source; a quality score target does not guarantee savings. Do not alter the metric or relax target to manufacture an improvement.
 - Add source video packet average and bitrate across measured time windows (only compare sample rate if packet and decoded frame counts match), report estimate bias; expand NVENC CQ search 1–51; choose feasible measured minimum bitrate/best score instead of Q rank alone; explicitly flag target missed/no estimated savings and keep source advice. No encoding production changes.
+
+- VMAF v1 models contain a CAMBI banding feature. Measure exact reference against itself for every analysis; expose the actual self-score without rescaling or relaxing the target. If self-score is below the selected target, identify possible intrinsic/reference defects. Native self-test reuses identical raw bytes.

@@ -75,11 +75,12 @@ namespace FFmpegForge
             try
             {
                 long bytes=(long)s.W*s.H*3*s.Frames;
-                long required=bytes*(File.Exists(rr)?1:2);
+                bool self=string.Equals(Path.GetFullPath(dist),Path.GetFullPath(s.Ref),StringComparison.OrdinalIgnoreCase);
+                long required=bytes*((File.Exists(rr)?0:1)+(self?0:1));
                 if (new DriveInfo(Path.GetPathRoot(s.Dir)).AvailableFreeSpace<required+64*1024*1024) {error="Insufficient temporary disk space for native VMAF raw frames.";return double.NaN;}
                 if (!File.Exists(rr) && !Raw(s,s.Ref,rr,cancel,out error)) {try{File.Delete(rr);}catch{} return double.NaN;}
-                if (!Raw(s,dist,dd,cancel,out error)) return double.NaN;
-                string args="--reference "+Q(rr)+" --distorted "+Q(dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
+                if (!self&&!Raw(s,dist,dd,cancel,out error)) return double.NaN;
+                string args="--reference "+Q(rr)+" --distorted "+Q(self?rr:dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
                 if(s.Source.IsHdr) args+=Flags(a,"ref")+Flags(b,"dist");
                 string tail;
                 int rc=SmartEncode.Exec(tool,args,s.Dir,cancel,null,out tail);
