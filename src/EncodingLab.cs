@@ -59,8 +59,8 @@ namespace FFmpegForge
             var lt = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, BackColor = Theme.Panel };
             lt.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Func<string, Label> cap = t => new Label { Text = t, AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, Theme.S(10), 0, Theme.S(2)) };
-            Func<object[], ComboBox> combo = items => { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Dock = DockStyle.Top, Width = Theme.S(280) }; c.Items.AddRange(items); c.SelectedIndex = 0; return c; };
-            Func<decimal, decimal, decimal, int, NumericUpDown> num = (a, b, v, d) => new NumericUpDown { Minimum = a, Maximum = b, Value = v, DecimalPlaces = d, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Width = Theme.S(280) };
+            Func<object[], ComboBox> combo = items => { var c = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Dock = DockStyle.Top, Width = Theme.S(280) }; c.Items.AddRange(items); c.SelectedIndex = 0; return c; };
+            Func<decimal, decimal, decimal, int, NumericUpDown> num = (a, b, v, d) => new DarkNumeric { Minimum = a, Maximum = b, Value = v, DecimalPlaces = d, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Width = Theme.S(280) };
             lt.Controls.Add(new Label { Text = "Encoding Lab", AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), ForeColor = Theme.Text });
             lt.Controls.Add(new Label { Text = Path.GetFileName(job.Path) + "\n" + job.Width + " × " + job.Height + "  ·  " + FmtTime(job.Duration) + "  ·  " + (job.VideoCodec ?? "?").ToUpperInvariant() + "  ·  " + SmartEncode.Size(srcBytes), AutoSize = true, MaximumSize = new Size(Theme.S(285), 0), ForeColor = Theme.Muted, Margin = new Padding(0, Theme.S(4), 0, Theme.S(6)) });
             lt.Controls.Add(cap("Target"));
@@ -118,8 +118,26 @@ namespace FFmpegForge
             rt.Controls.Add(Card("Codec comparison (estimated size of the video stream · score)", bars, cw));
             curves = new CurveChart { Width = cw, Height = Theme.S(300), Dock = DockStyle.Top, XLabel = "kb/s", YLabel = SmartEncode.MetricName, LogX = true };
             rt.Controls.Add(Card("Rate / quality curves (every measured point)", curves, cw));
-            table = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Width = cw, Height = Theme.S(170), Dock = DockStyle.Top };
+            table = new DarkList { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Width = cw, Height = Theme.S(170), Dock = DockStyle.Top };
             foreach (var h in new[] { "Codec|200", "Type|56", "Setting|90", "Score|70", "Bitrate|90", "Estimated size|110", "Speed (fps)|90", "Target|80" }) { var p = h.Split('|'); table.Columns.Add(p[0], Theme.S(int.Parse(p[1]))); }
+            table.SmallImageList.ImageSize = new Size(1, Theme.S(22));
+            table.Height = Theme.S(208);
+            table.DrawColumnHeader += (sender, e) =>
+            {
+                using (var brush = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(brush, e.Bounds);
+                using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                var bounds = e.Bounds; bounds.X += Theme.S(4); bounds.Width -= Theme.S(6);
+                TextRenderer.DrawText(e.Graphics, e.Header.Text, table.Font, bounds, Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            };
+            table.DrawItem += (sender, e) => { };
+            table.DrawSubItem += (sender, e) =>
+            {
+                var bg = e.Item.Selected ? Theme.Selection : (e.ItemIndex % 2 == 0 ? Theme.Panel : Theme.Card);
+                using (var brush = new SolidBrush(bg)) e.Graphics.FillRectangle(brush, e.Bounds);
+                var bounds = e.Bounds; bounds.X += Theme.S(4); bounds.Width -= Theme.S(6);
+                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, table.Font, bounds, e.Item.ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            };
+            table.SizeChanged += (sender, e) => FitColumns();
             rt.Controls.Add(Card("CPU / GPU comparison (speed measured on the samples)", table, cw));
             lblGrain = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Text, Text = "—" };
             rt.Controls.Add(Card("Grain analysis", lblGrain, cw));
@@ -129,7 +147,7 @@ namespace FFmpegForge
             partsBox.Controls.Add(lblParts); partsBox.Controls.Add(frameChart);
             rt.Controls.Add(Card("Quality across the video (each sample is a different part)", partsBox, cw));
             var mapBox = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Top, BackColor = Theme.Panel };
-            cbMap = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Width = Theme.S(560) };
+            cbMap = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Width = Theme.S(560) };
             lblMap = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, Text = "After the analysis: the weakest frame of each codec, the encoded picture (left) and the difference with the source (right, blue = none, red = strong).", Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
             mapPic = new PictureBox { Width = cw, Height = Theme.S(250), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Card };
             mapBox.Controls.Add(cbMap); mapBox.Controls.Add(lblMap); mapBox.Controls.Add(mapPic);
@@ -146,9 +164,10 @@ namespace FFmpegForge
             FormClosing += (s, e) => { if (worker != null && worker.IsAlive) { cancel = true; e.Cancel = true; lblStatus.Text = "Stopping… close again when finished."; } };
             FormClosed += (s, e) => { cancel = true; if (session != null) session.Cleanup(); foreach (var f in maps.Values) try { File.Delete(f); } catch { } };
             SyncMode();
+            FitColumns();
         }
 
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); DarkNativeScroll.Attach(this); }
 
         static string FmtTime(double s) { var t = TimeSpan.FromSeconds(Math.Max(0, s)); return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"); }
 
@@ -166,6 +185,15 @@ namespace FFmpegForge
             int w = Math.Max(Theme.S(500), results.ClientSize.Width - Theme.S(36) - Theme.S(32) - SystemInformation.VerticalScrollBarWidth);
             foreach (var c in new Control[] { tiles, bars, curves, table, frameChart, mapPic }) c.Width = w;
             lblGrain.MaximumSize = lblParts.MaximumSize = lblMap.MaximumSize = new Size(w, 0);
+        }
+
+        void FitColumns()
+        {
+            int[] minimum = { 185, 48, 76, 60, 84, 102, 78, 72 };
+            int total = minimum.Sum(x => Theme.S(x));
+            int extra = Math.Max(0, table.ClientSize.Width - total - 2);
+            for (int i = 0; i < minimum.Length; i++)
+                table.Columns[i].Width = Theme.S(minimum[i]) + (i == 0 ? extra : 0);
         }
 
         void SyncMode()
@@ -473,7 +501,14 @@ namespace FFmpegForge
                 {
                     var r = new Rectangle(i * w, 0, w - Theme.S(10), Height);
                     TextRenderer.DrawText(g, Items[i][0], fs, new Rectangle(r.X, Theme.S(6), r.Width, Theme.S(24)), Theme.Muted, TextFormatFlags.Left);
-                    TextRenderer.DrawText(g, Items[i][1], fb, new Rectangle(r.X, Theme.S(34), r.Width, Theme.S(44)), Items[i][2] == "good" ? Theme.Success : Theme.Text, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                    float size = fb.Size;
+                    while (size > 10f) {
+                        using (var test = new Font(fb.FontFamily, size))
+                            if (TextRenderer.MeasureText(Items[i][1], test).Width <= r.Width) break;
+                        size -= 1f;
+                    }
+                    using (var valueFont = new Font(fb.FontFamily, size))
+                        TextRenderer.DrawText(g, Items[i][1], valueFont, new Rectangle(r.X, Theme.S(34), r.Width, Theme.S(44)), Items[i][2] == "good" ? Theme.Success : Theme.Text, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                 }
             using (var p = new Pen(Theme.Border)) g.DrawLine(p, 0, Height - 1, Width, Height - 1);
         }
