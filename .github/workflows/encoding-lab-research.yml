@@ -1,0 +1,78 @@
+name: Encoding Lab research — native HDR VMAF and VFR
+on:
+  push:
+    branches: [test/encoding-lab-research]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Netflix VMAF
+        uses: actions/checkout@v4
+        with:
+          repository: Netflix/vmaf
+          ref: 300d98af79af906813bb8edc048fea704251cd50
+          path: upstream-vmaf
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-nasm mingw-w64-x86_64-pkg-config mingw-w64-x86_64-gcc mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-zimg vim
+      - name: Build native VMAF v1 with zimg color conversion
+        shell: msys2 {0}
+        run: |
+          set -euxo pipefail
+          meson setup upstream-vmaf/libvmaf/build upstream-vmaf/libvmaf --buildtype release --default-library static -Denable_zimg=true -Denable_float=true -Denable_tests=false -Denable_docs=false
+          meson compile -C upstream-vmaf/libvmaf/build
+          mkdir -p dist/tools/vmaf
+          cp upstream-vmaf/libvmaf/build/tools/vmaf.exe dist/tools/vmaf/
+          cp upstream-vmaf/LICENSE dist/tools/vmaf/
+          ldd dist/tools/vmaf/vmaf.exe
+          while read -r dll; do cp "$dll" dist/tools/vmaf/; done < <(ldd dist/tools/vmaf/vmaf.exe | awk '$3 ~ /^\/mingw64\/bin\// {print $3}')
+          dist/tools/vmaf/vmaf.exe --version
+      - name: Compile Lite
+        shell: cmd
+        run: build.bat
+      - name: Obtain verified upstream FFmpeg 9.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'forge42'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download 4.2 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.2-Portable-Windows-x64.rar -D $dir
+          if ($LASTEXITCODE -ne 0) {throw 'Download failed'}
+          $rar=Join-Path $dir 'FFmpegForge-4.2-Portable-Windows-x64.rar'
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '10a468469d31c0d304d8d4bcb9395f2ae4d0c2f2e46b112edca1bdfdac651ff8') {throw 'Archive mismatch'}
+          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) {throw 'Extraction failed'}
+      - name: Measure real samples
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/EncodingLabSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\EncodingLabSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
+          & dist/EncodingLabSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Lab & samples')
+          if ($LASTEXITCODE -ne 0) {throw 'Encoding Lab smoke failed'}
+      - name: Native HDR and VFR regression
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LabResearchSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LabResearchSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
+          & dist/LabResearchSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'HDR & VFR')
+          if ($LASTEXITCODE -ne 0) {throw 'Research smoke failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FFmpegForge-EncodingLab-Research
+          path: |
+            dist/FFmpegForge.exe
+            dist/tools/vmaf/**
+          if-no-files-found: error
