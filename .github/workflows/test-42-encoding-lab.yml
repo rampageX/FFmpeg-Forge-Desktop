@@ -33,7 +33,7 @@ jobs:
         run: |
           $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:exe /out:dist/EncodingLabSmoke.exe /r:dist/FFmpegForge.exe tests/EncodingLabSmoke.cs
+          & $csc /nologo /target:exe /out:dist/EncodingLabSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\EncodingLabSmoke.cs')
           if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
           & dist/EncodingLabSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Lab & samples')
           if ($LASTEXITCODE -ne 0) {throw 'Encoding Lab smoke failed'}
