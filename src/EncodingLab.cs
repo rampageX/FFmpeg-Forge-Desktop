@@ -28,7 +28,8 @@ namespace FFmpegForge
         readonly CodecBars bars;
         readonly CurveChart curves, frameChart;
         readonly ListView table;
-        readonly Label lblGrain, lblParts, lblMap;
+        readonly Label lblGrain, lblParts, lblMap, lblSourceRate;
+        LabSourceRate sourceRate;
         readonly PictureBox mapPic;
         readonly List<CheckBox> codecChecks = new List<CheckBox>();
         SmartEncode.Session session;
@@ -119,7 +120,11 @@ namespace FFmpegForge
             rt.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             int cw = Theme.S(800);
             tiles = new StatTiles { Width = cw, Height = Theme.S(96), Dock = DockStyle.Top };
-            rt.Controls.Add(Card("Encoding Lab", tiles, cw));
+            var summary = new TableLayoutPanel { AutoSize=true, ColumnCount=1, Dock=DockStyle.Top, BackColor=Theme.Panel };
+            summary.Controls.Add(tiles);
+            lblSourceRate = new Label { AutoSize=true, MaximumSize=new Size(cw,0), ForeColor=Theme.Muted, Text="Source packet baseline appears after analysis." };
+            summary.Controls.Add(lblSourceRate);
+            rt.Controls.Add(Card("Encoding Lab", summary, cw));
             bars = new CodecBars { Width = cw, Height = Theme.S(60), Dock = DockStyle.Top };
             rt.Controls.Add(Card("Codec comparison (estimated size of the video stream · score)", bars, cw));
             curves = new CurveChart { Width = cw, Height = Theme.S(300), Dock = DockStyle.Top, XLabel = "kb/s", YLabel = LabVmafV1.Metric(job), LogX = true };
@@ -190,7 +195,7 @@ namespace FFmpegForge
         {
             int w = Math.Max(Theme.S(500), results.ClientSize.Width - Theme.S(36) - Theme.S(32) - SystemInformation.VerticalScrollBarWidth);
             foreach (var c in new Control[] { tiles, bars, curves, table, frameChart, mapPic }) c.Width = w;
-            lblGrain.MaximumSize = lblParts.MaximumSize = lblMap.MaximumSize = new Size(w, 0);
+            lblGrain.MaximumSize = lblParts.MaximumSize = lblMap.MaximumSize = lblSourceRate.MaximumSize = new Size(w, 0);
         }
 
         void FitColumns()
@@ -230,7 +235,7 @@ namespace FFmpegForge
             cancel = false;
             cbMode.Enabled = cbPreset.Enabled = cbSize.Enabled = cbSamples.Enabled = nuVmaf.Enabled = nuMB.Enabled = nuAudio.Enabled = codecBox.Enabled = false;
             bRun.Enabled = bReport.Enabled = false; bStop.Enabled = true;
-            res = new List<SmartEncode.Result>(); best = null; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
+            res = new List<SmartEncode.Result>(); best = null; sourceRate=null; lblSourceRate.Text="Reading source bitrate…"; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
             if (session != null) { session.Cleanup(); session = null; }
             foreach (var f in maps.Values) try { File.Delete(f); } catch { }
             maps.Clear(); cbMap.Items.Clear(); if (mapPic.Image != null) mapPic.Image.Dispose(); mapPic.Image = null;
@@ -247,6 +252,10 @@ namespace FFmpegForge
                     var s = SmartEncode.SamplesFromSource(job, wins, vf, m => UI(() => lblStatus.Text = m), () => cancel, out err);
                     session = s;
                     if (err != null) { UI(() => Done(err)); return; }
+                    UI(() => lblStatus.Text = "Reading source packet baseline…");
+                    sourceRate=LabSourceRate.Read(s,()=>cancel);
+                    UI(()=>{lblSourceRate.Text=sourceRate.Describe();Redraw();});
+                    if(cancel){UI(()=>Done("Stopped."));return;}
                     UI(() => lblStatus.Text = "Grain analysis…");
                     if (!job.IsHdr) grain = LabGrain.NoiseOf(s.Ref, s.W, s.H, () => cancel, out grainMax);
                     if (double.IsNaN(grain)) grain = -1;
@@ -274,10 +283,20 @@ namespace FFmpegForge
             Redraw();
             bReport.Enabled = res.Any(r => r.Best != null);
             if (err != null) lblStatus.Text = err;
-            else if (best != null) lblStatus.Text = "Best: " + best.Codec.Label + ", " + best.Codec.Param + " " + best.Q + " — " + LabVmafV1.Metric(job) + " " + best.Score.ToString("0.0", CultureInfo.InvariantCulture) + ", about " + SmartEncode.Size(best.PredictedBytes + AudioBytes()) + " in total.";
+            else if (best != null) lblStatus.Text = Decision(best) + " Measured: " + best.Codec.Short + " " + best.Codec.Param + " " + best.Q + " · " + best.Score.ToString("0.0", CultureInfo.InvariantCulture) + " · " + SmartEncode.Size(best.PredictedBytes + AudioBytes());
             else lblStatus.Text = "No codec could be measured.";
         }
 
+        bool Saving(SmartEncode.Result r){return SmartEncode.StorageBenefit(r,AudioBytes(),srcBytes);}
+        string Decision(SmartEncode.Result r)
+        {
+            if(r==null)return "No valid measurement.";
+            bool larger=srcBytes>0&&r.PredictedBytes+AudioBytes()>=srcBytes;
+            if(!r.Reached&&larger)return "Target missed; no estimated storage saving. Keep source for archiving.";
+            if(!r.Reached)return "Target missed; no quality-qualified recommendation.";
+            if(larger)return "Target reached, but estimated output is not smaller. Keep source for archiving.";
+            return "Target reached with estimated storage saving.";
+        }
         long AudioBytes() { return session == null ? 0 : (long)(measuredAudio * 1000 / 8 * session.FullSeconds); }
 
         /// The weakest frame of a result: encoded picture | difference with the source as a heat map.
@@ -338,11 +357,11 @@ namespace FFmpegForge
             string metric = session == null ? LabVmafV1.Metric(job) : session.Metric;
             tiles.Items = new List<string[]> {
                 new[] { "Source", SmartEncode.Size(srcBytes), "" },
-                new[] { "Estimated output", pick != null ? SmartEncode.Size(pick.PredictedBytes + AudioBytes()) : "—", pick != null ? "good" : "" },
+                new[] { "Estimated output", pick != null ? SmartEncode.Size(pick.PredictedBytes + AudioBytes()) : "—", Saving(pick) ? "good" : "" },
                 new[] { metric, pick != null ? pick.Score.ToString("0.0", CultureInfo.InvariantCulture) : "—", "" },
-                new[] { "Best codec", pick != null ? pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q : "—", "" } };
+                new[] { "Best measured", pick != null ? pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q : "—", "" } };
             tiles.Invalidate();
-            bars.Rows = list.Select(r => new CodecBars.Row { Label = r.Codec.Short, Bytes = r.PredictedBytes, Score = r.Score, Best = r == pick, Missed = !r.Reached }).ToList();
+            bars.Rows = list.Select(r => new CodecBars.Row { Label = r.Codec.Short, Bytes = r.PredictedBytes, Score = r.Score, Best = r == pick && Saving(r), Missed = !r.Reached }).ToList();
             bars.Height = Theme.S(8) + Math.Max(1, bars.Rows.Count) * Theme.S(34);
             bars.Invalidate();
             curves.Series = list.Select((r, i) => new CurveChart.Line { Name = r.Codec.Short, Color = Palette[SmartEncode.All.IndexOf(r.Codec) % Palette.Length], Points = r.Points.Select(p => new PointF((float)p.Kbps, (float)p.Score)).ToList(), Mark = new PointF((float)r.Kbps, (float)r.Score) }).ToList();
@@ -352,8 +371,8 @@ namespace FFmpegForge
             foreach (var r in list)
             {
                 var it = new ListViewItem(new[] { r.Codec.Label, r.Codec.Gpu ? "GPU" : "CPU", r.Codec.Param + " " + r.Q, r.Score.ToString("0.0", CultureInfo.InvariantCulture), r.Kbps.ToString("0", CultureInfo.InvariantCulture) + " kb/s",
-                                                  SmartEncode.Size(r.PredictedBytes), r.Best.Fps.ToString("0.0", CultureInfo.InvariantCulture), r.Reached ? "reached" : "missed" });
-                if (r == pick) it.ForeColor = Theme.Success;
+                                                  SmartEncode.Size(r.PredictedBytes), r.Best.Fps.ToString("0.0", CultureInfo.InvariantCulture), r.Reached ? (Saving(r) ? "reached" : "no saving") : "missed" });
+                if (r == pick) it.ForeColor = Saving(r) ? Theme.Success : Theme.Accent1;
                 table.Items.Add(it);
             }
             lock (res) foreach (var r in res.Where(x => x.Best == null)) table.Items.Add(new ListViewItem(new[] { r.Codec.Label, r.Codec.Gpu ? "GPU" : "CPU", "—", "—", "—", "—", "—", r.Error ?? "Failed" }));
@@ -421,7 +440,8 @@ namespace FFmpegForge
                      " · score " + H(metric) + (session != null && session.Metric.EndsWith("v1") ? " (" + H(session.Model) + "; frame mean)" : (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100)")) + "</p>");
             b.Append("<div class=\"tiles\"><div class=\"tile\"><span class=\"m\">Source</span><b>" + H(SmartEncode.Size(srcBytes)) + "</b></div><div class=\"tile\"><span class=\"m\">Estimated output</span><b class=\"best\">" +
                      (pick != null ? H(SmartEncode.Size(pick.PredictedBytes + AudioBytes())) : "—") + "</b></div><div class=\"tile\"><span class=\"m\">" + H(metric) + "</span><b>" + (pick != null ? N(pick.Score, "0.0") : "—") +
-                     "</b></div><div class=\"tile\"><span class=\"m\">Best codec</span><b>" + (pick != null ? H(pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q) : "—") + "</b></div></div>");
+                     "</b></div><div class=\"tile\"><span class=\"m\">Best measured</span><b>" + (pick != null ? H(pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q) : "—") + "</b></div></div>");
+            b.Append("<p>"+H(Decision(pick))+" "+H(sourceRate==null?"":sourceRate.Describe())+"</p>");
             // bars
             b.Append("<h2>Codec comparison</h2>");
             long max = list.Count > 0 ? list.Max(r => r.PredictedBytes) : 1;
@@ -430,14 +450,14 @@ namespace FFmpegForge
             for (int i = 0; i < list.Count; i++)
             {
                 var r = list[i]; double fw = (W - 330) * (double)r.PredictedBytes / Math.Max(1, max);
-                b.Append("<text x=\"12\" y=\"" + (i * bh + 32) + "\" fill=\"#eef2fb\" font-size=\"14\">" + H(r.Codec.Short) + "</text><rect x=\"120\" y=\"" + (i * bh + 16) + "\" width=\"" + N(Math.Max(4, fw), "0") + "\" height=\"22\" rx=\"0\" fill=\"" + (r == pick ? "#22a85a" : "#6688bb") + "\"/>" +
+                b.Append("<text x=\"12\" y=\"" + (i * bh + 32) + "\" fill=\"#eef2fb\" font-size=\"14\">" + H(r.Codec.Short) + "</text><rect x=\"120\" y=\"" + (i * bh + 16) + "\" width=\"" + N(Math.Max(4, fw), "0") + "\" height=\"22\" rx=\"0\" fill=\"" + (r == pick && Saving(r) ? "#22a85a" : "#6688bb") + "\"/>" +
                          "<text x=\"" + (W - 200) + "\" y=\"" + (i * bh + 32) + "\" fill=\"#eef2fb\" font-size=\"14\">" + H(SmartEncode.Size(r.PredictedBytes)) + "   " + N(r.Score, "0.0") + (r.Reached ? "" : " (missed)") + "</text>");
             }
             b.Append("</svg>");
             b.Append("<table><tr><th>Codec</th><th>Type</th><th>Setting</th><th>" + H(metric) + "</th><th>Bitrate</th><th>Estimated video size</th><th>Speed (fps)</th><th>Target</th><th>FFmpeg arguments</th></tr>");
             foreach (var r in list)
-                b.Append("<tr" + (r == pick ? " class=\"best\"" : "") + "><td>" + H(r.Codec.Label) + "</td><td>" + (r.Codec.Gpu ? "GPU" : "CPU") + "</td><td>" + H(r.Codec.Param + " " + r.Q) + "</td><td>" + N(r.Score, "0.00") + "</td><td>" +
-                         N(r.Kbps, "0") + " kb/s</td><td>" + H(SmartEncode.Size(r.PredictedBytes)) + "</td><td>" + N(r.Best.Fps, "0.0") + "</td><td>" + (r.Reached ? "reached" : "missed") + "</td><td><code>" + H(r.Args) + "</code></td></tr>");
+                b.Append("<tr" + (r == pick && Saving(r) ? " class=\"best\"" : "") + "><td>" + H(r.Codec.Label) + "</td><td>" + (r.Codec.Gpu ? "GPU" : "CPU") + "</td><td>" + H(r.Codec.Param + " " + r.Q) + "</td><td>" + N(r.Score, "0.00") + "</td><td>" +
+                         N(r.Kbps, "0") + " kb/s</td><td>" + H(SmartEncode.Size(r.PredictedBytes)) + "</td><td>" + N(r.Best.Fps, "0.0") + "</td><td>" + (r.Reached ? (Saving(r) ? "reached" : "no saving") : "missed") + "</td><td><code>" + H(r.Args) + "</code></td></tr>");
             b.Append("</table>");
             lock (res) foreach (var r in res.Where(x => x.Best == null)) b.Append("<p>" + H(r.Codec.Label + ": " + (r.Error ?? "Failed")) + "</p>");
             // curves

@@ -53,11 +53,11 @@ namespace FFmpegForge
                         Make = (q, p, e) => "-c:v libsvtav1 -preset " + Svt[p] + " -crf " + q + " -pix_fmt yuv420p10le" },
             new Codec { Key = "vvc", Label = "VVC / H.266 (VVenC)", Short = "VVC", Encoder = "libvvenc", Param = "QP", QMin = 16, QMax = 48, QDef = 32,
                         Make = (q, p, e) => "-c:v libvvenc -preset " + Vvc[p] + " -qp " + q + " -pix_fmt yuv420p10le" },
-            new Codec { Key = "nvh264", Label = "H.264 NVENC (GPU)", Short = "H.264 GPU", Encoder = "h264_nvenc", Param = "CQ", Gpu = true, QMin = 14, QMax = 46, QDef = 24,
+            new Codec { Key = "nvh264", Label = "H.264 NVENC (GPU)", Short = "H.264 GPU", Encoder = "h264_nvenc", Param = "CQ", Gpu = true, QMin = 1, QMax = 51, QDef = 24,
                         Make = (q, p, e) => "-c:v h264_nvenc -preset " + Nv[p] + " -tune hq -rc vbr -cq " + q + " -b:v 0 -pix_fmt yuv420p" },
-            new Codec { Key = "nvh265", Label = "HEVC 10-bit NVENC (GPU)", Short = "HEVC GPU", Encoder = "hevc_nvenc", Param = "CQ", Gpu = true, QMin = 14, QMax = 46, QDef = 26,
+            new Codec { Key = "nvh265", Label = "HEVC 10-bit NVENC (GPU)", Short = "HEVC GPU", Encoder = "hevc_nvenc", Param = "CQ", Gpu = true, QMin = 1, QMax = 51, QDef = 26,
                         Make = (q, p, e) => "-c:v hevc_nvenc -preset " + Nv[p] + " -tune hq -rc vbr -cq " + q + " -b:v 0 -pix_fmt p010le" + (Apple(e) ? " -tag:v hvc1" : "") },
-            new Codec { Key = "nvav1", Label = "AV1 10-bit NVENC (GPU)", Short = "AV1 GPU", Encoder = "av1_nvenc", Param = "CQ", Gpu = true, QMin = 14, QMax = 51, QDef = 30,
+            new Codec { Key = "nvav1", Label = "AV1 10-bit NVENC (GPU)", Short = "AV1 GPU", Encoder = "av1_nvenc", Param = "CQ", Gpu = true, QMin = 1, QMax = 51, QDef = 30,
                         Make = (q, p, e) => "-c:v av1_nvenc -preset " + Nv[p] + " -tune hq -rc vbr -cq " + q + " -b:v 0 -pix_fmt p010le" },
         };
 
@@ -398,15 +398,29 @@ namespace FFmpegForge
                 else { if (ok) { best = q; lo = q + 1; } else hi = q - 1; }
                 if (cancel()) { res.Error = "Cancelled."; return res; }
             }
-            res.Reached = best != int.MinValue;
-            int qq = res.Reached ? best : (sizeMode ? c.QMax : c.QMin);
-            res.Best = at(qq);
+            if (best == int.MinValue && at(sizeMode ? c.QMax : c.QMin) == null) return res;
+            // Select by measured bitrate/score, not by Q alone. Encoders are not strictly monotonic.
+            res.Best = SelectMeasured(cache.Values, sizeMode, sizeMode ? videoKbpsBudget : target, out res.Reached);
             if (res.Best == null) return res;
-            res.Q = qq;
+            int qq = res.Q = res.Best.Q;
             res.PredictedBytes = (long)(res.Best.Kbps * 1000 / 8 * s.FullSeconds);
             res.Args = c.Args(qq, preset, ext);
             res.Points = res.Points.OrderBy(p => p.Q).ToList();
             return res;
+        }
+
+        public static Point SelectMeasured(IEnumerable<Point> points,bool sizeMode,double target,out bool reached)
+        {
+            var all=points.Where(p=>p!=null&&!double.IsNaN(p.Score)&&p.Kbps>0).ToList();
+            var hit=all.Where(p=>sizeMode?p.Kbps<=target:p.Score>=target).ToList();
+            reached=hit.Count>0;
+            if(sizeMode)return reached?hit.OrderByDescending(p=>p.Score).ThenBy(p=>p.Kbps).First():all.OrderBy(p=>p.Kbps).ThenByDescending(p=>p.Score).FirstOrDefault();
+            return reached?hit.OrderBy(p=>p.Kbps).ThenByDescending(p=>p.Score).First():all.OrderByDescending(p=>p.Score).ThenBy(p=>p.Kbps).FirstOrDefault();
+        }
+
+        public static bool StorageBenefit(Result r,long audioBytes,long sourceFileBytes)
+        {
+            return r!=null&&r.Best!=null&&r.Reached&&sourceFileBytes>0&&r.PredictedBytes>=0&&r.PredictedBytes+audioBytes<sourceFileBytes;
         }
 
         /// Next value to try: linear interpolation between the measured points around the target, else the middle.

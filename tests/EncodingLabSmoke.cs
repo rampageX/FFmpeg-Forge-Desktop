@@ -14,6 +14,12 @@ class EncodingLabSmoke {
   var s=SmartEncode.SamplesFromSource(job,windows,null,Console.WriteLine,()=>false,out err);
   try {
    Check(err==null&&s.Frames>0&&s.W==320&&s.H==240,"sample: "+err);
+   var baseline=LabSourceRate.Read(s,()=>false);Check(baseline.Error==null&&baseline.VideoKbps>0&&baseline.HasSampleRate&&baseline.SampleKbps>0,"source packet baseline: "+baseline.Error);
+   Check(SmartEncode.Find("nvh265").QMin==1&&SmartEncode.Find("nvav1").QMin==1,"NVENC quality bounds");
+   bool reached; var q1=new SmartEncode.Point{Q=20,Score=95.5,Kbps=1000};var q2=new SmartEncode.Point{Q=21,Score=95.1,Kbps=1100};
+   Check(SmartEncode.SelectMeasured(new[]{q1,q2},false,95,out reached)==q1&&reached,"Measured bitrate instead of Q ordering");
+   var over=new SmartEncode.Result{Best=q1,Reached=true,PredictedBytes=1200};Check(!SmartEncode.StorageBenefit(over,100,1000),"Do not recommend larger output");over.PredictedBytes=700;Check(SmartEncode.StorageBenefit(over,100,1000),"Smaller qualified output");over.Reached=false;Check(!SmartEncode.StorageBenefit(over,100,1000),"Missed quality must not win");
+   Console.WriteLine("PASS: source packet baseline, NVENC quality search bounds, measured choice and no-saving guard");
    string jitter=Path.Combine(s.Dir,"jitter.mkv");
    // Same decoded images, alternating PTS offsets (no insertion/deletion).
    Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -i \""+s.Ref+"\" -vf \"settb=1/1000,setpts=N*40+10*(N-2*floor(N/2))\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 \""+jitter+"\"",null,()=>false,null,out err)==0,err);
