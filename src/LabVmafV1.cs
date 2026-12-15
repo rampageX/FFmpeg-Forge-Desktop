@@ -44,14 +44,18 @@ namespace FFmpegForge
         static string Flags(Job j, string side)
         {
             return " --color_range_" + side + " " + (j.ColorRange == "pc" ? "full" : "limited") +
-                " --color_primaries_" + side + " bt2020 --color_trc_" + side + " " + (j.ColorTransfer == "smpte2084" ? "pq" : "hlg") +
+                " --color_primaries_" + side + " bt2020 --color_trc_" + side + " " + "pq" +
                 " --color_matrix_" + side + " bt2020nc";
         }
         static bool Raw(SmartEncode.Session s,string input,string file,Func<bool> cancel,out string error)
         {
             error = null;
             string msg;
-            int rc=SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -nostdin -y -loglevel error -i "+Q(input)+" -map 0:v:0 -an -sn -dn -fps_mode passthrough -pix_fmt yuv420p10le -f rawvideo "+Q(file),s.Dir,cancel,null,out msg);
+            // Pinned native HDR model accepts PQ only. HLG is converted to a
+            // common 1000-nit display-referred PQ signal, not tonemapped to SDR.
+            string filters = s.Source.ColorTransfer=="arib-std-b67"
+                ? " -vf zscale=transferin=arib-std-b67:transfer=smpte2084:primariesin=bt2020:primaries=bt2020:matrixin=bt2020nc:matrix=bt2020nc:rangein="+(s.Source.ColorRange=="pc"?"full":"limited")+":range="+(s.Source.ColorRange=="pc"?"full":"limited")+":npl=1000,format=yuv420p10le" : "";
+            int rc=SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -nostdin -y -loglevel error -i "+Q(input)+" -map 0:v:0 -an -sn -dn -fps_mode passthrough"+filters+" -pix_fmt yuv420p10le -f rawvideo "+Q(file),s.Dir,cancel,null,out msg);
             long bytes=(long)s.W*s.H*3*s.Frames;
             if (rc!=0 || !File.Exists(file) || new FileInfo(file).Length!=bytes) {error="Raw decoded frame export failed or size mismatch: "+msg; return false;}
             return true;
