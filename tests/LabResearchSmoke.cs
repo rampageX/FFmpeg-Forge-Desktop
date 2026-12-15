@@ -37,6 +37,17 @@ class LabResearchSmoke {
    Check(p!=null,"VFR encode: "+error);
    Check(SmartEncode.SameTimeline(ss.Timeline,SmartEncode.ReadTimeline(p.File)),"VFR output PTS differs");
    Console.WriteLine("PASS: VFR presentation frames and timestamps preserved");
+   var output=new Job{Path=p.File};Runner.Probe(output);
+   string report=LabExternalCompare.Evaluate(j,output,0,Console.WriteLine,()=>false);
+   Check(report.Contains("matching sample timestamps verified")&&report.Contains("P5:"),"External comparison report");
+   Console.WriteLine("PASS: external encoded VFR output measured against original");
+   bool rejected=false;
+   var bad=Path.Combine(a[1],"bad-timing.mkv");
+   Run("-i "+Q(v)+" -vf \"settb=1/1000,setpts=N*40\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 "+Q(bad));
+   try {LabExternalCompare.Evaluate(j,new Job{Path=bad},0,Console.WriteLine,()=>false);}
+   catch(InvalidOperationException ex){rejected=ex.Message.Contains("timeline")||ex.Message.Contains("timestamps");}
+   Check(rejected,"External comparison must reject different timing");
+   Console.WriteLine("PASS: external mismatched presentation timeline rejected");
   } finally {ss.Cleanup();}
  }
 }

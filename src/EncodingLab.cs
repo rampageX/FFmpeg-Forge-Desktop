@@ -94,6 +94,9 @@ namespace FFmpegForge
             }
             lt.Controls.Add(codecBox);
             lt.Controls.Add(new Label { Text = "Score: " + LabVmafV1.Metric(job) + (LabVmafV1.ToolPath != null ? " (native VMAF v1; no HDR-to-SDR conversion)" : (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100)")) + ".", AutoSize = true, MaximumSize = new Size(Theme.S(285), 0), ForeColor = SmartEncode.HasVmaf ? Theme.Muted : Theme.Accent1, Margin = new Padding(0, Theme.S(10), 0, 0) });
+            var external = new FlatBtn("Compare external output…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0,Theme.S(12),0,0) };
+            external.Click += (s,e) => { if (worker != null && worker.IsAlive) return; using (var f = new LabExternalForm(job)) { f.Icon = Icon; f.ShowDialog(this); } };
+            lt.Controls.Add(external);
             left.Controls.Add(lt);
 
             // ---- bottom bar
