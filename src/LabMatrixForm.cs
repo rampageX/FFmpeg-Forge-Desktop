@@ -54,6 +54,7 @@ namespace FFmpegForge
             run=new FlatBtn("Run experiments"){Width=Theme.S(150),Height=Theme.S(34),Primary=true};stop=new FlatBtn("Stop"){Width=Theme.S(90),Height=Theme.S(34),Enabled=false};save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};removePlan=new FlatBtn("Remove configuration"){Width=Theme.S(175),Height=Theme.S(34)};footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);footer.Controls.Add(removePlan);
             Controls.Add(right);Controls.Add(left);Controls.Add(footer);
             codec.SelectedIndexChanged+=(s,e)=>SyncCodec();SyncCodec();
+            mode.SelectedIndexChanged+=(s,e)=>{if(mode.Text=="BPP")values.Text="0.025,0.03,0.035,0.04,0.05,0.06";else if(mode.Text=="CBR"||mode.Text=="VBR")values.Text="1500,2500,3500";else values.Text="20,24,28,32";};
             addFiles.Click+=(s,e)=>{using(var d=new OpenFileDialog{Multiselect=true,Filter="Video|*.mkv;*.mp4;*.mov;*.webm;*.avi;*.ts;*.m2ts|All|*.*"}){if(d.ShowDialog(this)==DialogResult.OK)foreach(var p in d.FileNames)if(!files.Items.Contains(p))files.Items.Add(p);}};
             removeFiles.Click+=(s,e)=>{foreach(var item in files.SelectedItems.Cast<object>().ToArray())files.Items.Remove(item);};
             addPlan.Click+=(s,e)=>{try{AddPlans();}catch(Exception ex){status.Text=ex.Message;}};

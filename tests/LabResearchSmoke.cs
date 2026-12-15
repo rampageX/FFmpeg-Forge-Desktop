@@ -22,7 +22,9 @@ class LabResearchSmoke {
     Check(!Double.IsNaN(same)&&pts.Count==s.Frames,"HDR identical score: "+err);
     var enc=SmartEncode.Measure(s,SmartEncode.Find("h265"),35,0,"mkv",()=>false,out err);
     Check(enc!=null&&enc.Score<same,"HDR encoded score: "+err);
-    Console.WriteLine("PASS: "+trc+" native "+s.Model+" identical="+same+" x265="+enc.Score);
+    string map=Path.Combine(s.Dir,"map.png");
+    Check(LabDefectMap.Build(s,enc.File,1,map,()=>false,out err)&&new FileInfo(map).Length>100,"HDR map: "+err);
+    Console.WriteLine("PASS: "+trc+" native "+s.Model+" identical="+same+" x265="+enc.Score+" HDR defect map");
    } finally {s.Cleanup();}
   }
   string v=Path.Combine(a[1],"vfr.mkv");
@@ -41,6 +43,11 @@ class LabResearchSmoke {
    string report=LabExternalCompare.Evaluate(j,output,0,Console.WriteLine,()=>false);
    Check(report.Contains("matching sample timestamps verified")&&report.Contains("P5:"),"External comparison report");
    Console.WriteLine("PASS: external encoded VFR output measured against original");
+   string resized=Path.Combine(a[1],"resized.mkv");Run("-i "+Q(v)+" -vf scale=160:120 -fps_mode passthrough -enc_time_base demux -c:v ffv1 "+Q(resized));
+   var smaller=new Job{Path=resized};
+   string full=LabExternalCompare.Evaluate(j,smaller,-1,Console.WriteLine,()=>false,true);
+   Check(full.Contains("Full file chunks")&&full.Contains("includes resolution loss"),"Full resized external report");
+   Console.WriteLine("PASS: full-file external comparison and same-aspect resize");
    bool rejected=false;
    var bad=Path.Combine(a[1],"bad-timing.mkv");
    Run("-i "+Q(v)+" -vf \"settb=1/1000,setpts=N*40\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 "+Q(bad));

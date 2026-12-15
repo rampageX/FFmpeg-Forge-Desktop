@@ -154,7 +154,7 @@ namespace FFmpegForge
             rt.Controls.Add(Card("Quality across the video (each sample is a different part)", partsBox, cw));
             var mapBox = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Top, BackColor = Theme.Panel };
             cbMap = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Width = Theme.S(560) };
-            lblMap = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, Text = job.IsHdr ? "HDR defect-map display is not yet validated; native HDR scores remain available." : "After the analysis: the weakest frame of each codec, the encoded picture (left) and the difference with the source (right, blue = none, red = strong).", Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
+            lblMap = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, Text = job.IsHdr ? "HDR preview is tone-mapped for display only (left); native luma code-value difference (right). Blue = low, red = high. Scores remain native HDR." : "After the analysis: the weakest frame of each codec, the encoded picture (left) and the difference with the source (right, blue = none, red = strong).", Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
             mapPic = new PictureBox { Width = cw, Height = Theme.S(250), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Card };
             mapBox.Controls.Add(cbMap); mapBox.Controls.Add(lblMap); mapBox.Controls.Add(mapPic);
             rt.Controls.Add(Card("Compression defect map", mapBox, cw));
@@ -256,7 +256,7 @@ namespace FFmpegForge
                         if (cancel) break;
                         var r = SmartEncode.Search(s, c, t, budget, preset, "mkv", m => UI(() => lblStatus.Text = m), () => cancel);
                         lock (res) res.Add(r);
-                        if (r.Best != null && !job.IsHdr) MakeMap(r);
+                        if (r.Best != null) MakeMap(r);
                         UI(Redraw);
                     }
                     lock (res) best = SmartEncode.Pick(res, t);
@@ -289,14 +289,9 @@ namespace FFmpegForge
                 if (fr.Count == 0 || r.Best.File == null || !File.Exists(r.Best.File)) return;
                 int i = 0; for (int k = 1; k < fr.Count; k++) if (fr[k] < fr[i]) i = k;
                 string png = "map_" + r.Codec.Key + ".png";
-                int w = Math.Min(960, session.W - session.W % 2), h = Math.Max(2, (int)Math.Round(w * (double)session.H / session.W / 2) * 2);
-                string g = "[0:v]select=eq(n\\," + i + "),scale=" + w + ":" + h + ",format=gbrp,split[e][e2];[1:v]select=eq(n\\," + i + "),scale=" + w + ":" + h + ",format=gbrp[s];" +
-                           "[e2][s]blend=all_mode=difference,format=gray,lut=c0='clip(val*8\\,0\\,255)',format=yuv444p,pseudocolor=p=turbo,format=gbrp[d];[e][d]hstack=inputs=2";
-                string t;
-                int code = SmartEncode.Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -i " + Path.GetFileName(r.Best.File) + " -i " + Path.GetFileName(session.Ref) +
-                                            " -filter_complex \"" + g + "\" -frames:v 1 " + png, session.Dir, () => cancel, null, out t);
                 string path = Path.Combine(session.Dir, png);
-                if (code == 0 && File.Exists(path))
+                string t;
+                if (LabDefectMap.Build(session,r.Best.File,i,path,()=>cancel,out t))
                 {
                     string keep = Path.Combine(Path.GetTempPath(), "FFmpegForge-labmap-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".png");
                     File.Copy(path, keep, true);
@@ -454,7 +449,7 @@ namespace FFmpegForge
             b.Append("<h2>Grain analysis</h2><p>" + H(lblGrain.Text) + "</p>");
             b.Append("<h2>Quality across the video</h2><p>" + H(lblParts.Text).Replace("\n", "<br>") + "</p>");
             // maps
-            b.Append("<h2>Compression defect maps</h2><p class=\"m\">Weakest frame of each codec: encoded picture (left), difference with the source (right, blue = none, red = strong).</p>");
+            b.Append("<h2>Compression defect maps</h2><p class=\"m\">Weakest frame of each codec: encoded picture (left), difference with the source (right, blue = low, red = high). HDR preview is tone-mapped only for display; HDR difference is native luma code-value difference.</p>");
             lock (maps)
                 foreach (var r in list)
                 {
