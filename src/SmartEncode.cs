@@ -210,6 +210,7 @@ namespace FFmpegForge
             error = null;
             if (parts.Count == 0) { error = "No sample."; return false; }
             foreach (var p in parts) s.WindowFrames.Add(CountFrames(Path.Combine(s.Dir, p)));
+            if (s.WindowFrames.Any(n => n <= 0)) { error = "Could not count decoded sample frames."; return false; }
             if (parts.Count == 1) s.Ref = Path.Combine(s.Dir, parts[0]);
             else
             {
@@ -224,6 +225,7 @@ namespace FFmpegForge
             s.Fps = j.FpsNum > 0 && j.FpsDen > 0 ? (double)j.FpsNum / j.FpsDen : 25;
             s.Frames = s.WindowFrames.Sum();
             s.RefSeconds = j.Duration;
+            if (CountFrames(s.Ref) != s.Frames) { error = "Joined sample frame count differs from individual samples."; return false; }
             if (s.Frames <= 0 || s.RefSeconds <= 0) { error = "The samples are empty."; return false; }
             return true;
         }
@@ -231,7 +233,7 @@ namespace FFmpegForge
         public static int CountFrames(string path)
         {
             if (string.IsNullOrEmpty(Runner.FFprobe)) return 0;
-            string o = Runner.RunCapture(Runner.FFprobe, "-v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 " + Q(path), 120000) ?? "";
+            string o = Runner.RunCapture(Runner.FFprobe, "-v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 " + Q(path), 120000) ?? "";
             var m = Regex.Match(o, @"(\d+)");
             return m.Success ? int.Parse(m.Groups[1].Value) : 0;
         }
@@ -283,14 +285,20 @@ namespace FFmpegForge
         public static double Score(Session s, string distorted, string name, List<double> frames, Func<bool> cancel, out string error)
         {
             error = null;
-            string fmt = "setpts=PTS-STARTPTS,format=yuv420p10le";
+            // The encoded file may round timestamps differently from the FFV1 reference.
+            // This is a compression-only test: compare decoded presentation frame N to N,
+            // never let framesync select a neighbouring frame because of sub-frame PTS drift.
+            // Reject dropped/extra frames before normalizing the metric-only timeline.
+            if (CountFrames(Path.IsPathRooted(distorted) ? distorted : Path.Combine(s.Dir, distorted)) != s.Frames)
+            { error = "Decoded output frame count differs from reference."; return double.NaN; }
+            string fmt = "settb=1/1000,setpts=N*40,format=yuv420p10le";
             bool vmaf = s.Metric == "VMAF";
             string stat = name + (vmaf ? ".csv" : ".ssim.log");
             string g = "[0:v]scale=" + s.W + ":" + s.H + ":flags=bicubic," + fmt + "[d];[1:v]" + fmt + "[r];[d][r]" +
                        (vmaf ? "libvmaf=log_fmt=csv:log_path=" + stat + ":n_threads=" + Math.Max(1, Math.Min(16, Environment.ProcessorCount)) : "ssim=stats_file=" + stat);
             string all = null;
             string e;
-            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -loglevel info -i " + Q(distorted) + " -i " + Q(Path.GetFileName(s.Ref)) + " -lavfi " + Q(g) + " -an -sn -f null -", s.Dir, cancel,
+            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -loglevel info -i " + Q(distorted) + " -i " + Q(Path.GetFileName(s.Ref)) + " -lavfi " + Q(g) + " -an -sn -fps_mode passthrough -f null -", s.Dir, cancel,
                             l => { var m = vmaf ? VmafRx.Match(l) : SsimRx.Match(l); if (m.Success) all = m.Groups[1].Value; }, out e);
             if (code != 0 || all == null) { error = code == -1 ? "Cancelled." : "Could not score the sample: " + e; return double.NaN; }
             double v = Num(all);

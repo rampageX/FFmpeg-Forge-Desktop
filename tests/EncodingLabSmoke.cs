@@ -14,6 +14,17 @@ class EncodingLabSmoke {
   var s=SmartEncode.SamplesFromSource(job,windows,null,Console.WriteLine,()=>false,out err);
   try {
    Check(err==null&&s.Frames>0&&s.W==320&&s.H==240,"sample: "+err);
+   string jitter=Path.Combine(s.Dir,"jitter.mkv");
+   // Same decoded images, alternating PTS offsets (no insertion/deletion).
+   Check(SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -y -i \""+s.Ref+"\" -vf \"settb=1/1000,setpts=N*40+10*mod(N\\\\,2)\" -fps_mode passthrough -enc_time_base 1/1000 -c:v ffv1 \""+jitter+"\"",null,()=>false,null,out err)==0,err);
+   var exactScores=new System.Collections.Generic.List<double>();
+   var jitterScores=new System.Collections.Generic.List<double>();
+   double exact=SmartEncode.Score(s,Path.GetFileName(s.Ref),"identical",exactScores,()=>false,out err);
+   Check(!Double.IsNaN(exact),"identical score: "+err);
+   double shifted=SmartEncode.Score(s,"jitter.mkv","jitter",jitterScores,()=>false,out err);
+   Check(!Double.IsNaN(shifted)&&exactScores.Count==s.Frames&&jitterScores.Count==s.Frames,"jitter score: "+err);
+   Check(Math.Abs(exact-shifted)<0.001&&exactScores.Zip(jitterScores,(x,y)=>Math.Abs(x-y)).Max()<0.001,"Same-frame score changed with PTS offsets");
+   Console.WriteLine("PASS: identical images with alternating PTS offsets compare frame by frame");
    var codec=SmartEncode.Find("h264"); Check(SmartEncode.Usable(codec),"x264 missing");
    var low=SmartEncode.Measure(s,codec,12,0,"mkv",()=>false,out err); Check(low!=null,"low CRF: "+err);
    var high=SmartEncode.Measure(s,codec,40,0,"mkv",()=>false,out err); Check(high!=null,"high CRF: "+err);
