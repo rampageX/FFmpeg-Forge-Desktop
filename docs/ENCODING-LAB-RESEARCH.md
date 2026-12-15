@@ -19,3 +19,8 @@ Base: accepted selective 4.2 port 3a38350f9e989648650b28e7ea9cdbd7fa5bb940. Bran
 - Batch HTML: per-source measurements, pooled P5/minimum, mean of source means, estimated video bytes, weighted encoding fps, nondominated configurations by model/signal. No pooling incompatible models, no ranking incomplete routes.
 
 P03 remaining implementation: explicit reference-resolution Lanczos comparison of same-aspect files, optional full-file chunked scoring with global and local timeline/frame coverage verification, HDR weakest-frame PNG (display preview tone-mapped only, native luma code-value difference).
+
+## Consolidated implementation candidate — P01–P06
+- Code HEAD `3ff8a7676e7f51e952ac61edad87569c80ba8412`; [Windows CI 49597168576](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/49597168576) all steps green; artifact `16908680443` (EXE and `tools/vmaf`). Ten PASS lines: SDR v1, PTS jitter, PQ/HLG maps, VFR, sampled/full resized external comparisons, mismatch rejection, local texture/bright peak metrics and native NVENC argument construction, real multi-source CPU/SVT grain batch tests.
+- P07 owner acceptance: RTX 4080 NVENC BPP sweep and HQ/UHQ/AQ/lookahead/B routes; T600 available HEVC/H264 only (AV1 unavailable should fail/disable, no CPU fallback); HDR10/HLG visual previews and full output comparison; UI readability. Current tests use short synthetic fixtures and CPU, not physical GPU and not a claim that every hardware-specific setting is supported.
+- Use research candidate as a whole, do not overwrite production or merge until owner authorizes. No FGS or dotOrcA modifications. Report experimental results separately; perceptual highlight/grain quality still requires human review.
