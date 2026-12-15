@@ -12,9 +12,9 @@ class LabResearchSmoke {
   Directory.CreateDirectory(a[1]); Check(LabVmafV1.ToolPath!=null,"Missing native v1 tool");
   foreach(string trc in new[]{"smpte2084","arib-std-b67"}) {
    string f=Path.Combine(a[1],trc+".mkv"),err;
-   Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -vf format=yuv420p10le -c:v ffv1 -color_primaries bt2020 -color_trc "+trc+" -colorspace bt2020nc -color_range tv "+Q(f));
+   Run("-f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -vf format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc="+trc+":colorspace=bt2020nc -c:v ffv1 -color_primaries bt2020 -color_trc "+trc+" -colorspace bt2020nc -color_range tv "+Q(f));
    var job=new Job{Path=f}; Runner.Probe(job);
-   Check(job.IsHdr&&LabVmafV1.Validate(job)==null,"HDR metadata "+trc);
+   Check(job.IsHdr&&LabVmafV1.Validate(job)==null,"HDR metadata "+trc+": "+job.ColorTransfer+" "+job.ColorPrimaries+" "+job.ColorSpace+" "+job.ColorRange+" "+job.PixFmt);
    var s=SmartEncode.SamplesFromSource(job,SmartEncode.PlanWindows(0,job.Duration,3,2),null,Console.WriteLine,()=>false,out err);
    try {
     Check(err==null&&s.Model.StartsWith("hdr_vmaf"),"HDR samples: "+err);
