@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+namespace FFmpegForge
+{
+    // Research-only native VMAF v1 tool. No production encoding dependency.
+    public static class LabVmafV1
+    {
+        public const string Upstream = "300d98af79af906813bb8edc048fea704251cd50";
+        public static string ToolPath
+        {
+            get
+            {
+                string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "vmaf", "vmaf.exe");
+                return File.Exists(p) ? p : null;
+            }
+        }
+        public static string Model(Job j, int height)
+        {
+            bool hfr = j.FpsDen > 0 && (double)j.FpsNum / j.FpsDen >= 48;
+            return (j.IsHdr ? "hdr_vmaf_v1.1.8" : "vmaf_v1.0.16") + (hfr ? "_hfr" : "") + "_3d0h" + (height > 1080 ? "_2160" : "");
+        }
+        public static string Metric(Job j)
+        {
+            if (j.IsHdr) return "HDR VMAF v1";
+            return ToolPath != null ? "VMAF v1" : SmartEncode.MetricName;
+        }
+        public static string Validate(Job j)
+        {
+            if (!j.IsHdr) return null;
+            if (ToolPath == null) return "HDR requires the native VMAF v1 helper in tools\\vmaf.";
+            if (j.ColorPrimaries != "bt2020" || j.ColorSpace != "bt2020nc" || (j.ColorRange != "tv" && j.ColorRange != "pc") || !j.Is10Bit)
+                return "HDR measurements require explicit BT.2020 non-constant-luminance, PQ or HLG, range and >=10-bit input.";
+            return null;
+        }
+        public static string Tags(Job j)
+        {
+            return j.IsHdr ? " -color_primaries bt2020 -color_trc " + j.ColorTransfer + " -colorspace bt2020nc -color_range " + j.ColorRange : "";
+        }
+        static string Q(string x) { return "\"" + x + "\""; }
+        static string Flags(Job j, string side)
+        {
+            return " --color_range_" + side + " " + (j.ColorRange == "pc" ? "full" : "limited") +
+                " --color_primaries_" + side + " bt2020 --color_trc_" + side + " " + (j.ColorTransfer == "smpte2084" ? "pq" : "hlg") +
+                " --color_matrix_" + side + " bt2020nc";
+        }
+        static bool Raw(SmartEncode.Session s,string input,string file,Func<bool> cancel,out string error)
+        {
+            error = null;
+            string msg;
+            int rc=SmartEncode.Exec(Runner.FFmpeg,"-hide_banner -nostdin -y -loglevel error -i "+Q(input)+" -map 0:v:0 -an -sn -dn -fps_mode passthrough -pix_fmt yuv420p10le -f rawvideo "+Q(file),s.Dir,cancel,null,out msg);
+            long bytes=(long)s.W*s.H*3*s.Frames;
+            if (rc!=0 || !File.Exists(file) || new FileInfo(file).Length!=bytes) {error="Raw decoded frame export failed or size mismatch: "+msg; return false;}
+            return true;
+        }
+        public static double Score(SmartEncode.Session s,string distorted,string name,List<double> frames,Func<bool> cancel,out string error)
+        {
+            error=null;
+            string tool=ToolPath;
+            if (tool==null) {error="Native VMAF v1 helper missing.";return double.NaN;}
+            if ((s.W&1)!=0 || (s.H&1)!=0) {error="Native VMAF requires even sample dimensions.";return double.NaN;}
+            string dist=Path.IsPathRooted(distorted)?distorted:Path.Combine(s.Dir,distorted);
+            var a=new Job{Path=s.Ref};var b=new Job{Path=dist};
+            Runner.Probe(a);Runner.Probe(b);
+            if (a.Width!=s.W||b.Width!=s.W||a.Height!=s.H||b.Height!=s.H) {error="Reference and encoded dimensions differ.";return double.NaN;}
+            if (s.Source.IsHdr && (Validate(a)!=null||Validate(b)!=null||a.ColorTransfer!=s.Source.ColorTransfer||b.ColorTransfer!=a.ColorTransfer||a.ColorRange!=s.Source.ColorRange||b.ColorRange!=a.ColorRange)) {error="HDR reference or encoded signal metadata differs from source.";return double.NaN;}
+            string rr=Path.Combine(s.Dir,"reference-v1.yuv"), dd=Path.Combine(s.Dir,"distorted-v1.yuv"), stat=Path.Combine(s.Dir,name+"-v1.csv");
+            try
+            {
+                long bytes=(long)s.W*s.H*3*s.Frames;
+                long required=bytes*(File.Exists(rr)?1:2);
+                if (new DriveInfo(Path.GetPathRoot(s.Dir)).AvailableFreeSpace<required+64*1024*1024) {error="Insufficient temporary disk space for native VMAF raw frames.";return double.NaN;}
+                if (!File.Exists(rr) && !Raw(s,s.Ref,rr,cancel,out error)) {try{File.Delete(rr);}catch{} return double.NaN;}
+                if (!Raw(s,dist,dd,cancel,out error)) return double.NaN;
+                string args="--reference "+Q(rr)+" --distorted "+Q(dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
+                if(s.Source.IsHdr) args+=Flags(a,"ref")+Flags(b,"dist");
+                string tail;
+                int rc=SmartEncode.Exec(tool,args,s.Dir,cancel,null,out tail);
+                if(rc!=0){error="Native VMAF v1 failed: "+tail;return double.NaN;}
+                var values=SmartEncode.ReadFrameScores(stat,true);
+                if(values.Count!=s.Frames||values.Any(x=>double.IsNaN(x)||double.IsInfinity(x))) {error="Native VMAF frame score count mismatch.";return double.NaN;}
+                if(frames!=null){frames.Clear();frames.AddRange(values);}
+                return values.Average();
+            }
+            catch(Exception ex){error=ex.Message;return double.NaN;}
+            finally{try{File.Delete(dd);}catch{}}
+        }
+    }
+}

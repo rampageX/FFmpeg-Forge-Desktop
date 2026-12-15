@@ -148,6 +148,10 @@ namespace FFmpegForge
             public List<double[]> Windows = new List<double[]>();   // source time [start, end] of each sample
             public List<int> WindowFrames = new List<int>();          // frames of each sample in the reference
             public string Metric = "VMAF";
+            public Job Source;
+            public string Model;
+            public List<double> Timeline = new List<double>();
+            public List<List<double>> PartTimelines = new List<List<double>>();
             public void Cleanup() { try { if (Dir != null && Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }
         }
 
@@ -187,6 +191,8 @@ namespace FFmpegForge
             error = null;
             var s = NewSession("lab");
             s.FullSeconds = job.Duration;
+            s.Source = job; s.Metric = LabVmafV1.Metric(job);
+            error = LabVmafV1.Validate(job); if (error != null) return s;
             var parts = new List<string>();
             int i = 0;
             foreach (var w in windows)
@@ -196,7 +202,7 @@ namespace FFmpegForge
                 log("Sample " + i + " / " + windows.Count + " (" + Inv(w[0]) + " s)");
                 string e;
                 int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -ss " + Inv(w[0]) + " -t " + Inv(w[1] - w[0]) + " -i " + Q(job.Path) +
-                                " -map 0:V:0 -an -sn -dn -fps_mode passthrough" + (string.IsNullOrEmpty(vf) ? "" : " -vf " + Q(vf)) + " " + Lossless + " " + part, s.Dir, cancel, null, out e);
+                                " -map 0:V:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux" + (string.IsNullOrEmpty(vf) ? "" : " -vf " + Q(vf)) + " " + Lossless + LabVmafV1.Tags(job) + " " + part, s.Dir, cancel, null, out e);
                 if (code != 0 || !File.Exists(Path.Combine(s.Dir, part))) { error = "Could not cut a sample: " + e; return s; }
                 parts.Add(part);
                 s.Windows.Add(w);
@@ -209,7 +215,10 @@ namespace FFmpegForge
         {
             error = null;
             if (parts.Count == 0) { error = "No sample."; return false; }
-            foreach (var p in parts) s.WindowFrames.Add(CountFrames(Path.Combine(s.Dir, p)));
+            foreach (var p in parts) {
+                var stamps = ReadTimeline(Path.Combine(s.Dir,p));
+                s.PartTimelines.Add(stamps); s.WindowFrames.Add(stamps.Count);
+            }
             if (s.WindowFrames.Any(n => n <= 0)) { error = "Could not count decoded sample frames."; return false; }
             if (parts.Count == 1) s.Ref = Path.Combine(s.Dir, parts[0]);
             else
@@ -225,11 +234,34 @@ namespace FFmpegForge
             s.Fps = j.FpsNum > 0 && j.FpsDen > 0 ? (double)j.FpsNum / j.FpsDen : 25;
             s.Frames = s.WindowFrames.Sum();
             s.RefSeconds = j.Duration;
-            if (CountFrames(s.Ref) != s.Frames) { error = "Joined sample frame count differs from individual samples."; return false; }
+            s.Model = LabVmafV1.Model(s.Source, s.H);
+            s.Timeline = ReadTimeline(s.Ref);
+            if (s.Timeline.Count != s.Frames) { error = "Joined sample frame count differs from individual samples."; return false; }
             if (s.Frames <= 0 || s.RefSeconds <= 0) { error = "The samples are empty."; return false; }
             return true;
         }
 
+        public static List<double> ReadTimeline(string path)
+        {
+            var result = new List<double>();
+            if (string.IsNullOrEmpty(Runner.FFprobe)) return result;
+            string output = Runner.RunCapture(Runner.FFprobe,"-v error -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp_time -of csv=p=0 "+Q(path),120000) ?? "";
+            foreach (string line in output.Split('\n')) {
+                double stamp;
+                string val = line.Trim().Split(',')[0];
+                if (double.TryParse(val,NumberStyles.Float,CultureInfo.InvariantCulture,out stamp)) {
+                    if (double.IsNaN(stamp)||double.IsInfinity(stamp)||(result.Count>0&&stamp<=result[result.Count-1])) return new List<double>();
+                    result.Add(stamp);
+                }
+            }
+            return result;
+        }
+        public static bool SameTimeline(IList<double> a,IList<double> b)
+        {
+            if(a.Count==0||a.Count!=b.Count)return false;
+            for(int i=0;i<a.Count;i++)if(Math.Abs((a[i]-a[0])-(b[i]-b[0]))>0.0021)return false;
+            return true;
+        }
         public static int CountFrames(string path)
         {
             if (string.IsNullOrEmpty(Runner.FFprobe)) return 0;
@@ -252,10 +284,11 @@ namespace FFmpegForge
             string args = c.Args(q, preset, "mkv");
             var sw = Stopwatch.StartNew();
             string e;
-            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough " + args + " " + outName, s.Dir, cancel, null, out e);
+            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux " + args + LabVmafV1.Tags(s.Source) + " " + outName, s.Dir, cancel, null, out e);
             pt.Seconds = sw.Elapsed.TotalSeconds;
             string outPath = Path.Combine(s.Dir, outName);
             if (code != 0 || !File.Exists(outPath)) { error = code == -1 ? "Cancelled." : c.Label + " failed: " + e; return null; }
+            if (!SameTimeline(s.Timeline,ReadTimeline(outPath))) { error = "Encoded frame timestamps differ from the reference; route not measured."; return null; }
             pt.File = outPath;
             pt.Bytes = VideoBytes(outPath);
             pt.Kbps = pt.Bytes * 8.0 / 1000.0 / s.RefSeconds;
@@ -291,6 +324,7 @@ namespace FFmpegForge
             // Reject dropped/extra frames before normalizing the metric-only timeline.
             if (CountFrames(Path.IsPathRooted(distorted) ? distorted : Path.Combine(s.Dir, distorted)) != s.Frames)
             { error = "Decoded output frame count differs from reference."; return double.NaN; }
+            if (s.Metric.EndsWith("v1")) return LabVmafV1.Score(s,distorted,name,frames,cancel,out error);
             string fmt = "settb=1/1000,setpts=N*40,format=yuv420p10le";
             bool vmaf = s.Metric == "VMAF";
             string stat = name + (vmaf ? ".csv" : ".ssim.log");

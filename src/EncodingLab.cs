@@ -64,7 +64,7 @@ namespace FFmpegForge
             lt.Controls.Add(new Label { Text = "Encoding Lab", AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), ForeColor = Theme.Text });
             lt.Controls.Add(new Label { Text = Path.GetFileName(job.Path) + "\n" + job.Width + " × " + job.Height + "  ·  " + FmtTime(job.Duration) + "  ·  " + (job.VideoCodec ?? "?").ToUpperInvariant() + "  ·  " + SmartEncode.Size(srcBytes), AutoSize = true, MaximumSize = new Size(Theme.S(285), 0), ForeColor = Theme.Muted, Margin = new Padding(0, Theme.S(4), 0, Theme.S(6)) });
             lt.Controls.Add(cap("Target"));
-            cbMode = combo(new object[] { SmartEncode.MetricName + " target", "File size", "Best quality / size (" + SmartEncode.MetricName + " 95)" });
+            cbMode = combo(new object[] { LabVmafV1.Metric(job) + " target", "File size", "Best quality / size (" + LabVmafV1.Metric(job) + " 95)" });
             lt.Controls.Add(cbMode);
             lblVal = cap("VMAF target");
             lt.Controls.Add(lblVal);
@@ -88,12 +88,12 @@ namespace FFmpegForge
             codecBox = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Theme.Panel };
             foreach (var c in SmartEncode.All)
             {
-                bool ok = SmartEncode.Usable(c);
+                bool ok = (!job.IsHdr || (c.Key != "h264" && c.Key != "nvh264")) && SmartEncode.Usable(c);
                 var cb = new CheckBox { Text = c.Label + (ok ? "" : "  (not available)"), Tag = c, AutoSize = true, ForeColor = ok ? Theme.Text : Theme.Muted, Enabled = ok, Checked = ok && (c.Key == "h264" || c.Key == "h265" || c.Key == "av1" || c.Key == "vvc" || c.Gpu) };
                 codecChecks.Add(cb); codecBox.Controls.Add(cb);
             }
             lt.Controls.Add(codecBox);
-            lt.Controls.Add(new Label { Text = "Score: " + SmartEncode.MetricName + (SmartEncode.HasVmaf ? " (libvmaf, Netflix model v0.6.1)" : " — this FFmpeg build has no libvmaf, SSIM × 100 is used instead") + ".", AutoSize = true, MaximumSize = new Size(Theme.S(285), 0), ForeColor = SmartEncode.HasVmaf ? Theme.Muted : Theme.Accent1, Margin = new Padding(0, Theme.S(10), 0, 0) });
+            lt.Controls.Add(new Label { Text = "Score: " + LabVmafV1.Metric(job) + (LabVmafV1.ToolPath != null ? " (native VMAF v1; no HDR-to-SDR conversion)" : (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100)")) + ".", AutoSize = true, MaximumSize = new Size(Theme.S(285), 0), ForeColor = SmartEncode.HasVmaf ? Theme.Muted : Theme.Accent1, Margin = new Padding(0, Theme.S(10), 0, 0) });
             left.Controls.Add(lt);
 
             // ---- bottom bar
@@ -116,7 +116,7 @@ namespace FFmpegForge
             rt.Controls.Add(Card("Encoding Lab", tiles, cw));
             bars = new CodecBars { Width = cw, Height = Theme.S(60), Dock = DockStyle.Top };
             rt.Controls.Add(Card("Codec comparison (estimated size of the video stream · score)", bars, cw));
-            curves = new CurveChart { Width = cw, Height = Theme.S(300), Dock = DockStyle.Top, XLabel = "kb/s", YLabel = SmartEncode.MetricName, LogX = true };
+            curves = new CurveChart { Width = cw, Height = Theme.S(300), Dock = DockStyle.Top, XLabel = "kb/s", YLabel = LabVmafV1.Metric(job), LogX = true };
             rt.Controls.Add(Card("Rate / quality curves (every measured point)", curves, cw));
             table = new DarkList { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, BackColor = Theme.Card, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Width = cw, Height = Theme.S(170), Dock = DockStyle.Top };
             foreach (var h in new[] { "Codec|200", "Type|56", "Setting|90", "Score|70", "Bitrate|90", "Estimated size|110", "Speed (fps)|90", "Target|80" }) { var p = h.Split('|'); table.Columns.Add(p[0], Theme.S(int.Parse(p[1]))); }
@@ -143,12 +143,12 @@ namespace FFmpegForge
             rt.Controls.Add(Card("Grain analysis", lblGrain, cw));
             var partsBox = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Top, BackColor = Theme.Panel };
             lblParts = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Text, Text = "—" };
-            frameChart = new CurveChart { Width = cw, Height = Theme.S(200), XLabel = "frame of the samples", YLabel = SmartEncode.MetricName, Lines = true };
+            frameChart = new CurveChart { Width = cw, Height = Theme.S(200), XLabel = "frame of the samples", YLabel = LabVmafV1.Metric(job), Lines = true };
             partsBox.Controls.Add(lblParts); partsBox.Controls.Add(frameChart);
             rt.Controls.Add(Card("Quality across the video (each sample is a different part)", partsBox, cw));
             var mapBox = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Top, BackColor = Theme.Panel };
             cbMap = new DarkCombo { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Text, Width = Theme.S(560) };
-            lblMap = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, Text = "After the analysis: the weakest frame of each codec, the encoded picture (left) and the difference with the source (right, blue = none, red = strong).", Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
+            lblMap = new Label { AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, Text = job.IsHdr ? "HDR defect-map display is not yet validated; native HDR scores remain available." : "After the analysis: the weakest frame of each codec, the encoded picture (left) and the difference with the source (right, blue = none, red = strong).", Margin = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
             mapPic = new PictureBox { Width = cw, Height = Theme.S(250), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Card };
             mapBox.Controls.Add(cbMap); mapBox.Controls.Add(lblMap); mapBox.Controls.Add(mapPic);
             rt.Controls.Add(Card("Compression defect map", mapBox, cw));
@@ -200,7 +200,7 @@ namespace FFmpegForge
         {
             int m = cbMode.SelectedIndex;
             nuVmaf.Visible = m == 0; nuMB.Visible = m == 1; lblVal.Visible = m != 2;
-            lblVal.Text = m == 1 ? "Target size of the whole file (MB)" : SmartEncode.MetricName + " target";
+            lblVal.Text = m == 1 ? "Target size of the whole file (MB)" : LabVmafV1.Metric(job) + " target";
         }
 
         SmartSettings Settings()
@@ -242,7 +242,7 @@ namespace FFmpegForge
                     session = s;
                     if (err != null) { UI(() => Done(err)); return; }
                     UI(() => lblStatus.Text = "Grain analysis…");
-                    grain = LabGrain.NoiseOf(s.Ref, s.W, s.H, () => cancel, out grainMax);
+                    if (!job.IsHdr) grain = LabGrain.NoiseOf(s.Ref, s.W, s.H, () => cancel, out grainMax);
                     if (double.IsNaN(grain)) grain = -1;
                     double budget = SmartEncode.VideoBudgetKbps(t.SizeMB, s.FullSeconds, audio);
                     foreach (var c in codecs)
@@ -250,7 +250,7 @@ namespace FFmpegForge
                         if (cancel) break;
                         var r = SmartEncode.Search(s, c, t, budget, preset, "mkv", m => UI(() => lblStatus.Text = m), () => cancel);
                         lock (res) res.Add(r);
-                        if (r.Best != null) MakeMap(r);
+                        if (r.Best != null && !job.IsHdr) MakeMap(r);
                         UI(Redraw);
                     }
                     lock (res) best = SmartEncode.Pick(res, t);
@@ -268,7 +268,7 @@ namespace FFmpegForge
             Redraw();
             bReport.Enabled = res.Any(r => r.Best != null);
             if (err != null) lblStatus.Text = err;
-            else if (best != null) lblStatus.Text = "Best: " + best.Codec.Label + ", " + best.Codec.Param + " " + best.Q + " — " + SmartEncode.MetricName + " " + best.Score.ToString("0.0", CultureInfo.InvariantCulture) + ", about " + SmartEncode.Size(best.PredictedBytes + AudioBytes()) + " in total.";
+            else if (best != null) lblStatus.Text = "Best: " + best.Codec.Label + ", " + best.Codec.Param + " " + best.Q + " — " + LabVmafV1.Metric(job) + " " + best.Score.ToString("0.0", CultureInfo.InvariantCulture) + ", about " + SmartEncode.Size(best.PredictedBytes + AudioBytes()) + " in total.";
             else lblStatus.Text = "No codec could be measured.";
         }
 
@@ -298,7 +298,7 @@ namespace FFmpegForge
                     lock (maps) maps[r.Codec.Key] = keep;
                     UI(() =>
                     {
-                        cbMap.Items.Add(new MapItem { Key = r.Codec.Key, Text = r.Codec.Label + " — weakest frame: " + SmartEncode.MetricName + " " + fr[i].ToString("0.0", CultureInfo.InvariantCulture) + " at " + FmtTime(at) });
+                        cbMap.Items.Add(new MapItem { Key = r.Codec.Key, Text = r.Codec.Label + " — weakest frame: " + LabVmafV1.Metric(job) + " " + fr[i].ToString("0.0", CultureInfo.InvariantCulture) + " at " + FmtTime(at) });
                         if (cbMap.SelectedIndex < 0) cbMap.SelectedIndex = 0;
                     });
                 }
@@ -315,7 +315,7 @@ namespace FFmpegForge
             int acc = 0;
             for (int k = 0; k < session.WindowFrames.Count && k < session.Windows.Count; k++)
             {
-                if (frame < acc + session.WindowFrames[k]) return session.Windows[k][0] + (frame - acc) / Math.Max(1, session.Fps);
+                if (frame < acc + session.WindowFrames[k]) return session.Windows[k][0] + (session.PartTimelines[k][frame-acc] - session.PartTimelines[k][0]);
                 acc += session.WindowFrames[k];
             }
             return 0;
@@ -334,7 +334,7 @@ namespace FFmpegForge
         {
             List<SmartEncode.Result> list; lock (res) list = res.Where(r => r.Best != null).ToList();
             var pick = best ?? SmartEncode.Pick(list, Target);
-            string metric = session == null ? SmartEncode.MetricName : session.Metric;
+            string metric = session == null ? LabVmafV1.Metric(job) : session.Metric;
             tiles.Items = new List<string[]> {
                 new[] { "Source", SmartEncode.Size(srcBytes), "" },
                 new[] { "Estimated output", pick != null ? SmartEncode.Size(pick.PredictedBytes + AudioBytes()) : "—", pick != null ? "good" : "" },
@@ -406,7 +406,7 @@ namespace FFmpegForge
         {
             List<SmartEncode.Result> list; lock (res) list = res.Where(r => r.Best != null).ToList();
             var pick = best;
-            string metric = session == null ? SmartEncode.MetricName : session.Metric;
+            string metric = session == null ? LabVmafV1.Metric(job) : session.Metric;
             var b = new StringBuilder();
             b.Append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Encoding Lab — " + H(Path.GetFileName(job.Path)) + "</title><style>" +
                      "body{font-family:Segoe UI,Arial,sans-serif;background:#0b101d;color:#eef2fb;margin:32px;max-width:1100px}h1{font-weight:600}h2{margin-top:32px;font-weight:600}" +
@@ -417,7 +417,7 @@ namespace FFmpegForge
                      " · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " · " + H("FFmpeg Forge Lite") + "</p>");
             b.Append("<p class=\"m\">Target: " + H(Target.Mode == 2 ? "file size " + Target.SizeMB.ToString("0", CultureInfo.InvariantCulture) + " MB" : metric + " " + Target.Target.ToString("0.0", CultureInfo.InvariantCulture)) +
                      " · speed " + H(measuredPreset) + " · output " + H(measuredSize) + " · " + (session != null ? session.Windows.Count + " samples, " + session.RefSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, " + session.W + "×" + session.H : "") +
-                     " · score " + H(metric) + (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100, no libvmaf in this FFmpeg)") + "</p>");
+                     " · score " + H(metric) + (session != null && session.Metric.EndsWith("v1") ? " (" + H(session.Model) + "; frame mean)" : (SmartEncode.HasVmaf ? " (libvmaf v0.6.1)" : " (SSIM × 100)")) + "</p>");
             b.Append("<div class=\"tiles\"><div class=\"tile\"><span class=\"m\">Source</span><b>" + H(SmartEncode.Size(srcBytes)) + "</b></div><div class=\"tile\"><span class=\"m\">Estimated output</span><b class=\"best\">" +
                      (pick != null ? H(SmartEncode.Size(pick.PredictedBytes + AudioBytes())) : "—") + "</b></div><div class=\"tile\"><span class=\"m\">" + H(metric) + "</span><b>" + (pick != null ? N(pick.Score, "0.0") : "—") +
                      "</b></div><div class=\"tile\"><span class=\"m\">Best codec</span><b>" + (pick != null ? H(pick.Codec.Short + " · " + pick.Codec.Param + " " + pick.Q) : "—") + "</b></div></div>");

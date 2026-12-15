@@ -17,8 +17,10 @@ namespace FFmpegForge
             if (string.IsNullOrEmpty(Runner.FFmpeg) || string.IsNullOrEmpty(Runner.FFprobe))
             { Log("Encoding Lab requires FFmpeg and FFprobe.", Theme.Error); return; }
             if (!job.Probed) Runner.Probe(job);
-            if (!job.HasVideo || job.Duration <= 0 || job.Width < 16 || job.Height < 16 || job.IsInterlaced || job.IsHdr)
-            { MessageBox.Show(this, "Encoding Lab currently measures progressive SDR sources with known duration. Standard VMAF is not an HDR quality metric.", "Encoding Lab", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (!job.HasVideo || job.Duration <= 0 || job.Width < 16 || job.Height < 16 || job.IsInterlaced )
+            { MessageBox.Show(this, "Encoding Lab currently measures progressive sources with known duration.", "Encoding Lab", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            string reason = LabVmafV1.Validate(job);
+            if (reason != null) { MessageBox.Show(this,reason,"Encoding Lab",MessageBoxButtons.OK,MessageBoxIcon.Warning); return; }
             using (var f = new EncodingLabForm(job, Math.Max(0, cbPreset.SelectedIndex)))
             { f.Icon = Icon; f.ShowDialog(this); }
         }
