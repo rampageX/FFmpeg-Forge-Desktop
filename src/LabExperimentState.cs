@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Security.Cryptography;
+using System.Xml.Serialization;
+
+namespace FFmpegForge
+{
+    public sealed class LabExperimentManifest
+    {
+        public string Fingerprint;
+        public List<string> Paths=new List<string>(),Selected=new List<string>();
+        public List<LabTrial> Trials=new List<LabTrial>();
+        public int Samples,Budget;
+        public bool Detail,Smart;
+    }
+    public sealed class LabExperimentState
+    {
+        public readonly LabExperimentManifest Manifest;
+        public readonly List<LabBatchRow> Rows=new List<LabBatchRow>();
+        readonly string file;
+        readonly HashSet<string> keys=new HashSet<string>(StringComparer.Ordinal);
+        LabExperimentState(LabExperimentManifest m,string path){Manifest=m;file=path;}
+        static string Hash(string value){using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","");}
+        static string Signature(string path){
+            if(string.IsNullOrEmpty(path))return "(none)";
+            var f=new FileInfo(Path.GetFullPath(path));
+            return f.FullName+"|"+(f.Exists?f.Length.ToString(CultureInfo.InvariantCulture)+"|"+f.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture):"missing");
+        }
+        public static string Fingerprint(LabExperimentManifest m){
+            var b=new StringBuilder("LabMatrixV1\n");
+            b.AppendLine(Environment.MachineName).AppendLine(Environment.OSVersion.ToString());
+            b.AppendLine(Signature(Runner.FFmpeg)).AppendLine(Signature(Runner.FFprobe)).AppendLine(Signature(LabVmafV1.ToolPath)).AppendLine(Signature(typeof(LabBatch).Assembly.Location));
+            b.AppendLine(m.Samples+"|"+m.Detail+"|"+m.Smart+"|"+m.Budget);
+            foreach(var p in m.Paths)b.AppendLine(Signature(p));
+            foreach(var t in m.Trials)b.AppendLine(t.Identity);
+            return Hash(b.ToString());
+        }
+        public static LabExperimentManifest ReadManifest(string file){return Read<LabExperimentManifest>(file);}
+        static T Read<T>(string path){using(var s=File.OpenRead(path))return (T)new XmlSerializer(typeof(T)).Deserialize(s);}
+        static void Write<T>(string path,T obj){
+            string temp=path+".tmp";
+            using(var s=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){new XmlSerializer(typeof(T)).Serialize(s,obj);s.Flush(true);}
+            if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+        }
+        public static LabExperimentState Open(LabExperimentManifest m,string path)
+        {
+            m.Fingerprint=Fingerprint(m);
+            if(string.IsNullOrEmpty(path))return new LabExperimentState(m,null);
+            path=Path.GetFullPath(path);
+            if(File.Exists(path)){
+                var saved=ReadManifest(path);
+                if(saved.Fingerprint!=m.Fingerprint)throw new InvalidOperationException("Session inputs, tools or settings changed. Start a new session; cached measurements were not reused.");
+                m=saved;
+            }else Write(path,m);
+            var state=new LabExperimentState(m,path);
+            var selected=new HashSet<string>(m.Selected,StringComparer.Ordinal);
+            var valid=new HashSet<string>(m.Trials.Select(t=>t.Identity),StringComparer.Ordinal);
+            if(!selected.IsSubsetOf(valid)||m.Selected.Count!=selected.Count)throw new InvalidDataException("Invalid saved candidate selection.");
+            Directory.CreateDirectory(path+".rows");
+            var paths=new HashSet<string>(m.Paths,StringComparer.OrdinalIgnoreCase);
+            foreach(string item in Directory.GetFiles(path+".rows","*.xml")){
+                var row=Read<LabBatchRow>(item);
+                if(row.Trial==null||!paths.Contains(row.Source)||!selected.Contains(row.Trial.Identity)||!string.Equals(Path.GetFileNameWithoutExtension(item),Key(row),StringComparison.OrdinalIgnoreCase)||!state.keys.Add(Key(row)))throw new InvalidDataException("Invalid checkpoint row: "+item);
+                state.Rows.Add(row);
+            }
+            return state;
+        }
+        static string Key(LabBatchRow row){return Hash(row.Source.ToUpperInvariant()+"\n"+row.Trial.Identity);}
+        public void Select(IEnumerable<LabTrial> trials)
+        {
+            Manifest.Selected.AddRange(trials.Select(t=>t.Identity));
+            if(file!=null)Write(file,Manifest);
+        }
+        public void Record(LabBatchRow row)
+        {
+            string key=Key(row);if(keys.Contains(key))return;
+            if(file!=null)Write(Path.Combine(file+".rows",key+".xml"),row);
+            keys.Add(key);Rows.Add(row);
+        }
+        public List<LabBatchRow> Run(Action<string> log,Func<bool> cancel)
+        {
+            var m=Manifest;
+            int target=LabSearch.Budget(m.Trials.Count,m.Smart,m.Budget);
+            var byId=m.Trials.ToDictionary(t=>t.Identity,StringComparer.Ordinal);
+            if(m.Selected.Count>target)throw new InvalidDataException("Saved selection exceeds budget.");
+            while(!cancel()){
+                var chosen=m.Selected.Select(id=>byId[id]).ToList();
+                bool pending=(long)Rows.Count<(long)chosen.Count*m.Paths.Count;
+                if(!pending){
+                    if(chosen.Count==target)break;
+                    var next=!m.Smart||target==m.Trials.Count?m.Trials.Where(t=>!m.Selected.Contains(t.Identity)).ToList():LabSearch.Next(m.Trials,chosen,Rows,LabSearch.BatchSize(target,chosen.Count));
+                    if(next.Count==0)throw new InvalidOperationException("No further valid candidates.");
+                    Select(next);
+                    chosen=m.Selected.Select(id=>byId[id]).ToList();
+                }
+                log("Selected "+chosen.Count+" / "+target+" configurations; "+m.Trials.Count+" valid in search space.");
+                LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,Record);
+            }
+            return Rows.ToList();
+        }
+    }
+}

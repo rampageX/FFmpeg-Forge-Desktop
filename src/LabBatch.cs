@@ -14,7 +14,8 @@ namespace FFmpegForge
         public double Value=0.04;
         public int Preset=3, Spatial=-1, Temporal=-1, AqStrength=-1, Lookahead=-1, BFrames=-1, Grain=-1, GrainDenoise=-1;
         public string Label { get { return CodecKey+" "+Mode+"="+N(Value)+" preset="+Preset+" "+(CodecKey.StartsWith("nv")?Tune+" SAQ="+Spatial+" TAQ="+Temporal+" AQ="+AqStrength+" LA="+Lookahead+" BF="+BFrames:"grain="+Grain+" denoise="+GrainDenoise); } }
-        static string N(double d){return d.ToString("0.#####",CultureInfo.InvariantCulture);}
+        public string Identity { get { return string.Join("|",new[]{CodecKey,Mode,Value.ToString("R",CultureInfo.InvariantCulture),Preset.ToString(),Tune,Spatial.ToString(),Temporal.ToString(),AqStrength.ToString(),Lookahead.ToString(),BFrames.ToString(),Grain.ToString(),GrainDenoise.ToString()}); } }
+        static string N(double d){return d.ToString("0.###############",CultureInfo.InvariantCulture);}
         public string Args(SmartEncode.Session s)
         {
             var c=SmartEncode.Find(CodecKey);
@@ -120,12 +121,20 @@ namespace FFmpegForge
     {
         public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel)
         {
-            var rows=new List<LabBatchRow>();var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return Run(files,trials,sampleCount,detail,log,cancel,new List<LabBatchRow>(),null);
+        }
+        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow)
+        {
+            var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var ids=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
+            var rows=cached.Where(r=>ids.Contains(r.Trial.Identity)&&paths.Contains(r.Source,StringComparer.OrdinalIgnoreCase)).ToList();
+            var completed=new HashSet<string>(rows.Select(r=>r.Source.ToUpperInvariant()+"|"+r.Trial.Identity),StringComparer.Ordinal);
             if(paths.Count==0||trials.Count==0||trials.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Choose files and 1–"+LabMatrixPlanner.MaxTrials+" configurations.");
-            int done=0;
+            long done=rows.Count;
             foreach(string path in paths)
             {
                 if(cancel())break;
+                if(trials.All(t=>completed.Contains(path.ToUpperInvariant()+"|"+t.Identity)))continue;
                 var j=new Job{Path=path};Runner.Probe(j);
                 SmartEncode.Session s=null;
                 try {
@@ -133,8 +142,10 @@ namespace FFmpegForge
                     if(!j.HasVideo||j.IsInterlaced||j.Duration<=0||!Path.IsPathRooted(path)||!File.Exists(path))error="Progressive local video with known duration required.";
                     if(error==null)s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,sampleCount,2),null,log,cancel,out error);
                     for(int n=0;n<trials.Count&&!cancel();n++) {
-                        var t=trials[n];var row=new LabBatchRow{Source=path,Trial=t,Metric=s==null?LabVmafV1.Metric(j):s.Metric+(s.Metric.EndsWith("v1")?" / "+s.Model:""),Signal=j.IsHdr?j.ColorTransfer:"SDR"};
-                        rows.Add(row);log((++done)+"/"+(paths.Count*trials.Count)+" "+Path.GetFileName(path)+" — "+t.Label);
+                        var t=trials[n];if(completed.Contains(path.ToUpperInvariant()+"|"+t.Identity))continue;
+                        var row=new LabBatchRow{Source=path,Trial=t,Metric=s==null?LabVmafV1.Metric(j):s.Metric+(s.Metric.EndsWith("v1")?" / "+s.Model:""),Signal=j.IsHdr?j.ColorTransfer:"SDR"};
+                        rows.Add(row);log((++done)+"/"+((long)paths.Count*trials.Count)+" "+Path.GetFileName(path)+" — "+t.Label);
+                        try {
                         if(error!=null){row.Error=error;continue;}
                         try {
                             row.Args=t.Args(s);
@@ -153,6 +164,10 @@ namespace FFmpegForge
                             if(detail)try{row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}
                             try{File.Delete(point.File);}catch{}
                         } catch(Exception ex){row.Error=ex.Message;}
+                        } finally {
+                            if(cancel())rows.Remove(row);
+                            else if(onRow!=null)onRow(row);
+                        }
                     }
                 } finally {if(s!=null)s.Cleanup();}
             }
@@ -160,23 +175,26 @@ namespace FFmpegForge
         }
         static string F(double v){return double.IsNaN(v)||double.IsInfinity(v)?"N/A":v.ToString("0.####",CultureInfo.InvariantCulture);}
         static string H(string t){return WebUtility.HtmlEncode(t??"");}
-        sealed class Aggregate {public LabTrial T;public int Count;public double Mean,P5,Min,Bytes,Fps;public bool Pareto;}
         public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount)
         {
+            return Report(rows,fileCount,trialCount,trialCount,false);
+        }
+        public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount,int space,bool smart)
+        {
             var b=new StringBuilder("<!doctype html><meta charset=\"utf-8\"><title>Encoding Lab batch research</title><style>body{background:#16171a;color:#eee;font:14px Segoe UI,Arial;margin:24px}table{border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #444;text-align:left}.good{color:#34d399}svg{background:#1e1f24}</style><h1>Encoding Lab — parameter / batch experiments</h1>");
-            b.Append("<p>Completed rows "+rows.Count+" / "+fileCount*trialCount+". Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
+            b.Append("<p>"+(smart&&trialCount<space?"Smart search: budgeted Pareto local search; nondominated among measured candidates only.":"Full matrix traversal.")+" Candidate budget: "+trialCount+" / "+space+".</p>");
+            b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
             foreach(var group in rows.GroupBy(x=>x.Signal+" | "+x.Metric)) {
                 int nFiles=group.Select(x=>x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                var agg=group.GroupBy(x=>x.Trial).Where(g=>g.Count()==nFiles&&g.All(x=>x.Error==null&&x.FrameCount>0)).Select(g=>{
-                    var all=g.SelectMany(x=>x.Frames).OrderBy(v=>v).ToList();return new Aggregate{T=g.Key,Count=g.Count(),Mean=g.Average(x=>x.Score),P5=all[(int)Math.Floor((all.Count-1)*0.05)],Min=all[0],Bytes=g.Sum(x=>x.Estimate),Fps=g.Sum(x=>x.FrameCount)/Math.Max(0.000001,g.Sum(x=>x.EncSeconds))};}).ToList();
-                foreach(var x in agg)x.Pareto=rows.Count==fileCount*trialCount&&!agg.Any(y=>y!=x&&y.Mean>=x.Mean&&y.Bytes<=x.Bytes&&y.Fps>=x.Fps&&(y.Mean>x.Mean||y.Bytes<x.Bytes||y.Fps>x.Fps));
+                var agg=LabPareto.Aggregate(group);
+                if(rows.Count!=(long)fileCount*trialCount)foreach(var x in agg)x.Pareto=false;
                 b.Append("<h2>"+H(group.Key)+" ("+nFiles+" sources)</h2><table><tr><th>Configuration</th><th>Mean of source means</th><th>Pooled P5</th><th>Min</th><th>Estimated total video</th><th>fps</th><th>Pareto</th></tr>");
-                foreach(var x in agg.OrderBy(x=>x.Bytes))b.Append("<tr><td>"+H(x.T.Label)+"</td><td>"+F(x.Mean)+"</td><td>"+F(x.P5)+"</td><td>"+F(x.Min)+"</td><td>"+H(SmartEncode.Size((long)x.Bytes))+"</td><td>"+F(x.Fps)+"</td><td class=\"good\">"+(x.Pareto?"Yes":"")+"</td></tr>");
+                foreach(var x in agg.OrderBy(x=>x.Bytes))b.Append("<tr><td>"+H(x.Trial.Label)+"</td><td>"+F(x.Mean)+"</td><td>"+F(x.P5)+"</td><td>"+F(x.Min)+"</td><td>"+H(SmartEncode.Size((long)x.Bytes))+"</td><td>"+F(x.Fps)+"</td><td class=\"good\">"+(x.Pareto?"Yes":"")+"</td></tr>");
                 b.Append("</table>");
                 if(agg.Count>0){
                     double max=agg.Max(x=>x.Bytes),min=agg.Min(x=>x.Mean),span=Math.Max(1,agg.Max(x=>x.Mean)-min);
-                    b.Append("<p>Estimated total video size (horizontal) vs mean score (vertical); green = nondominated including speed.</p><svg width=\"760\" height=\"250\" viewBox=\"0 0 760 250\">");
-                    foreach(var x in agg){double px=35+690*x.Bytes/Math.Max(1,max),py=220-190*(x.Mean-min)/span;b.Append("<circle cx=\""+F(px)+"\" cy=\""+F(py)+"\" r=\"5\" fill=\""+(x.Pareto?"#34d399":"#6699ee")+"\"><title>"+H(x.T.Label)+" | "+F(x.Mean)+" | "+H(SmartEncode.Size((long)x.Bytes))+"</title></circle>");}
+                    b.Append("<p>Estimated total video size (horizontal) vs mean score (vertical); green = nondominated on mean, P5, estimated size, speed and texture error (when available for all candidates).</p><svg width=\"760\" height=\"250\" viewBox=\"0 0 760 250\">");
+                    foreach(var x in agg){double px=35+690*x.Bytes/Math.Max(1,max),py=220-190*(x.Mean-min)/span;b.Append("<circle cx=\""+F(px)+"\" cy=\""+F(py)+"\" r=\"5\" fill=\""+(x.Pareto?"#34d399":"#6699ee")+"\"><title>"+H(x.Trial.Label)+" | "+F(x.Mean)+" | "+H(SmartEncode.Size((long)x.Bytes))+"</title></circle>");}
                     b.Append("</svg>");
                 }
             }

@@ -15,7 +15,11 @@ namespace FFmpegForge
         readonly ComboBox codec,mode,preset,tune,spatial,temporal,denoise;
         readonly TextBox values,aq,look,bframes,grain,status;
         readonly DarkNumeric samples;
-        readonly CheckBox detail;
+        readonly CheckBox detail,smart;
+        readonly DarkNumeric budget;
+        readonly FlatBtn sessionBtn,newSessionBtn;
+        readonly Panel parameterPanel;
+        string sessionPath;LabExperimentState memoryState;
         readonly Dictionary<Control,CheckBox> locks=new Dictionary<Control,CheckBox>();
         readonly FlatBtn previewPlan;
         bool initializing=true;
@@ -26,12 +30,12 @@ namespace FFmpegForge
         {
             Text="Encoding Lab — Batch / parameter experiments";StartPosition=FormStartPosition.CenterParent;
             BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);ClientSize=new Size(Theme.S(1120),Theme.S(780));MinimumSize=new Size(Theme.S(820),Theme.S(620));
-            var left=new Panel{Dock=DockStyle.Left,Width=Theme.S(350),AutoScroll=true,Padding=new Padding(Theme.S(12)),BackColor=Theme.Panel};
+            var left=parameterPanel=new Panel{Dock=DockStyle.Left,Width=Theme.S(390),AutoScroll=true,Padding=new Padding(Theme.S(12)),BackColor=Theme.Panel};
             var fields=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,BackColor=Theme.Panel};fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));left.Controls.Add(fields);
             Action<string,Control> field=(name,c)=>{
-                var header=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0,Theme.S(9),0,0)};
+                var header=new FlowLayoutPanel{AutoSize=true,WrapContents=true,Dock=DockStyle.Top,Margin=new Padding(0,Theme.S(9),0,0)};
                 header.Controls.Add(new Label{Text=name,AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,3,4,0)});
-                if(name!="Samples per file (0 automatic)"&&name!="Rate control (VBR / CBR values in kb/s)"){
+                if(name!="Samples per file (0 automatic)"&&name!="Rate control (VBR / CBR values in kb/s)"&&name!="Smart configuration budget"){
                     var fixedValue=new CheckBox{Text="Lock",AutoSize=true,Checked=name!="Values (comma separated)",ForeColor=Theme.Text};
                     locks.Add(c,fixedValue);header.Controls.Add(fixedValue);
                     fixedValue.CheckedChanged+=(sender,e)=>{if(!initializing)ChangeLock(c);};
@@ -54,6 +58,11 @@ namespace FFmpegForge
             addPlan=new FlatBtn("Add configurations"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(addPlan);
             samples=new DarkNumeric{Minimum=0,Maximum=16,Value=0,BackColor=Theme.Card,ForeColor=Theme.Text};field("Samples per file (0 automatic)",samples);
             detail=new CheckBox{Text="Measure local texture / bright peaks",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(detail);
+            smart=new CheckBox{Text="Smart search (uncheck for full matrix)",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(smart);
+            budget=new DarkNumeric{Minimum=1,Maximum=LabMatrixPlanner.MaxTrials,Value=48,BackColor=Theme.Card,ForeColor=Theme.Text};field("Smart configuration budget",budget);
+            smart.CheckedChanged+=(s,e)=>budget.Enabled=smart.Checked;
+            sessionBtn=new FlatBtn("Session file (optional)…"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(sessionBtn);
+            newSessionBtn=new FlatBtn("New session / clear cache selection"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(newSessionBtn);
             var right=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(Theme.S(12)),BackColor=Theme.Bg};
             right.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(26)));right.RowStyles.Add(new RowStyle(SizeType.Percent,28));right.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(38)));right.RowStyles.Add(new RowStyle(SizeType.Absolute,Theme.S(26)));right.RowStyles.Add(new RowStyle(SizeType.Percent,36));right.RowStyles.Add(new RowStyle(SizeType.Percent,36));
             right.Controls.Add(new Label{Text="Sample library",ForeColor=Theme.Text,AutoSize=true});
@@ -73,12 +82,37 @@ namespace FFmpegForge
             removeFiles.Click+=(s,e)=>{foreach(var item in files.SelectedItems.Cast<object>().ToArray())files.Items.Remove(item);};
             addPlan.Click+=(s,e)=>{try{AddPlans();}catch(Exception ex){status.Text=ex.Message;}};
             removePlan.Click+=(s,e)=>{var indices=plans.SelectedIndices.Cast<int>().OrderByDescending(i=>i).ToArray();foreach(int i in indices){trials.RemoveAt(i);plans.Items.RemoveAt(i);}};
+            sessionBtn.Click+=(s,e)=>{
+                using(var d=new SaveFileDialog{Filter="Encoding Lab session|*.lab.xml",FileName="Encoding Lab.lab.xml",OverwritePrompt=false}){
+                    if(d.ShowDialog(this)!=DialogResult.OK)return;
+                    try{
+                        if(File.Exists(d.FileName)){
+                            var m=LabExperimentState.ReadManifest(d.FileName);
+                            if(m.Trials.Count==0||m.Trials.Count>LabMatrixPlanner.MaxTrials||m.Paths.Count==0||m.Samples<0||m.Samples>16||m.Budget<1||m.Budget>LabMatrixPlanner.MaxTrials)throw new InvalidDataException("Invalid session settings.");
+                            files.Items.Clear();foreach(string p in m.Paths)files.Items.Add(p);
+                            trials=m.Trials;plans.Items.Clear();foreach(var t in trials)plans.Items.Add(t.Label);
+                            samples.Value=m.Samples;detail.Checked=m.Detail;smart.Checked=m.Smart;budget.Value=m.Budget;
+                        }
+                        sessionPath=d.FileName;memoryState=null;status.Text="Session: "+sessionPath+"\r\nRun to start or resume with matching inputs and tools.";
+                    }catch(Exception ex){status.Text=ex.Message;}
+                }
+            };
+            newSessionBtn.Click+=(s,e)=>{sessionPath=null;memoryState=null;status.Text="New in-memory session. Existing disk checkpoints are retained.";};
             run.Click+=(s,e)=>{
                 if(worker!=null&&worker.IsAlive)return;
-                var paths=files.Items.Cast<string>().ToList();var settings=trials.ToList();int n=(int)samples.Value;bool d=detail.Checked;
+                var paths=files.Items.Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();var settings=trials.ToList();int n=(int)samples.Value;bool d=detail.Checked,sm=smart.Checked;int limit=(int)budget.Value;
                 if(paths.Count==0||settings.Count==0){status.Text="Add files and configurations first.";return;}
+                int target=LabSearch.Budget(settings.Count,sm,limit);
+                if(MessageBox.Show(this,"Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)target*paths.Count+"\r\n"+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath),"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+                var m=new LabExperimentManifest{Paths=paths,Trials=settings,Samples=n,Detail=d,Smart=sm,Budget=limit};string cp=sessionPath;
                 cancel=false;html=null;status.Clear();SetBusy(true);
-                worker=new Thread(()=>{try{var rows=LabBatch.Run(paths,settings,n,d,m=>UI(()=>status.AppendText(m+"\r\n")),()=>cancel);html=LabBatch.Report(rows,paths.Count,settings.Count);int ok=rows.Count(x=>x.Error==null);UI(()=>status.AppendText("Done: "+ok+" successful / "+rows.Count+" attempted. Save the HTML report.\r\n"));}catch(Exception ex){UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{UI(()=>SetBusy(false));}}){IsBackground=true};worker.Start();
+                worker=new Thread(()=>{try{
+                    if(cp!=null||memoryState==null||memoryState.Manifest.Fingerprint!=LabExperimentState.Fingerprint(m))memoryState=LabExperimentState.Open(m,cp);
+                    var rows=memoryState.Run(msg=>UI(()=>status.AppendText(msg+"\r\n")),()=>cancel);
+                    html=LabBatch.Report(rows,paths.Count,target,settings.Count,sm);
+                    int ok=rows.Count(x=>x.Error==null);
+                    UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted. Save the HTML report or Run to resume.\r\n"));
+                }catch(Exception ex){UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{UI(()=>SetBusy(false));}}){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>cancel=true;
             save.Click+=(s,e)=>{using(var d=new SaveFileDialog{Filter="HTML report|*.html",FileName="Encoding Lab experiments.html"})if(d.ShowDialog(this)==DialogResult.OK)try{File.WriteAllText(d.FileName,html);}catch(Exception ex){status.Text=ex.Message;}};
@@ -121,17 +155,17 @@ namespace FFmpegForge
                 Grain=IntDomain(grain,grain.Text,new[]{-1}),Denoise=IntDomain(denoise,denoise.Text,new[]{0,1})};
             return LabMatrixPlanner.Build(r,SmartEncode.Usable);
         }
-        string PlanText(LabMatrixPlan p){return p.Summary+"\r\n"+"Full traversal: "+((long)p.Trials.Count*files.Items.Count)+" source/configuration measurements. Encoder availability and static rules checked; device-specific options are verified during encoding.";}
+        string PlanText(LabMatrixPlan p){return p.Summary+"\r\n"+"Full traversal: "+((long)p.Trials.Count*files.Items.Count)+" source/configuration measurements. Smart budget: "+LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)+" configurations / "+((long)LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)*files.Items.Count)+" measurements. Encoder availability and static rules checked; device-specific options are verified during encoding.";}
         void AddPlans(){
-            var p=BuildPlan();var known=new HashSet<string>(trials.Select(t=>t.Label),StringComparer.Ordinal);
-            var added=p.Trials.Where(t=>known.Add(t.Label)).ToList();
+            var p=BuildPlan();var known=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
+            var added=p.Trials.Where(t=>known.Add(t.Identity)).ToList();
             if(trials.Count+added.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Too many configurations. Narrow the matrix.");
             plans.BeginUpdate();try{foreach(var t in added){trials.Add(t);plans.Items.Add(t.Label);}}finally{plans.EndUpdate();}
             status.Text=PlanText(p)+"\r\n"+"Added "+added.Count+"; queued "+trials.Count+".";
         }
         static double[] Parse(string v){return v.Split(',').Select(x=>double.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
         static int[] Ints(string v){return v.Split(',').Select(x=>int.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
-        void SetBusy(bool b){run.Enabled=previewPlan.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;}
+        void SetBusy(bool b){parameterPanel.Enabled=!b;run.Enabled=previewPlan.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;}
         void UI(Action a){try{if(!IsDisposed)BeginInvoke(a);}catch{}}
         static DarkCombo Combo(string[] items){var c=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text};c.Items.AddRange(items);c.SelectedIndex=0;return c;}
         static TextBox Box(string value){return new TextBox{Text=value,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.FixedSingle};}
