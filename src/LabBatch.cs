@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Net;
+using System.Security.Cryptography;
 
 namespace FFmpegForge
 {
@@ -108,7 +109,7 @@ namespace FFmpegForge
 
     public sealed class LabBatchRow
     {
-        public string Source, Metric, Signal, Args, Error;
+        public string Source, Metric, Signal, Args, Error, OutputPath, OutputError;
         public LabTrial Trial;
         public double Score, P5, Min, Kbps, Fps, Estimate, EncSeconds;
         public int FrameCount;
@@ -123,13 +124,16 @@ namespace FFmpegForge
         {
             return Run(files,trials,sampleCount,detail,log,cancel,new List<LabBatchRow>(),null);
         }
-        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow)
+        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow,string tempRoot=null,bool keepEncodedFiles=false,string outputDirectory=null,string outputRunId=null)
         {
             var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var ids=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
             var rows=cached.Where(r=>ids.Contains(r.Trial.Identity)&&paths.Contains(r.Source,StringComparer.OrdinalIgnoreCase)).ToList();
             var completed=new HashSet<string>(rows.Select(r=>r.Source.ToUpperInvariant()+"|"+r.Trial.Identity),StringComparer.Ordinal);
             if(paths.Count==0||trials.Count==0||trials.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Choose files and 1–"+LabMatrixPlanner.MaxTrials+" configurations.");
+            tempRoot=LabWorkspaceSettings.PrepareTempRoot(tempRoot);
+            if(keepEncodedFiles)outputDirectory=LabWorkspaceSettings.PrepareOutputRoot(outputDirectory);
+            if(string.IsNullOrWhiteSpace(outputRunId))outputRunId=Guid.NewGuid().ToString("N");
             long done=rows.Count;
             foreach(string path in paths)
             {
@@ -140,7 +144,7 @@ namespace FFmpegForge
                 try {
                     string error=LabVmafV1.Validate(j);
                     if(!j.HasVideo||j.IsInterlaced||j.Duration<=0||!Path.IsPathRooted(path)||!File.Exists(path))error="Progressive local video with known duration required.";
-                    if(error==null)s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,sampleCount,2),null,log,cancel,out error);
+                    if(error==null)s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,sampleCount,2),null,log,cancel,out error,tempRoot);
                     for(int n=0;n<trials.Count&&!cancel();n++) {
                         var t=trials[n];if(completed.Contains(path.ToUpperInvariant()+"|"+t.Identity))continue;
                         var row=new LabBatchRow{Source=path,Trial=t,Metric=s==null?LabVmafV1.Metric(j):s.Metric+(s.Metric.EndsWith("v1")?" / "+s.Model:""),Signal=j.IsHdr?j.ColorTransfer:"SDR"};
@@ -162,7 +166,17 @@ namespace FFmpegForge
                             row.Estimate=row.Kbps*1000/8*j.Duration;
                             row.ActualBpp=point.Bytes*8.0/(s.W*(double)s.H*s.Frames);
                             if(detail)try{row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}
-                            try{File.Delete(point.File);}catch{}
+                            if(keepEncodedFiles){
+                                try{
+                                    string retained=RetainedPath(outputDirectory,outputRunId,path,t);
+                                    Directory.CreateDirectory(Path.GetDirectoryName(retained));
+                                    File.Copy(point.File,retained,true);row.OutputPath=retained;
+                                }catch(Exception ex){
+                                    s.PreserveOnCleanup=true;row.OutputPath=point.File;row.OutputError=ex.Message+"; temporary workspace retained at "+s.Dir;
+                                    log("WARNING: could not copy retained clip; working session preserved at "+s.Dir);
+                                }
+                            }
+                            if(string.IsNullOrEmpty(row.OutputError))try{File.Delete(point.File);}catch{}
                         } catch(Exception ex){row.Error=ex.Message;}
                         } finally {
                             if(cancel())rows.Remove(row);
@@ -172,6 +186,25 @@ namespace FFmpegForge
                 } finally {if(s!=null)s.Cleanup();}
             }
             return rows;
+        }
+        static string SafeFilePart(string value,int max)
+        {
+            if(string.IsNullOrWhiteSpace(value))value="clip";
+            var invalid=Path.GetInvalidFileNameChars();
+            var chars=value.Trim().Select(c=>invalid.Contains(c)||c=='|'||c=='/'||c=='\\'?'_':c).ToArray();
+            string result=new string(chars).Trim().Trim('.');
+            if(result.Length>max)result=result.Substring(0,max).Trim();
+            return string.IsNullOrEmpty(result)?"clip":result;
+        }
+        static string ShortHash(string value)
+        {
+            using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value??""))).Replace("-","").Substring(0,8);
+        }
+        static string RetainedPath(string root,string runId,string source,LabTrial trial)
+        {
+            string sourceName=SafeFilePart(Path.GetFileNameWithoutExtension(source),48)+"-"+ShortHash(Path.GetFullPath(source).ToUpperInvariant());
+            string config=SafeFilePart(trial.Label,56)+"-"+ShortHash(trial.Identity);
+            return Path.Combine(root,"Experiment-"+SafeFilePart(runId,32),sourceName,config+".mkv");
         }
         static string F(double v){return double.IsNaN(v)||double.IsInfinity(v)?"N/A":v.ToString("0.####",CultureInfo.InvariantCulture);}
         static string H(string t){return WebUtility.HtmlEncode(t??"");}
@@ -183,9 +216,9 @@ namespace FFmpegForge
         {
             if(budget<0)budget=trialCount;
             int rejected=rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error)).Select(r=>r.Trial.Identity).Distinct().Count();
-            var b=new StringBuilder("<!doctype html><meta charset=\"utf-8\"><title>Encoding Lab batch research</title><style>body{background:#16171a;color:#eee;font:14px Segoe UI,Arial;margin:24px}table{border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #444;text-align:left}.good{color:#34d399}svg{background:#1e1f24}</style><h1>Encoding Lab — parameter / batch experiments</h1>");
+            var b=new StringBuilder("<!doctype html><meta charset=\"utf-8\"><title>Encoding Lab batch research</title><style>body{background:#16171a;color:#eee;font:14px Segoe UI,Arial;margin:24px}table{border-collapse:collapse}a{color:#7dd3fc}.warn{color:#fbbf24}small{color:#9ca3af}td,th{padding:6px;border-bottom:1px solid #444;text-align:left}.good{color:#34d399}svg{background:#1e1f24}</style><h1>Encoding Lab — parameter / batch experiments</h1>");
             b.Append("<p>"+(smart&&budget<space?"Smart search: budgeted Pareto local search; nondominated among measured candidates only.":"Full matrix traversal.")+" Candidate budget: "+budget+" / "+space+". Selected: "+trialCount+"; confirmed hardware-rejected configurations: "+rejected+".</p>");
-            b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
+            b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Retained test clips: "+rows.Count(x=>!string.IsNullOrEmpty(x.OutputPath))+". Retained MKVs contain sampled video only (no audio/subtitles). Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
             foreach(var group in rows.GroupBy(x=>x.Signal+" | "+x.Metric)) {
                 int nFiles=group.Select(x=>x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 var agg=LabPareto.Aggregate(group);
@@ -200,8 +233,15 @@ namespace FFmpegForge
                     b.Append("</svg>");
                 }
             }
-            b.Append("<h2>Per-source measurements</h2><table><tr><th>Source</th><th>Metric</th><th>Configuration</th><th>Mean/P5/min</th><th>kb/s</th><th>BPP actual</th><th>fps</th><th>Estimated video</th><th>Texture energy %</th><th>Texture error %</th><th>Bright peak energy %</th><th>Measured args / failure</th></tr>");
-            foreach(var x in rows)b.Append("<tr><td>"+H(Path.GetFileName(x.Source))+"</td><td>"+H(x.Metric)+"</td><td>"+H(x.Trial.Label)+"</td><td>"+(x.FrameCount>0?F(x.Score)+"/"+F(x.P5)+"/"+F(x.Min):"N/A")+"</td><td>"+F(x.Kbps)+"</td><td>"+F(x.ActualBpp)+"</td><td>"+F(x.Fps)+"</td><td>"+H(SmartEncode.Size((long)x.Estimate))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureRatio))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureError))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.HighlightRatio))+"</td><td>"+H(x.Args)+" "+H(x.Error)+"</td></tr>");
+            b.Append("<h2>Per-source measurements</h2><table><tr><th>Source</th><th>Metric</th><th>Configuration</th><th>Mean/P5/min</th><th>kb/s</th><th>BPP actual</th><th>fps</th><th>Estimated video</th><th>Test clip</th><th>Texture energy %</th><th>Texture error %</th><th>Bright peak energy %</th><th>Measured args / failure</th></tr>");
+            foreach(var x in rows){
+                string clip="—";
+                if(!string.IsNullOrEmpty(x.OutputPath)){
+                    try{clip="<a href=\""+H(new Uri(Path.GetFullPath(x.OutputPath)).AbsoluteUri)+"\">Open clip</a><br><small>"+H(x.OutputPath)+"</small>"+(string.IsNullOrEmpty(x.OutputError)?"":"<br><span class=\"warn\">"+H(x.OutputError)+"</span>");}
+                    catch{clip=H(x.OutputPath);}
+                }else if(!string.IsNullOrEmpty(x.OutputError))clip="<span class=\"warn\">"+H(x.OutputError)+"</span>";
+                b.Append("<tr><td>"+H(Path.GetFileName(x.Source))+"</td><td>"+H(x.Metric)+"</td><td>"+H(x.Trial.Label)+"</td><td>"+(x.FrameCount>0?F(x.Score)+"/"+F(x.P5)+"/"+F(x.Min):"N/A")+"</td><td>"+F(x.Kbps)+"</td><td>"+F(x.ActualBpp)+"</td><td>"+F(x.Fps)+"</td><td>"+H(SmartEncode.Size((long)x.Estimate))+"</td><td>"+clip+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureRatio))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureError))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.HighlightRatio))+"</td><td>"+H(x.Args)+" "+H(x.Error)+"</td></tr>");
+            }
             b.Append("</table><p>Detail metrics: native-size luma Laplacian on source-selected active pixels (|response| >=256 on 16-bit scaled code values); bright peak mask requires source code value >=49152 and positive response >=256. 100% energy retention is not proof of fidelity; excess can be added noise or ringing. Error is normalized absolute Laplacian difference. HDR signal-domain proxies are not display luminance. No bright pixels = N/A. AV1 synthetic grain must also be judged visually. Scores of different models/ranges are not pooled.</p>");
             return b.ToString();
         }

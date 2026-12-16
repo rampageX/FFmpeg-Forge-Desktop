@@ -1,7 +1,7 @@
 name: Encoding Lab research — native HDR VMAF and VFR
 on:
   push:
-    branches: [test/encoding-lab-research]
+    branches: [test/encoding-lab-research, test/lab-output-retention]
   workflow_dispatch:
 permissions:
   contents: read

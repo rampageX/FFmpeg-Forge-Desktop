@@ -51,3 +51,8 @@ P03 remaining implementation: explicit reference-resolution Lanczos comparison o
 
 ## v3.1.0 freeze
 - Owner authorized release after the 30/30 successful T600 H.264 NVENC matrix. Research code `cd25e269c2206d6436c7424b6e9e459951bc747b`, Windows CI 49705697197 passed. Publish with bundled native helper and release UI/Encoding Lab gates. Remaining physical GPU routes and optional search improvements are not release acceptance claims. No new research changes in the release commit.
+
+## Retained test clips and LAB workspace
+- Matrix experiments can optionally preserve each successful encoded sample in a durable output folder; report links use absolute local file URLs. The checkbox is off by default.
+- All Encoding Lab workflows use a dedicated configurable LAB workspace, default `%LOCALAPPDATA%/FFmpegForge/EncodingLab/Temp`; this does not redirect unrelated production or other tool temporary files. Settings are persisted separately from experiment data.
+- Regression verifies custom workspace use, output preservation, temp-session cleanup and report links. Copy failures preserve the temporary session and are reported.

@@ -102,6 +102,9 @@ namespace FFmpegForge
             var matrix = new FlatBtn("Batch / parameter experiments…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0,Theme.S(6),0,0) };
             matrix.Click += (s,e) => { if (worker != null && worker.IsAlive) return; using (var f = new LabMatrixForm(job)) { f.Icon = Icon; f.ShowDialog(this); } };
             lt.Controls.Add(matrix);
+            var labWorkspace = new FlatBtn("LAB temporary folder…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0, Theme.S(6), 0, 0) };
+            labWorkspace.Click += (s,e) => { try { if (LabWorkspaceSettings.BrowseTempRoot(this)) lblStatus.Text = "LAB working folder: " + LabWorkspaceSettings.TempRoot; } catch (Exception ex) { lblStatus.Text = ex.Message; } };
+            lt.Controls.Add(labWorkspace);
             left.Controls.Add(lt);
 
             // ---- bottom bar
@@ -328,7 +331,7 @@ namespace FFmpegForge
                 string t;
                 if (LabDefectMap.Build(session,r.Best.File,i,path,()=>cancel,out t))
                 {
-                    string keep = Path.Combine(Path.GetTempPath(), "FFmpegForge-labmap-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".png");
+                    string keep = Path.Combine(LabWorkspaceSettings.PrepareTempRoot(null), "FFmpegForge-labmap-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".png");
                     File.Copy(path, keep, true);
                     double at = FrameTime(i);
                     lock (maps) maps[r.Codec.Key] = keep;

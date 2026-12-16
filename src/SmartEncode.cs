@@ -152,7 +152,8 @@ namespace FFmpegForge
             public string Model;
             public List<double> Timeline = new List<double>();
             public List<List<double>> PartTimelines = new List<List<double>>();
-            public void Cleanup() { try { if (Dir != null && Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }
+            public bool PreserveOnCleanup;
+            public void Cleanup() { if (PreserveOnCleanup) return; try { if (Dir != null && Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }
         }
 
         static string Inv(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
@@ -175,9 +176,10 @@ namespace FFmpegForge
             return w;
         }
 
-        public static Session NewSession(string tag)
+        public static Session NewSession(string tag, string workRoot = null)
         {
-            var s = new Session { Dir = Path.Combine(Path.GetTempPath(), "FFmpegForge-" + tag + "-" + Guid.NewGuid().ToString("N").Substring(0, 8)) };
+            string root = LabWorkspaceSettings.PrepareTempRoot(workRoot);
+            var s = new Session { Dir = Path.Combine(root, "FFmpegForge-" + tag + "-" + Guid.NewGuid().ToString("N").Substring(0, 8)) };
             Directory.CreateDirectory(s.Dir);
             s.Metric = MetricName;
             return s;
@@ -186,10 +188,10 @@ namespace FFmpegForge
         const string Lossless = "-c:v ffv1 -level 3 -g 1 -slices 4";
 
         /// Samples straight from a source file (Encoding Lab): optional scale to the output size.
-        public static Session SamplesFromSource(Job job, List<double[]> windows, string vf, Action<string> log, Func<bool> cancel, out string error)
+        public static Session SamplesFromSource(Job job, List<double[]> windows, string vf, Action<string> log, Func<bool> cancel, out string error, string workRoot = null)
         {
             error = null;
-            var s = NewSession("lab");
+            var s = NewSession("lab", workRoot);
             s.FullSeconds = job.Duration;
             s.Source = job; s.Metric = LabVmafV1.Metric(job);
             error = LabVmafV1.Validate(job); if (error != null) return s;
