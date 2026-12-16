@@ -37,7 +37,7 @@ jobs:
       - name: Compile Lite
         shell: cmd
         run: build.bat
-      - name: Obtain verified upstream FFmpeg 9.1
+      - name: Obtain pinned official FFmpeg 9.1 stable fixture
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,12 +45,15 @@ jobs:
           $ErrorActionPreference='Stop'
           $dir=Join-Path $env:RUNNER_TEMP 'forge42'
           New-Item -ItemType Directory -Force $dir | Out-Null
-          gh release download 4.2 -R Aaronstanley78/FFmpeg-Forge-Desktop -p FFmpegForge-4.2-Portable-Windows-x64.rar -D $dir
+          gh release download nightly-20261215 -R rampageX/FFmpeg -p FGS-FFmpeg-Stable-Windows-x64-Static.zip -D $dir
           if ($LASTEXITCODE -ne 0) {throw 'Download failed'}
-          $rar=Join-Path $dir 'FFmpegForge-4.2-Portable-Windows-x64.rar'
-          if ((Get-FileHash $rar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '10a468469d31c0d304d8d4bcb9395f2ae4d0c2f2e46b112edca1bdfdac651ff8') {throw 'Archive mismatch'}
-          7z x -y "-o$dir/unpacked" $rar | Select-Object -Last 4
-          if ($LASTEXITCODE -ne 0) {throw 'Extraction failed'}
+          $zip=Join-Path $dir 'FGS-FFmpeg-Stable-Windows-x64-Static.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0cca8f34a900a1b08047cd16929c9b460100ac34ba3533a626c71edb2fc3c19e') {throw 'Pinned FFmpeg fixture mismatch'}
+          Expand-Archive -LiteralPath $zip -DestinationPath "$dir/unpacked" -Force
+          $ff=Get-ChildItem "$dir/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) {throw 'ffmpeg.exe missing'}
+          & $ff.FullName -version
+          if ($LASTEXITCODE -ne 0) {throw 'FFmpeg fixture failed'}
       - name: Measure real samples
         shell: pwsh
         run: |
