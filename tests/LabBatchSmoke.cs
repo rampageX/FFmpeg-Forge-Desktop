@@ -49,6 +49,13 @@ class LabBatchSmoke {
   var rows=LabBatch.Run(new[]{one,two},trials,3,true,Console.WriteLine,()=>false);
   Check(rows.Count==4&&rows.All(r=>r.Error==null&&r.FrameCount>0&&r.Detail!=null&&r.Estimate>0),"Batch rows: "+string.Join("; ",rows.Select(x=>x.Error??"OK")));
   Check(rows[0].Score>rows[1].Score&&rows[0].Kbps>rows[1].Kbps,"Quality and bitrate discriminate");
+  string customTemp=Path.Combine(a[1],"LAB Temp & custom"),keepRoot=Path.Combine(a[1],"Kept test clips");
+  var kept=LabBatch.Run(new[]{one},new[]{trials[0]},3,false,Console.WriteLine,()=>false,new LabBatchRow[0],null,customTemp,true,keepRoot,"smoke-keep");
+  Check(kept.Count==1&&kept[0].Error==null&&!string.IsNullOrEmpty(kept[0].OutputPath)&&File.Exists(kept[0].OutputPath),"Retained encoded clip exists: "+kept[0].OutputPath);
+  Check(kept[0].OutputPath.StartsWith(keepRoot,StringComparison.OrdinalIgnoreCase),"Retained clip stored outside temporary workspace");
+  Check(Directory.Exists(customTemp)&&Directory.GetDirectories(customTemp).Length==0,"Custom LAB temp session cleaned after preserving output");
+  Check(LabBatch.Report(kept,1,1).Contains("Open clip")&&LabBatch.Report(kept,1,1).Contains(new Uri(kept[0].OutputPath).AbsoluteUri),"HTML report links to retained clip");
+  Console.WriteLine("PASS: selectable LAB workspace, retained test clip, workspace cleanup and HTML file link");
   var report=LabBatch.Report(rows,2,2);Check(report.Contains("Pareto")&&report.Contains("Pooled P5")&&report.Contains("Texture energy"),"Batch report");
   var candidates=Enumerable.Range(18,20).Select(q=>new LabTrial{CodecKey="h264",Mode="CRF",Value=q,Preset=0}).ToList();
   var first=LabSearch.Next(candidates,new LabTrial[0],new LabBatchRow[0],8);

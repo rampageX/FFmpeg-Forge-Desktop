@@ -15,7 +15,9 @@ namespace FFmpegForge
         readonly ComboBox codec,mode,preset,tune,spatial,temporal,denoise;
         readonly TextBox values,aq,look,bframes,grain,status;
         readonly DarkNumeric samples;
-        readonly CheckBox detail,smart;
+        readonly CheckBox detail,smart,keepClips;
+        readonly TextBox tempRootBox,outputRootBox;
+        readonly FlatBtn tempBrowseBtn,outputBrowseBtn;
         readonly DarkNumeric budget;
         readonly FlatBtn sessionBtn,newSessionBtn;
         readonly Panel parameterPanel;
@@ -69,6 +71,19 @@ namespace FFmpegForge
             smart=new CheckBox{Text="Smart search (uncheck for full matrix)",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(smart);
             budget=new DarkNumeric{Minimum=1,Maximum=LabMatrixPlanner.MaxTrials,Value=48,BackColor=Theme.Card,ForeColor=Theme.Text};field("Smart configuration budget",budget);
             smart.CheckedChanged+=(s,e)=>budget.Enabled=smart.Checked;
+            tempRootBox=Box(LabWorkspaceSettings.TempRoot);tempRootBox.ReadOnly=true;
+            outputRootBox=Box(LabWorkspaceSettings.OutputRoot);outputRootBox.ReadOnly=true;
+            fields.Controls.Add(new Label{Text="LAB working folder (samples and temporary encodes)",AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,Theme.S(9),0,Theme.S(2))});
+            var tempRow=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0)};
+            tempRootBox.Width=Theme.S(260);tempBrowseBtn=new FlatBtn("Browse…"){Width=Theme.S(82),Height=Theme.S(28)};tempRow.Controls.Add(tempRootBox);tempRow.Controls.Add(tempBrowseBtn);fields.Controls.Add(tempRow);
+            keepClips=new CheckBox{Text="Keep encoded test clips",Checked=false,AutoSize=true,ForeColor=Theme.Text,Margin=new Padding(0,Theme.S(9),0,Theme.S(2))};fields.Controls.Add(keepClips);
+            fields.Controls.Add(new Label{Text="Retained clips folder",AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,Theme.S(3),0,Theme.S(2))});
+            var outputRow=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0)};
+            outputRootBox.Width=Theme.S(260);outputBrowseBtn=new FlatBtn("Browse…"){Width=Theme.S(82),Height=Theme.S(28)};outputRow.Controls.Add(outputRootBox);outputRow.Controls.Add(outputBrowseBtn);fields.Controls.Add(outputRow);
+            outputRow.Enabled=keepClips.Checked;
+            keepClips.CheckedChanged+=(s,e)=>outputRow.Enabled=keepClips.Checked;
+            tempBrowseBtn.Click+=(s,e)=>{try{if(LabWorkspaceSettings.BrowseTempRoot(this))tempRootBox.Text=LabWorkspaceSettings.TempRoot;}catch(Exception ex){status.Text=ex.Message;}};
+            outputBrowseBtn.Click+=(s,e)=>{try{if(LabWorkspaceSettings.BrowseOutputRoot(this))outputRootBox.Text=LabWorkspaceSettings.OutputRoot;}catch(Exception ex){status.Text=ex.Message;}};
             sessionBtn=new FlatBtn("Session file (optional)…"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(sessionBtn);
             newSessionBtn=new FlatBtn("New session / clear cache selection"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(newSessionBtn);
             var right=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(Theme.S(12)),BackColor=Theme.Bg};
@@ -100,6 +115,9 @@ namespace FFmpegForge
                             files.Items.Clear();foreach(string p in m.Paths)files.Items.Add(p);
                             trials=m.Trials;plans.Items.Clear();foreach(var t in trials)plans.Items.Add(t.Label);
                             samples.Value=m.Samples;detail.Checked=m.Detail;smart.Checked=m.Smart;budget.Value=m.Budget;
+                            if(!string.IsNullOrWhiteSpace(m.TempRoot))LabWorkspaceSettings.SetTempRoot(m.TempRoot);
+                            if(!string.IsNullOrWhiteSpace(m.OutputDirectory))LabWorkspaceSettings.SetOutputRoot(m.OutputDirectory);
+                            tempRootBox.Text=LabWorkspaceSettings.TempRoot;outputRootBox.Text=LabWorkspaceSettings.OutputRoot;keepClips.Checked=m.KeepEncodedFiles;
                         }
                         sessionPath=d.FileName;memoryState=null;status.Text="Session: "+sessionPath+"\r\nRun to start or resume with matching inputs and tools.";
                     }catch(Exception ex){status.Text=ex.Message;}
@@ -111,15 +129,24 @@ namespace FFmpegForge
                 var paths=files.Items.Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();var settings=trials.ToList();int n=(int)samples.Value;bool d=detail.Checked,sm=smart.Checked;int limit=(int)budget.Value;
                 if(paths.Count==0||settings.Count==0){status.Text="Add files and configurations first.";return;}
                 int target=LabSearch.Budget(settings.Count,sm,limit);
-                if(MessageBox.Show(this,"Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)(sm?Math.Min(settings.Count,2*target):target)*paths.Count+" (includes bounded replacements for confirmed hardware failures)"+"\r\n"+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath),"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
-                var m=new LabExperimentManifest{Paths=paths,Trials=settings,Samples=n,Detail=d,Smart=sm,Budget=limit};string cp=sessionPath;
+                string temp,output;
+                bool keep=keepClips.Checked;
+                try{
+                    temp=LabWorkspaceSettings.PrepareTempRoot(tempRootBox.Text);
+                    output=keep?LabWorkspaceSettings.PrepareOutputRoot(outputRootBox.Text):outputRootBox.Text;
+                }catch(Exception ex){status.Text=ex.Message;return;}
+                string confirm="Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)(sm?Math.Min(settings.Count,2*target):target)*paths.Count+" (includes bounded replacements for confirmed hardware failures)"+"\r\nLAB work folder: "+temp+"\r\n"+(keep?"Retained clips: "+output+"\r\n":"Encoded clips will be deleted after measurement.\r\n")+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath);
+                if(MessageBox.Show(this,confirm,"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+                var m=new LabExperimentManifest{Paths=paths,Trials=settings,Samples=n,Detail=d,Smart=sm,Budget=limit,
+                    TempRoot=temp,KeepEncodedFiles=keep,OutputDirectory=output,
+                    OutputRunId=memoryState==null?Guid.NewGuid().ToString("N"):memoryState.Manifest.OutputRunId};string cp=sessionPath;
                 cancel=false;html=null;status.Clear();SetBusy(true);
                 worker=new Thread(()=>{try{
                     if(cp!=null||memoryState==null||memoryState.Manifest.Fingerprint!=LabExperimentState.Fingerprint(m))memoryState=LabExperimentState.Open(m,cp);
                     var rows=memoryState.Run(msg=>UI(()=>status.AppendText(msg+"\r\n")),()=>cancel);
                     html=LabBatch.Report(rows,paths.Count,memoryState.Manifest.Selected.Count,settings.Count,sm,target);
                     int ok=rows.Count(x=>x.Error==null);
-                    UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted; confirmed hardware rejects do not consume the smart budget. Save the HTML report or Run to resume.\r\n"));
+                    UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted; confirmed hardware rejects do not consume the smart budget. "+(keep?"Retained clips: "+output:"Temporary encodes cleaned after measurement")+". Save the HTML report or Run to resume.\r\n"));
                 }catch(Exception ex){UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{UI(()=>SetBusy(false));}}){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>cancel=true;

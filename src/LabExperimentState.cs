@@ -15,7 +15,8 @@ namespace FFmpegForge
         public List<string> Paths=new List<string>(),Selected=new List<string>();
         public List<LabTrial> Trials=new List<LabTrial>();
         public int Samples,Budget;
-        public bool Detail,Smart;
+        public bool Detail,Smart,KeepEncodedFiles;
+        public string TempRoot,OutputDirectory,OutputRunId;
     }
     public sealed class LabExperimentState
     {
@@ -31,10 +32,11 @@ namespace FFmpegForge
             return f.FullName+"|"+(f.Exists?f.Length.ToString(CultureInfo.InvariantCulture)+"|"+f.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture):"missing");
         }
         public static string Fingerprint(LabExperimentManifest m){
-            var b=new StringBuilder("LabMatrixV1\n");
+            var b=new StringBuilder("LabMatrixV2\n");
             b.AppendLine(Environment.MachineName).AppendLine(Environment.OSVersion.ToString());
             b.AppendLine(Signature(Runner.FFmpeg)).AppendLine(Signature(Runner.FFprobe)).AppendLine(Signature(LabVmafV1.ToolPath)).AppendLine(Signature(typeof(LabBatch).Assembly.Location));
             b.AppendLine(m.Samples+"|"+m.Detail+"|"+m.Smart+"|"+m.Budget);
+            b.AppendLine(m.TempRoot+"|"+m.KeepEncodedFiles+"|"+(m.KeepEncodedFiles?m.OutputDirectory:""));
             foreach(var p in m.Paths)b.AppendLine(Signature(p));
             foreach(var t in m.Trials)b.AppendLine(t.Identity);
             return Hash(b.ToString());
@@ -115,7 +117,7 @@ namespace FFmpegForge
                     chosen=m.Selected.Select(id=>byId[id]).ToList();
                 }
                 log("Selected "+chosen.Count+" configurations; budget "+target+", bounded attempts "+maxAttempts+", planned search space "+m.Trials.Count+".");
-                LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,Record);
+                LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,Record,m.TempRoot,m.KeepEncodedFiles,m.OutputDirectory,m.OutputRunId);
             }
             return Rows.ToList();
         }
