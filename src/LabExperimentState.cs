@@ -86,18 +86,35 @@ namespace FFmpegForge
             var m=Manifest;
             int target=LabSearch.Budget(m.Trials.Count,m.Smart,m.Budget);
             var byId=m.Trials.ToDictionary(t=>t.Identity,StringComparer.Ordinal);
-            if(m.Selected.Count>target)throw new InvalidDataException("Saved selection exceeds budget.");
+            int maxAttempts=m.Smart?Math.Min(m.Trials.Count,2*target):target;
+            if(m.Selected.Count>maxAttempts)throw new InvalidDataException("Saved selection exceeds bounded attempts.");
             while(!cancel()){
                 var chosen=m.Selected.Select(id=>byId[id]).ToList();
                 bool pending=(long)Rows.Count<(long)chosen.Count*m.Paths.Count;
                 if(!pending){
-                    if(chosen.Count==target)break;
-                    var next=!m.Smart||target==m.Trials.Count?m.Trials.Where(t=>!m.Selected.Contains(t.Identity)).ToList():LabSearch.Next(m.Trials,chosen,Rows,LabSearch.BatchSize(target,chosen.Count));
-                    if(next.Count==0)throw new InvalidOperationException("No further valid candidates.");
+                    var rejected=m.Smart?Rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error)).Select(r=>r.Trial.Identity).Distinct().Count():0;
+                    int spent=chosen.Count-rejected;
+                    if(spent>=target||chosen.Count>=maxAttempts)break;
+                    // Only explicit hardware-capability failures replenish the
+                    // budget. Ordinary encoding/metric errors remain charged.
+                    var learned=new Dictionary<string,LabNvencCapabilities>();
+                    if(m.Smart)foreach(var row in Rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error))){
+                        LabNvencCapabilities cap;
+                        if(!learned.TryGetValue(row.Trial.CodecKey,out cap)){cap=new LabNvencCapabilities();learned.Add(row.Trial.CodecKey,cap);}
+                        cap.Observe(row.Error);
+                    }
+                    var eligible=m.Trials.Where(t=>!learned.ContainsKey(t.CodecKey)||learned[t.CodecKey].Reject(t)==null).ToList();
+                    var used=new HashSet<string>(m.Selected,StringComparer.Ordinal);
+                    int remaining=eligible.Count(t=>!used.Contains(t.Identity));
+                    int take=Math.Min(remaining,Math.Min(maxAttempts-chosen.Count,LabSearch.BatchSize(target,spent)));
+                    if(!m.Smart)take=remaining;
+                    if(take<=0){log("No further eligible candidates within the experiment budget.");break;}
+                    var next=!m.Smart||target==m.Trials.Count?eligible.Where(t=>!used.Contains(t.Identity)).Take(take).ToList():LabSearch.Next(eligible,chosen,Rows,take);
+                    if(next.Count==0)break;
                     Select(next);
                     chosen=m.Selected.Select(id=>byId[id]).ToList();
                 }
-                log("Selected "+chosen.Count+" / "+target+" configurations; "+m.Trials.Count+" valid in search space.");
+                log("Selected "+chosen.Count+" configurations; budget "+target+", bounded attempts "+maxAttempts+", planned search space "+m.Trials.Count+".");
                 LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,Record);
             }
             return Rows.ToList();

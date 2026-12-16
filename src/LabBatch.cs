@@ -177,12 +177,14 @@ namespace FFmpegForge
         static string H(string t){return WebUtility.HtmlEncode(t??"");}
         public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount)
         {
-            return Report(rows,fileCount,trialCount,trialCount,false);
+            return Report(rows,fileCount,trialCount,trialCount,false,trialCount);
         }
-        public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount,int space,bool smart)
+        public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount,int space,bool smart,int budget=-1)
         {
+            if(budget<0)budget=trialCount;
+            int rejected=rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error)).Select(r=>r.Trial.Identity).Distinct().Count();
             var b=new StringBuilder("<!doctype html><meta charset=\"utf-8\"><title>Encoding Lab batch research</title><style>body{background:#16171a;color:#eee;font:14px Segoe UI,Arial;margin:24px}table{border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #444;text-align:left}.good{color:#34d399}svg{background:#1e1f24}</style><h1>Encoding Lab — parameter / batch experiments</h1>");
-            b.Append("<p>"+(smart&&trialCount<space?"Smart search: budgeted Pareto local search; nondominated among measured candidates only.":"Full matrix traversal.")+" Candidate budget: "+trialCount+" / "+space+".</p>");
+            b.Append("<p>"+(smart&&budget<space?"Smart search: budgeted Pareto local search; nondominated among measured candidates only.":"Full matrix traversal.")+" Candidate budget: "+budget+" / "+space+". Selected: "+trialCount+"; confirmed hardware-rejected configurations: "+rejected+".</p>");
             b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
             foreach(var group in rows.GroupBy(x=>x.Signal+" | "+x.Metric)) {
                 int nFiles=group.Select(x=>x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();

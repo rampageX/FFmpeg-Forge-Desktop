@@ -34,7 +34,17 @@ class LabBatchSmoke {
   request.Values=new[]{.04,.04};matrix=LabMatrixPlanner.Build(request,c=>true);
   Check(matrix.Trials.Count==4&&matrix.Duplicates==4,"Exact duplicate elimination");
   matrix=LabMatrixPlanner.Build(request,c=>false);Check(matrix.Invalid==matrix.Raw&&matrix.Trials.Count==0,"Unavailable codec");
-  Console.WriteLine("PASS: matrix constraints, lock preservation, duplicate and unavailable-route accounting");
+  var limits=new LabNvencCapabilities();limits.Observe("Max B-frames 4 exceed 0 / Temporal AQ not supported");
+  Check(limits.MaxBFrames==0&&limits.NoTemporalAQ,"Explicit NVENC capability diagnostics");
+  Check(!LabNvencCapabilities.IsConfirmedFailure(new LabTrial{BFrames=2,Temporal=1},"Error while opening encoder"),"Generic error must not become hardware rejection");
+  request.Values=new[]{.04};request.Presets=new[]{3};request.Spatial=new[]{1};request.Temporal=new[]{0,1};request.Lookahead=new[]{-1,0,16,32};request.BFrames=new[]{-1,0,2,3,4};
+  matrix=LabMatrixPlanner.Build(request,c=>true,c=>limits);
+  Check(matrix.Raw==40&&matrix.HardwareExcluded==32&&matrix.Invalid==32&&matrix.Duplicates==5&&matrix.Trials.Count==3&&matrix.Trials.All(x=>x.BFrames==0&&x.Temporal==0),"T600-like synthetic capability planning and equivalent defaults");
+  request.BFrames=new[]{2};matrix=LabMatrixPlanner.Build(request,c=>true,c=>limits);
+  Check(matrix.Trials.Count==0&&matrix.HardwareExcluded==matrix.Raw,"Unsupported locked value is rejected, not rewritten");
+  var ambiguous=new LabNvencCapabilities();ambiguous.Observe("Error while opening encoder");
+  Check(ambiguous.MaxBFrames<0&&!ambiguous.NoTemporalAQ,"Unknown capability stays unknown");
+  Console.WriteLine("PASS: matrix constraints, lock preservation, capability filtering, equivalent defaults and unknown errors");
   var trials=new[]{new LabTrial{CodecKey="h264",Mode="CRF",Value=18,Preset=0},new LabTrial{CodecKey="h264",Mode="CRF",Value=36,Preset=0}};
   var rows=LabBatch.Run(new[]{one,two},trials,3,true,Console.WriteLine,()=>false);
   Check(rows.Count==4&&rows.All(r=>r.Error==null&&r.FrameCount>0&&r.Detail!=null&&r.Estimate>0),"Batch rows: "+string.Join("; ",rows.Select(x=>x.Error??"OK")));

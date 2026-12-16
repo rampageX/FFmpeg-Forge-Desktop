@@ -284,10 +284,11 @@ namespace FFmpegForge
             string args = c.Args(q, preset, "mkv");
             var sw = Stopwatch.StartNew();
             string e;
-            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux " + args + LabVmafV1.Tags(s.Source) + " " + outName, s.Dir, cancel, null, out e);
+            var firstErrors=new List<string>();bool matrix=c.Key.StartsWith("matrix",StringComparison.Ordinal);
+            int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel "+(matrix?"warning":"error")+" -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux " + args + LabVmafV1.Tags(s.Source) + " " + outName, s.Dir, cancel, matrix?(Action<string>)(line=>{lock(firstErrors)if(firstErrors.Count<12)firstErrors.Add(line);}):null, out e);
             pt.Seconds = sw.Elapsed.TotalSeconds;
             string outPath = Path.Combine(s.Dir, outName);
-            if (code != 0 || !File.Exists(outPath)) { error = code == -1 ? "Cancelled." : c.Label + " failed: " + e; return null; }
+            if (code != 0 || !File.Exists(outPath)) { error = code == -1 ? "Cancelled." : c.Label + " failed: " + (matrix&&firstErrors.Count>0?string.Join(" / ",firstErrors.ToArray())+" / ... / ":"")+e; return null; }
             if (!SameTimeline(s.Timeline,ReadTimeline(outPath))) { error = "Encoded frame timestamps differ from the reference; route not measured."; return null; }
             pt.File = outPath;
             pt.Bytes = VideoBytes(outPath);

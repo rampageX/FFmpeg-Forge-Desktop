@@ -23,6 +23,14 @@ namespace FFmpegForge
         readonly Dictionary<Control,CheckBox> locks=new Dictionary<Control,CheckBox>();
         readonly FlatBtn previewPlan;
         bool initializing=true;
+        readonly Dictionary<string,LabNvencCapabilities> capabilities=new Dictionary<string,LabNvencCapabilities>();
+        string capabilityExe;
+        LabNvencCapabilities Capabilities(SmartEncode.Codec c){
+            if(capabilityExe!=Runner.FFmpeg){capabilities.Clear();capabilityExe=Runner.FFmpeg;}
+            LabNvencCapabilities cap;
+            if(!capabilities.TryGetValue(c.Key,out cap)){cap=LabNvencCapabilities.Probe(c);capabilities[c.Key]=cap;}
+            return cap;
+        }
         readonly FlatBtn run,stop,save,addPlan,removePlan,addFiles,removeFiles;
         List<LabTrial> trials=new List<LabTrial>();
         volatile bool cancel;Thread worker;string html;
@@ -103,15 +111,15 @@ namespace FFmpegForge
                 var paths=files.Items.Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();var settings=trials.ToList();int n=(int)samples.Value;bool d=detail.Checked,sm=smart.Checked;int limit=(int)budget.Value;
                 if(paths.Count==0||settings.Count==0){status.Text="Add files and configurations first.";return;}
                 int target=LabSearch.Budget(settings.Count,sm,limit);
-                if(MessageBox.Show(this,"Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)target*paths.Count+"\r\n"+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath),"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+                if(MessageBox.Show(this,"Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)(sm?Math.Min(settings.Count,2*target):target)*paths.Count+" (includes bounded replacements for confirmed hardware failures)"+"\r\n"+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath),"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
                 var m=new LabExperimentManifest{Paths=paths,Trials=settings,Samples=n,Detail=d,Smart=sm,Budget=limit};string cp=sessionPath;
                 cancel=false;html=null;status.Clear();SetBusy(true);
                 worker=new Thread(()=>{try{
                     if(cp!=null||memoryState==null||memoryState.Manifest.Fingerprint!=LabExperimentState.Fingerprint(m))memoryState=LabExperimentState.Open(m,cp);
                     var rows=memoryState.Run(msg=>UI(()=>status.AppendText(msg+"\r\n")),()=>cancel);
-                    html=LabBatch.Report(rows,paths.Count,target,settings.Count,sm);
+                    html=LabBatch.Report(rows,paths.Count,memoryState.Manifest.Selected.Count,settings.Count,sm,target);
                     int ok=rows.Count(x=>x.Error==null);
-                    UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted. Save the HTML report or Run to resume.\r\n"));
+                    UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted; confirmed hardware rejects do not consume the smart budget. Save the HTML report or Run to resume.\r\n"));
                 }catch(Exception ex){UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{UI(()=>SetBusy(false));}}){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>cancel=true;
@@ -153,12 +161,18 @@ namespace FFmpegForge
                 Spatial=IntDomain(spatial,spatial.Text,new[]{0,1}),Temporal=IntDomain(temporal,temporal.Text,new[]{0,1}),
                 Aq=IntDomain(aq,aq.Text,new[]{-1}),Lookahead=IntDomain(look,look.Text,new[]{-1}),BFrames=IntDomain(bframes,bframes.Text,new[]{-1}),
                 Grain=IntDomain(grain,grain.Text,new[]{-1}),Denoise=IntDomain(denoise,denoise.Text,new[]{0,1})};
-            return LabMatrixPlanner.Build(r,SmartEncode.Usable);
+            return LabMatrixPlanner.Build(r,SmartEncode.Usable,Capabilities);
         }
-        string PlanText(LabMatrixPlan p){return p.Summary+"\r\n"+"Full traversal: "+((long)p.Trials.Count*files.Items.Count)+" source/configuration measurements. Smart budget: "+LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)+" configurations / "+((long)LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)*files.Items.Count)+" measurements. Encoder availability and static rules checked; device-specific options are verified during encoding.";}
+        string PlanText(LabMatrixPlan p){return p.Summary+"\r\n"+"Full traversal: "+((long)p.Trials.Count*files.Items.Count)+" source/configuration measurements. Smart budget: "+LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)+" configurations / "+((long)LabSearch.Budget(p.Trials.Count,smart.Checked,(int)budget.Value)*files.Items.Count)+" measurements. Encoder availability and confirmed device limits checked; other combinations verified during encoding."+(p.CapabilityNotes.Count==0?"":"\r\n"+string.Join("\r\n",p.CapabilityNotes));}
+        string PlanKey(LabTrial t){
+            var c=SmartEncode.Find(t.CodecKey);
+            if(c==null||!c.Gpu)return t.Identity;
+            var sample=new SmartEncode.Session{Source=new Job(),W=1920,H=1080,Frames=300,RefSeconds=10};
+            return Capabilities(c).Key(t,t.Args(sample));
+        }
         void AddPlans(){
-            var p=BuildPlan();var known=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
-            var added=p.Trials.Where(t=>known.Add(t.Identity)).ToList();
+            var p=BuildPlan();var known=new HashSet<string>(trials.Select(PlanKey),StringComparer.Ordinal);
+            var added=p.Trials.Where(t=>known.Add(PlanKey(t))).ToList();
             if(trials.Count+added.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Too many configurations. Narrow the matrix.");
             plans.BeginUpdate();try{foreach(var t in added){trials.Add(t);plans.Items.Add(t.Label);}}finally{plans.EndUpdate();}
             status.Text=PlanText(p)+"\r\n"+"Added "+added.Count+"; queued "+trials.Count+".";

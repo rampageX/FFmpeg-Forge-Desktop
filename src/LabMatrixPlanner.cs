@@ -15,14 +15,15 @@ namespace FFmpegForge
     }
     public sealed class LabMatrixPlan
     {
-        public long Raw, Invalid, Duplicates;
+        public long Raw, Invalid, Duplicates, HardwareExcluded;
+        public List<string> CapabilityNotes=new List<string>();
         public List<LabTrial> Trials = new List<LabTrial>();
-        public string Summary { get { return "Theoretical: "+Raw+" | excluded: "+Invalid+" | duplicates: "+Duplicates+" | valid: "+Trials.Count; } }
+        public string Summary { get { return "Theoretical: "+Raw+" | excluded: "+Invalid+" (hardware: "+HardwareExcluded+") | duplicates: "+Duplicates+" | valid: "+Trials.Count; } }
     }
     public static class LabMatrixPlanner
     {
         public const int MaxRaw = 250000, MaxTrials = 50000;
-        public static LabMatrixPlan Build(LabMatrixRequest r, Func<SmartEncode.Codec,bool> available)
+        public static LabMatrixPlan Build(LabMatrixRequest r, Func<SmartEncode.Codec,bool> available, Func<SmartEncode.Codec,LabNvencCapabilities> probe=null)
         {
             var result=new LabMatrixPlan();
             var keys=new HashSet<string>(StringComparer.Ordinal);
@@ -40,6 +41,11 @@ namespace FFmpegForge
                 result.Raw+=count;
                 if(result.Raw>MaxRaw)throw new InvalidOperationException("Matrix exceeds "+MaxRaw+" theoretical combinations. Narrow candidate ranges or lock more parameters.");
                 if(!usable){result.Invalid+=count;continue;}
+                var caps=c.Gpu&&probe!=null?probe(c):null;
+                if(caps!=null){
+                    result.CapabilityNotes.Add(c.Key+": "+caps.Summary);
+                    if(caps.MaxBFrames==0&&bf.Contains(0))bf=bf.OrderBy(x=>x==0?0:1).ToArray();
+                }
                 foreach(double v in r.Values)foreach(int p in r.Presets)foreach(string t in tunes)
                 foreach(int sp in spatial)foreach(int te in temporal)foreach(int a in aq)
                 foreach(int l in look)foreach(int b in bf)foreach(int g in grain)foreach(int d in denoise)
@@ -48,7 +54,8 @@ namespace FFmpegForge
                     string args;
                     try{args=trial.Args(sample);}
                     catch(InvalidOperationException){result.Invalid++;continue;}
-                    string key=trial.Mode+"|"+v.ToString("R",CultureInfo.InvariantCulture)+"|"+args;
+                    if(caps!=null&&caps.Reject(trial)!=null){result.Invalid++;result.HardwareExcluded++;continue;}
+                    string key=caps!=null?caps.Key(trial,args):trial.Mode+"|"+v.ToString("R",CultureInfo.InvariantCulture)+"|"+args;
                     if(!keys.Add(key)){result.Duplicates++;continue;}
                     result.Trials.Add(trial);
                 }
