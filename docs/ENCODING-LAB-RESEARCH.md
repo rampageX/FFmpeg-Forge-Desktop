@@ -32,3 +32,7 @@ P03 remaining implementation: explicit reference-resolution Lanczos comparison o
 - VMAF v1 models contain a CAMBI banding feature. Measure exact reference against itself for every analysis; expose the actual self-score without rescaling or relaxing the target. If self-score is below the selected target, identify possible intrinsic/reference defects. Native self-test reuses identical raw bytes.
 
 - Latest candidate after HLG feedback: `a54c66c7b3de8ad58863394217cebcc30d1cff5c`, [Windows CI 49598990121](https://github.com/rampageX/FFmpeg-Forge-Desktop/actions/runs/49598990121) all green; artifact `16907118732`. Supersedes prior candidate. Baseline packet-rate and no-saving guard tests passed along with all previous research tests. Owner retest the same HLG sample and inspect reference-self score, average/sample original packet rates, qualified output and size; no claim that the earlier larger output was caused by an error until actual sample retest.
+
+## Automatic matrix follow-up (scope frozen)
+- M01–M02: independent parameter locks, explicit numeric candidate lists, codec-family/rate compatibility, theoretical/excluded/duplicate/valid counts, full traversal. Existing preset IDs preserved; ID 6 adds NVENC P3. Static planning checks the available encoder; specific GPU feature combinations still require actual encoding and may fail explicitly.
+- M03: bounded intelligent search, not a new research framework. M04: durable checkpoint/cache and report. M05: consolidated CI and owner hardware acceptance. No main merge or release.

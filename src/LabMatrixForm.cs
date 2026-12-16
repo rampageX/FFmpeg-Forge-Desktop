@@ -16,6 +16,9 @@ namespace FFmpegForge
         readonly TextBox values,aq,look,bframes,grain,status;
         readonly DarkNumeric samples;
         readonly CheckBox detail;
+        readonly Dictionary<Control,CheckBox> locks=new Dictionary<Control,CheckBox>();
+        readonly FlatBtn previewPlan;
+        bool initializing=true;
         readonly FlatBtn run,stop,save,addPlan,removePlan,addFiles,removeFiles;
         List<LabTrial> trials=new List<LabTrial>();
         volatile bool cancel;Thread worker;string html;
@@ -25,19 +28,29 @@ namespace FFmpegForge
             BackColor=Theme.Bg;ForeColor=Theme.Text;Font=new Font("Segoe UI",9.5f);ClientSize=new Size(Theme.S(1120),Theme.S(780));MinimumSize=new Size(Theme.S(820),Theme.S(620));
             var left=new Panel{Dock=DockStyle.Left,Width=Theme.S(350),AutoScroll=true,Padding=new Padding(Theme.S(12)),BackColor=Theme.Panel};
             var fields=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,BackColor=Theme.Panel};fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));left.Controls.Add(fields);
-            Action<string,Control> field=(name,c)=>{fields.Controls.Add(new Label{Text=name,AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,Theme.S(9),0,0)});c.Dock=DockStyle.Top;fields.Controls.Add(c);};
+            Action<string,Control> field=(name,c)=>{
+                var header=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0,Theme.S(9),0,0)};
+                header.Controls.Add(new Label{Text=name,AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,3,4,0)});
+                if(name!="Samples per file (0 automatic)"&&name!="Rate control (VBR / CBR values in kb/s)"){
+                    var fixedValue=new CheckBox{Text="Lock",AutoSize=true,Checked=name!="Values (comma separated)",ForeColor=Theme.Text};
+                    locks.Add(c,fixedValue);header.Controls.Add(fixedValue);
+                    fixedValue.CheckedChanged+=(sender,e)=>{if(!initializing)ChangeLock(c);};
+                }
+                fields.Controls.Add(header);c.Dock=DockStyle.Top;fields.Controls.Add(c);
+            };
             codec=Combo(SmartEncode.All.Select(x=>x.Key).ToArray());codec.SelectedItem="nvav1";field("Codec",codec);
             mode=Combo(new[]{"CQ","QP","CRF","VBR","CBR","BPP"});mode.SelectedItem="BPP";field("Rate control (VBR / CBR values in kb/s)",mode);
             values=Box("0.025,0.03,0.035,0.04,0.05,0.06");field("Values (comma separated)",values);
-            preset=Combo(new[]{"0","1","2","3","4","5"});preset.SelectedIndex=3;field("Speed preset (0 fast → 5 slow)",preset);
-            tune=Combo(new[]{"hq","uhq","hq,uhq"});field("NVENC tuning",tune);
-            spatial=Combo(new[]{"-1","0","1","0,1"});field("Spatial AQ (-1 default)",spatial);
-            temporal=Combo(new[]{"-1","0","1","0,1"});field("Temporal AQ (-1 default)",temporal);
+            preset=Combo(new[]{"0","1","2","3","4","5","6"});preset.SelectedIndex=3;field("Preset (0–5; 6=NV P3)",preset);
+            tune=Combo(new[]{"hq","uhq"});field("NVENC tuning",tune);
+            spatial=Combo(new[]{"-1","0","1"});field("Spatial AQ (-1 default)",spatial);
+            temporal=Combo(new[]{"-1","0","1"});field("Temporal AQ (-1 default)",temporal);
             aq=Box("-1");field("AQ strength (-1 default, 1–15; spatial on)",aq);
             look=Box("-1");field("Lookahead (-1 default, 0–32)",look);
             bframes=Box("-1");field("B frames (-1 default, 0–4)",bframes);
             grain=Box("-1");field("SVT film grain (-1 unchanged, 0–50)",grain);
-            denoise=Combo(new[]{"-1","0","1","0,1"});field("SVT film-grain denoise (-1 default)",denoise);
+            denoise=Combo(new[]{"-1","0","1"});field("SVT film-grain denoise (-1 default)",denoise);
+            previewPlan=new FlatBtn("Preview matrix"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(previewPlan);
             addPlan=new FlatBtn("Add configurations"){Height=Theme.S(34),Dock=DockStyle.Top};fields.Controls.Add(addPlan);
             samples=new DarkNumeric{Minimum=0,Maximum=16,Value=0,BackColor=Theme.Card,ForeColor=Theme.Text};field("Samples per file (0 automatic)",samples);
             detail=new CheckBox{Text="Measure local texture / bright peaks",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(detail);
@@ -53,8 +66,9 @@ namespace FFmpegForge
             var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(50),Padding=new Padding(Theme.S(6)),BackColor=Theme.Side};
             run=new FlatBtn("Run experiments"){Width=Theme.S(150),Height=Theme.S(34),Primary=true};stop=new FlatBtn("Stop"){Width=Theme.S(90),Height=Theme.S(34),Enabled=false};save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};removePlan=new FlatBtn("Remove configuration"){Width=Theme.S(175),Height=Theme.S(34)};footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);footer.Controls.Add(removePlan);
             Controls.Add(right);Controls.Add(left);Controls.Add(footer);
-            codec.SelectedIndexChanged+=(s,e)=>SyncCodec();SyncCodec();
-            mode.SelectedIndexChanged+=(s,e)=>{if(mode.Text=="BPP")values.Text="0.025,0.03,0.035,0.04,0.05,0.06";else if(mode.Text=="CBR"||mode.Text=="VBR")values.Text="1500,2500,3500";else values.Text="20,24,28,32";};
+            codec.SelectedIndexChanged+=(s,e)=>SyncCodec();SyncCodec();initializing=false;
+            previewPlan.Click+=(s,e)=>{try{var p=BuildPlan();status.Text=PlanText(p);}catch(Exception ex){status.Text=ex.Message;}};
+            mode.SelectedIndexChanged+=(s,e)=>{if(mode.Text=="BPP")values.Text="0.025,0.03,0.035,0.04,0.05,0.06";else if(mode.Text=="CBR"||mode.Text=="VBR")values.Text="1500,2500,3500";else values.Text="20,24,28,32";if(Locked(values))values.Text=values.Text.Split(',')[0];};
             addFiles.Click+=(s,e)=>{using(var d=new OpenFileDialog{Multiselect=true,Filter="Video|*.mkv;*.mp4;*.mov;*.webm;*.avi;*.ts;*.m2ts|All|*.*"}){if(d.ShowDialog(this)==DialogResult.OK)foreach(var p in d.FileNames)if(!files.Items.Contains(p))files.Items.Add(p);}};
             removeFiles.Click+=(s,e)=>{foreach(var item in files.SelectedItems.Cast<object>().ToArray())files.Items.Remove(item);};
             addPlan.Click+=(s,e)=>{try{AddPlans();}catch(Exception ex){status.Text=ex.Message;}};
@@ -70,22 +84,54 @@ namespace FFmpegForge
             save.Click+=(s,e)=>{using(var d=new SaveFileDialog{Filter="HTML report|*.html",FileName="Encoding Lab experiments.html"})if(d.ShowDialog(this)==DialogResult.OK)try{File.WriteAllText(d.FileName,html);}catch(Exception ex){status.Text=ex.Message;}};
             FormClosing+=(s,e)=>{if(worker!=null&&worker.IsAlive){cancel=true;e.Cancel=true;status.AppendText("Stopping… close again after completion.\r\n");}};
         }
-        void SyncCodec(){var c=SmartEncode.Find(codec.Text);if(c==null)return;mode.Items.Clear();mode.Items.AddRange(c.Gpu?new object[]{"CQ","QP","VBR","CBR","BPP"}:new object[]{c.Param});mode.SelectedItem=c.Gpu?"BPP":c.Param;values.Text=c.Gpu?"0.025,0.03,0.035,0.04,0.05,0.06":"20,24,28,32";tune.Enabled=spatial.Enabled=temporal.Enabled=aq.Enabled=look.Enabled=bframes.Enabled=c.Gpu;grain.Enabled=denoise.Enabled=c.Key=="av1";}
+        bool Locked(Control c){return locks[c].Checked;}
+        void ChangeLock(Control c)
+        {
+            var box=c as TextBox;
+            if(box==null)return;
+            if(Locked(c)){box.Text=box.Text.Split(',')[0].Trim();return;}
+            if(c==values)box.Text=mode.Text=="BPP"?"0.025,0.03,0.035,0.04,0.05,0.06":mode.Text=="CBR"||mode.Text=="VBR"?"1500,2500,3500":"20,24,28,32";
+            else if(c==aq)box.Text="-1,4,8,12,15";
+            else if(c==look)box.Text="-1,0,16,32";
+            else if(c==bframes)box.Text="-1,0,2,3,4";
+            else if(c==grain)box.Text="-1,0,8,16,24";
+        }
+        void SyncCodec(){
+            var c=SmartEncode.Find(codec.Text);if(c==null)return;
+            mode.Items.Clear();mode.Items.AddRange(c.Gpu?new object[]{"CQ","QP","VBR","CBR","BPP"}:new object[]{c.Param});mode.SelectedItem=c.Gpu?"BPP":c.Param;
+            values.Text=c.Gpu?"0.025,0.03,0.035,0.04,0.05,0.06":"20,24,28,32";
+            if(Locked(values))values.Text=values.Text.Split(',')[0];
+            foreach(var ctl in new Control[]{tune,spatial,temporal,aq,look,bframes}){ctl.Enabled=c.Gpu;locks[ctl].Enabled=c.Gpu;}
+            foreach(var ctl in new Control[]{grain,denoise}){ctl.Enabled=c.Key=="av1";locks[ctl].Enabled=ctl.Enabled;}
+        }
+        int[] IntDomain(Control c,string text,int[] domain){
+            var vals=Locked(c)||c is TextBox?Ints(text):domain;
+            if(Locked(c)&&vals.Length!=1)throw new InvalidOperationException("A locked parameter requires exactly one value: "+text);
+            return vals;
+        }
+        LabMatrixPlan BuildPlan(){
+            var selected=SmartEncode.Find(codec.Text);if(selected==null)throw new InvalidOperationException("Choose a codec.");
+            var rates=Parse(values.Text);if(Locked(values)&&rates.Length!=1)throw new InvalidOperationException("Locked rate requires one value.");
+            var codecs=Locked(codec)?new[]{selected.Key}:SmartEncode.All.Where(c=>c.Gpu==selected.Gpu&&(c.Gpu||c.Param==mode.Text)).Select(c=>c.Key).ToArray();
+            var r=new LabMatrixRequest{Codecs=codecs,Mode=mode.Text,Values=rates,
+                Presets=Locked(preset)?new[]{preset.SelectedIndex}:Enumerable.Range(0,selected.Gpu?7:6).ToArray(),
+                Tunes=Locked(tune)?new[]{tune.Text}:new[]{"hq","uhq"},
+                Spatial=IntDomain(spatial,spatial.Text,new[]{0,1}),Temporal=IntDomain(temporal,temporal.Text,new[]{0,1}),
+                Aq=IntDomain(aq,aq.Text,new[]{-1}),Lookahead=IntDomain(look,look.Text,new[]{-1}),BFrames=IntDomain(bframes,bframes.Text,new[]{-1}),
+                Grain=IntDomain(grain,grain.Text,new[]{-1}),Denoise=IntDomain(denoise,denoise.Text,new[]{0,1})};
+            return LabMatrixPlanner.Build(r,SmartEncode.Usable);
+        }
+        string PlanText(LabMatrixPlan p){return p.Summary+"\r\n"+"Full traversal: "+((long)p.Trials.Count*files.Items.Count)+" source/configuration measurements. Encoder availability and static rules checked; device-specific options are verified during encoding.";}
         void AddPlans(){
-            var c=SmartEncode.Find(codec.Text);
-            var built=new List<LabTrial>();
-            foreach(double value in Parse(values.Text))foreach(string t in c.Gpu?tune.Text.Split(','):new[]{"hq"})
-            foreach(int sp in c.Gpu?Ints(spatial.Text):new[]{-1})foreach(int te in c.Gpu?Ints(temporal.Text):new[]{-1})foreach(int a in c.Gpu?Ints(aq.Text):new[]{-1})
-            foreach(int l in c.Gpu?Ints(look.Text):new[]{-1})foreach(int bf in c.Gpu?Ints(bframes.Text):new[]{-1})
-            foreach(int g in c.Key=="av1"?Ints(grain.Text):new[]{-1})foreach(int gd in c.Key=="av1"?Ints(denoise.Text):new[]{-1}){
-                var trial=new LabTrial{CodecKey=c.Key,Mode=mode.Text,Value=value,Preset=preset.SelectedIndex,Tune=t,Spatial=sp,Temporal=te,AqStrength=a,Lookahead=l,BFrames=bf,Grain=g,GrainDenoise=gd};
-                trial.Args(new SmartEncode.Session{Source=new Job(),W=1920,H=1080,Frames=300,RefSeconds=10});built.Add(trial);if(trials.Count+built.Count>128)throw new InvalidOperationException("Maximum 128 configurations per run.");
-            }
-            foreach(var t in built){trials.Add(t);plans.Items.Add(t.Label);}status.Text="Configurations: "+trials.Count;
+            var p=BuildPlan();var known=new HashSet<string>(trials.Select(t=>t.Label),StringComparer.Ordinal);
+            var added=p.Trials.Where(t=>known.Add(t.Label)).ToList();
+            if(trials.Count+added.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Too many configurations. Narrow the matrix.");
+            plans.BeginUpdate();try{foreach(var t in added){trials.Add(t);plans.Items.Add(t.Label);}}finally{plans.EndUpdate();}
+            status.Text=PlanText(p)+"\r\n"+"Added "+added.Count+"; queued "+trials.Count+".";
         }
         static double[] Parse(string v){return v.Split(',').Select(x=>double.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
         static int[] Ints(string v){return v.Split(',').Select(x=>int.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
-        void SetBusy(bool b){run.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;}
+        void SetBusy(bool b){run.Enabled=previewPlan.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;}
         void UI(Action a){try{if(!IsDisposed)BeginInvoke(a);}catch{}}
         static DarkCombo Combo(string[] items){var c=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text};c.Items.AddRange(items);c.SelectedIndex=0;return c;}
         static TextBox Box(string value){return new TextBox{Text=value,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.FixedSingle};}

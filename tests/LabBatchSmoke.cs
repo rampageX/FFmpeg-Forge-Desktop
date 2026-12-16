@@ -28,6 +28,13 @@ class LabBatchSmoke {
    nv.Mode="QP";nv.Value=28;Check(nv.Args(s).Contains("-rc constqp -qp 28"),"QP plan");
    Console.WriteLine("PASS: local texture identity, blur response, bright peak identity and NVENC argument plans (no GPU execution)");
   }finally{s.Cleanup();}
+  var request=new LabMatrixRequest{Codecs=new[]{"nvh265"},Mode="BPP",Values=new[]{.04,.05},Presets=new[]{3,6},Tunes=new[]{"hq"},Spatial=new[]{0,1},Temporal=new[]{0,1},Aq=new[]{8},Lookahead=new[]{16},BFrames=new[]{2},Grain=new[]{-1},Denoise=new[]{-1}};
+  var matrix=LabMatrixPlanner.Build(request,c=>true);
+  Check(matrix.Raw==16&&matrix.Invalid==8&&matrix.Trials.Count==8&&matrix.Trials.All(t=>t.Spatial==1&&t.AqStrength==8),"Locked AQ and matrix accounting");
+  request.Values=new[]{.04,.04};matrix=LabMatrixPlanner.Build(request,c=>true);
+  Check(matrix.Trials.Count==4&&matrix.Duplicates==4,"Exact duplicate elimination");
+  matrix=LabMatrixPlanner.Build(request,c=>false);Check(matrix.Invalid==matrix.Raw&&matrix.Trials.Count==0,"Unavailable codec");
+  Console.WriteLine("PASS: matrix constraints, lock preservation, duplicate and unavailable-route accounting");
   var trials=new[]{new LabTrial{CodecKey="h264",Mode="CRF",Value=18,Preset=0},new LabTrial{CodecKey="h264",Mode="CRF",Value=36,Preset=0}};
   var rows=LabBatch.Run(new[]{one,two},trials,3,true,Console.WriteLine,()=>false);
   Check(rows.Count==4&&rows.All(r=>r.Error==null&&r.FrameCount>0&&r.Detail!=null&&r.Estimate>0),"Batch rows: "+string.Join("; ",rows.Select(x=>x.Error??"OK")));

@@ -18,7 +18,7 @@ namespace FFmpegForge
         public string Args(SmartEncode.Session s)
         {
             var c=SmartEncode.Find(CodecKey);
-            if(c==null||Preset<0||Preset>5||double.IsNaN(Value)||double.IsInfinity(Value)||Value<=0)throw new InvalidOperationException("Invalid codec, preset or rate.");
+            if(c==null||Preset<0||Preset>(c.Gpu?6:5)||double.IsNaN(Value)||double.IsInfinity(Value)||Value<=0)throw new InvalidOperationException("Invalid codec, preset or rate.");
             if(s.Source.IsHdr && (CodecKey=="h264"||CodecKey=="nvh264"))throw new InvalidOperationException("This H.264 route is 8-bit; no HDR downgrade.");
             if(!c.Gpu)
             {
@@ -31,7 +31,7 @@ namespace FFmpegForge
             if(Tune!="hq"&&Tune!="uhq")throw new InvalidOperationException("Unknown tuning.");
             if(Tune=="uhq"&&CodecKey=="nvh264")throw new InvalidOperationException("H.264 NVENC has no UHQ route.");
             if(Spatial < -1 || Spatial>1||Temporal < -1||Temporal>1||AqStrength < -1||AqStrength>15||AqStrength==0||(AqStrength>0&&Spatial!=1)||Lookahead < -1||Lookahead>32||BFrames < -1||BFrames>4)throw new InvalidOperationException("Invalid AQ, lookahead or B-frame value.");
-            string p=new[]{"p1","p2","p4","p5","p6","p7"}[Preset];
+            string p=new[]{"p1","p2","p4","p5","p6","p7","p3"}[Preset];
             string args="-c:v "+c.Encoder+" -preset "+p+" -tune "+Tune+" -pix_fmt "+(CodecKey=="nvh264"?"yuv420p":"p010le");
             if(Mode=="CQ"||Mode=="QP")
             {
@@ -121,7 +121,7 @@ namespace FFmpegForge
         public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel)
         {
             var rows=new List<LabBatchRow>();var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if(paths.Count==0||trials.Count==0||trials.Count>128)throw new InvalidOperationException("Choose files and 1–128 configurations.");
+            if(paths.Count==0||trials.Count==0||trials.Count>LabMatrixPlanner.MaxTrials)throw new InvalidOperationException("Choose files and 1–"+LabMatrixPlanner.MaxTrials+" configurations.");
             int done=0;
             foreach(string path in paths)
             {
