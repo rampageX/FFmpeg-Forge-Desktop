@@ -49,14 +49,25 @@ namespace FFmpegForge
             } catch { tempRoot = DefaultTempRoot; outputRoot = DefaultOutputRoot; }
         }
 
+        static string ExistingFolder(string path)
+        {
+            string p=path;
+            while(!string.IsNullOrEmpty(p)&&!Directory.Exists(p)){
+                string parent=Path.GetDirectoryName(p);
+                if(string.IsNullOrEmpty(parent)||string.Equals(parent,p,StringComparison.OrdinalIgnoreCase))break;
+                p=parent;
+            }
+            if(Directory.Exists(p))return p;
+            return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        }
         static string Writable(string path, string label)
         {
             if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException(label + " is empty.");
             string full = Path.GetFullPath(path.Trim());
             Directory.CreateDirectory(full);
             string probe = Path.Combine(full, ".forge-write-" + Guid.NewGuid().ToString("N"));
-            using (var s = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None)) s.WriteByte(1);
-            File.Delete(probe);
+            try { using (var s = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None)) s.WriteByte(1); }
+            finally { try { if (File.Exists(probe)) File.Delete(probe); } catch { } }
             return full;
         }
         public static string PrepareTempRoot(string path)
@@ -93,7 +104,7 @@ namespace FFmpegForge
         {
             using (var d = new FolderBrowserDialog {
                 Description = "Select the dedicated Encoding Lab working folder. Production encoding is unaffected.",
-                SelectedPath = Directory.Exists(TempRoot) ? TempRoot : Path.GetDirectoryName(TempRoot),
+                SelectedPath = ExistingFolder(TempRoot),
                 ShowNewFolderButton = true
             }) {
                 if (d.ShowDialog(owner) != DialogResult.OK) return false;
@@ -105,7 +116,7 @@ namespace FFmpegForge
         {
             using (var d = new FolderBrowserDialog {
                 Description = "Select where retained Encoding Lab test clips are stored.",
-                SelectedPath = Directory.Exists(OutputRoot) ? OutputRoot : Path.GetDirectoryName(OutputRoot),
+                SelectedPath = ExistingFolder(OutputRoot),
                 ShowNewFolderButton = true
             }) {
                 if (d.ShowDialog(owner) != DialogResult.OK) return false;

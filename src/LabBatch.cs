@@ -203,7 +203,7 @@ namespace FFmpegForge
         static string RetainedPath(string root,string runId,string source,LabTrial trial)
         {
             string sourceName=SafeFilePart(Path.GetFileNameWithoutExtension(source),48)+"-"+ShortHash(Path.GetFullPath(source).ToUpperInvariant());
-            string config=SafeFilePart(trial.Label,72);
+            string config=SafeFilePart(trial.Label,56)+"-"+ShortHash(trial.Identity);
             return Path.Combine(root,"Experiment-"+SafeFilePart(runId,32),sourceName,config+".mkv");
         }
         static string F(double v){return double.IsNaN(v)||double.IsInfinity(v)?"N/A":v.ToString("0.####",CultureInfo.InvariantCulture);}
@@ -218,7 +218,7 @@ namespace FFmpegForge
             int rejected=rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error)).Select(r=>r.Trial.Identity).Distinct().Count();
             var b=new StringBuilder("<!doctype html><meta charset=\"utf-8\"><title>Encoding Lab batch research</title><style>body{background:#16171a;color:#eee;font:14px Segoe UI,Arial;margin:24px}table{border-collapse:collapse}a{color:#7dd3fc}.warn{color:#fbbf24}small{color:#9ca3af}td,th{padding:6px;border-bottom:1px solid #444;text-align:left}.good{color:#34d399}svg{background:#1e1f24}</style><h1>Encoding Lab — parameter / batch experiments</h1>");
             b.Append("<p>"+(smart&&budget<space?"Smart search: budgeted Pareto local search; nondominated among measured candidates only.":"Full matrix traversal.")+" Candidate budget: "+budget+" / "+space+". Selected: "+trialCount+"; confirmed hardware-rejected configurations: "+rejected+".</p>");
-            b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Retained test clips: "+rows.Count(x=>!string.IsNullOrEmpty(x.OutputPath))+". Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
+            b.Append("<p>Completed rows "+rows.Count+" / "+(long)fileCount*trialCount+". Retained test clips: "+rows.Count(x=>!string.IsNullOrEmpty(x.OutputPath))+". Retained MKVs contain sampled video only (no audio/subtitles). Video size is an estimate from selected samples; audio and container overhead excluded. No production encoding. A failed/incomplete configuration cannot win within its signal/model group.</p>");
             foreach(var group in rows.GroupBy(x=>x.Signal+" | "+x.Metric)) {
                 int nFiles=group.Select(x=>x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 var agg=LabPareto.Aggregate(group);

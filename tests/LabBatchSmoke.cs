@@ -54,7 +54,7 @@ class LabBatchSmoke {
   Check(kept.Count==1&&kept[0].Error==null&&!string.IsNullOrEmpty(kept[0].OutputPath)&&File.Exists(kept[0].OutputPath),"Retained encoded clip exists: "+kept[0].OutputPath);
   Check(kept[0].OutputPath.StartsWith(keepRoot,StringComparison.OrdinalIgnoreCase),"Retained clip stored outside temporary workspace");
   Check(Directory.Exists(customTemp)&&Directory.GetDirectories(customTemp).Length==0,"Custom LAB temp session cleaned after preserving output");
-  Check(LabBatch.Report(kept,1,1).Contains("Open clip")&&LabBatch.Report(kept,1,1).Contains(new Uri(kept[0].OutputPath).AbsoluteUri),"HTML report links to retained clip");
+  Check(LabBatch.Report(kept,1,1).Contains("Open clip")&&LabBatch.Report(kept,1,1).Contains(System.Net.WebUtility.HtmlEncode(new Uri(kept[0].OutputPath).AbsoluteUri)),"HTML report links to retained clip");
   Console.WriteLine("PASS: selectable LAB workspace, retained test clip, workspace cleanup and HTML file link");
   var report=LabBatch.Report(rows,2,2);Check(report.Contains("Pareto")&&report.Contains("Pooled P5")&&report.Contains("Texture energy"),"Batch report");
   var candidates=Enumerable.Range(18,20).Select(q=>new LabTrial{CodecKey="h264",Mode="CRF",Value=q,Preset=0}).ToList();

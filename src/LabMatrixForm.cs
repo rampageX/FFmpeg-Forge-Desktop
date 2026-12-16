@@ -77,6 +77,7 @@ namespace FFmpegForge
             var tempRow=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0)};
             tempRootBox.Width=Theme.S(260);tempBrowseBtn=new FlatBtn("Browse…"){Width=Theme.S(82),Height=Theme.S(28)};tempRow.Controls.Add(tempRootBox);tempRow.Controls.Add(tempBrowseBtn);fields.Controls.Add(tempRow);
             keepClips=new CheckBox{Text="Keep encoded test clips",Checked=false,AutoSize=true,ForeColor=Theme.Text,Margin=new Padding(0,Theme.S(9),0,Theme.S(2))};fields.Controls.Add(keepClips);
+            fields.Controls.Add(new Label{Text="Saved files are short video-only MKVs (no audio/subtitles).",AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(Theme.S(20),0,0,Theme.S(2))});
             fields.Controls.Add(new Label{Text="Retained clips folder",AutoSize=true,ForeColor=Theme.Muted,Margin=new Padding(0,Theme.S(3),0,Theme.S(2))});
             var outputRow=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Dock=DockStyle.Top,Margin=new Padding(0)};
             outputRootBox.Width=Theme.S(260);outputBrowseBtn=new FlatBtn("Browse…"){Width=Theme.S(82),Height=Theme.S(28)};outputRow.Controls.Add(outputRootBox);outputRow.Controls.Add(outputBrowseBtn);fields.Controls.Add(outputRow);
