@@ -1,11 +1,11 @@
 # Development and upstream updates
 
-Source of truth: src/ (Lite 3.0.0, based on Lite 2.3.5 and pinned upstream 4.1 local GUI migration). The upstream GitHub main branch was
+Source of truth: src/ (Lite 3.1.0, based on Lite 3.0.0 and the selective upstream 4.2 Encoding Lab port). The upstream GitHub main branch was
 older than its v2.3.0 RAR Source/, so never replace src/ with upstream
 GitHub main without an explicit version review.
 
 Windows build: build.bat → dist/FFmpegForge.exe.
-Release build: scripts/Build-Portable.ps1 → dist/FFMpegForgeLite.zip.
+Release build: pinned Netflix native VMAF helper in dist/tools/vmaf (see build-portable.yml), then scripts/Build-Portable.ps1 → dist/FFMpegForgeLite.v3.1.0.zip. The release workflow gates publication on UI smoke and Encoding Lab regressions.
 UI regression: scripts/Test-Ui.ps1 runs on Windows with STA.
 
 Upstream baseline: archive/upstream/v2.3.0/README.md contains the manifest for the original RAR, which is backed up in an owner-accessible draft Release attachment. The 209 MB binary is deliberately not part of Git history; verify SHA256 against the archive manifest.

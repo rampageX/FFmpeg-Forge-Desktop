@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-$zip = Get-ChildItem dist -Filter 'FFMpegForgeLite.v3.0.0.zip' | Select-Object -First 1
+$zip = Get-ChildItem dist -Filter 'FFMpegForgeLite.v3.1.0.zip' | Select-Object -First 1
 if (-not $zip) { throw 'Portable ZIP missing for UI smoke test' }
 $root = Join-Path $env:RUNNER_TEMP 'forge-ui-smoke'
 if (Test-Path $root) { Remove-Item $root -Recurse -Force }
@@ -14,6 +14,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $root)
 $exe = Join-Path $root 'FFmpegForge.exe'
 $asm = [System.Reflection.Assembly]::LoadFrom($exe)
+$vmafExe = Join-Path $root 'tools/vmaf/vmaf.exe'
+if (-not (Test-Path $vmafExe) -or -not (Test-Path (Join-Path $root 'tools/vmaf/LICENSE'))) { throw 'Packaged VMAF helper or license missing' }
+& $vmafExe --version
+if ($LASTEXITCODE -ne 0) { throw 'Packaged native VMAF helper cannot start' }
+Write-Host 'PASS: packaged native VMAF helper starts'
 # Graphite Aurora palette regression: exact upstream RGBs, warning remains amber.
 $themeType = $asm.GetType('FFmpegForge.Theme', $true)
 $expectedPalette = @{
