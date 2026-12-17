@@ -59,7 +59,7 @@ namespace FFmpegForge
                 " --color_primaries_" + side + " bt2020 --color_trc_" + side + " " + "pq" +
                 " --color_matrix_" + side + " bt2020nc";
         }
-        static bool Raw(SmartEncode.Session s,string input,string file,Func<bool> cancel,out string error)
+        public static bool Raw(SmartEncode.Session s,string input,string file,Func<bool> cancel,out string error)
         {
             error = null;
             string msg;
@@ -71,6 +71,13 @@ namespace FFmpegForge
             long bytes=(long)s.W*s.H*3*s.Frames;
             if (rc!=0 || !File.Exists(file) || new FileInfo(file).Length!=bytes) {error="Raw decoded frame export failed or size mismatch: "+msg; return false;}
             return true;
+        }
+        public static string ScoreArgs(SmartEncode.Session s,string rr,string dd,string stat,bool gpu)
+        {
+            if(gpu)return "--reference "+Q(rr)+" --distorted "+Q(dd)+" --width "+s.W+" --height "+s.H+" --frames "+s.Frames+" --model "+s.Model+" --output "+Q(stat)+(s.Source.ColorRange=="pc"?" --full-range":"");
+            string args="--reference "+Q(rr)+" --distorted "+Q(dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
+            if(s.Source.IsHdr)args+=Flags(s.Source,"ref")+Flags(s.Source,"dist");
+            return args;
         }
         public static double Score(SmartEncode.Session s,string distorted,string name,List<double> frames,Func<bool> cancel,out string error)
         {
@@ -103,8 +110,7 @@ namespace FFmpegForge
                     if(s.Timing!=null)s.Timing.RawDistorted=stage.Elapsed.TotalSeconds;
                     if(!ok)return double.NaN;
                 }
-                string args="--reference "+Q(rr)+" --distorted "+Q(self?rr:dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
-                if(s.Source.IsHdr) args+=Flags(a,"ref")+Flags(b,"dist");
+                string args=ScoreArgs(s,rr,self?rr:dd,stat,false);
                 List<double> cpuValues=null;
                 if(s.GpuScore&&s.CompareScore){
                     if(ToolPath==null){error="CPU helper missing for A/B.";return double.NaN;}
@@ -117,7 +123,7 @@ namespace FFmpegForge
                     cpuValues=SmartEncode.ReadFrameScores(stat,true);
                     if(cpuValues.Count!=s.Frames||cpuValues.Any(x=>double.IsNaN(x)||double.IsInfinity(x))){error="A/B CPU frame score count mismatch.";return double.NaN;}
                 }
-                if(s.GpuScore)args="--reference "+Q(rr)+" --distorted "+Q(self?rr:dd)+" --width "+s.W+" --height "+s.H+" --frames "+s.Frames+" --model "+s.Model+" --output "+Q(stat)+(s.Source.ColorRange=="pc"?" --full-range":"");
+                if(s.GpuScore)args=ScoreArgs(s,rr,self?rr:dd,stat,true);
                 string tail;
                 if(s.Progress!=null)s.Progress(s.GpuScore?"Scoring with Vulkan VMAF…":"Scoring with CPU VMAF…");
                 var watch=System.Diagnostics.Stopwatch.StartNew();
@@ -137,6 +143,7 @@ namespace FFmpegForge
                 if(rc!=0){error="Native VMAF v1 failed: "+tail;return double.NaN;}
                 var values=SmartEncode.ReadFrameScores(stat,true);
                 if(values.Count!=s.Frames||values.Any(x=>double.IsNaN(x)||double.IsInfinity(x))) {error="Native VMAF frame score count mismatch.";return double.NaN;}
+                if(LabDiagnostics.Current!=null){LabDiagnostics.Current.Frames(s.Dir+"/"+name+(s.GpuScore?"/Vulkan":"/CPU"),values);if(cpuValues!=null)LabDiagnostics.Current.Frames(s.Dir+"/"+name+"/CPU A/B",cpuValues);}
                 if(cpuValues!=null){
                     double delta=values.Zip(cpuValues,(gpu,cpu)=>Math.Abs(gpu-cpu)).Max();
                     if(s.Timing!=null){s.Timing.Compared=true;s.Timing.GpuMaxDelta=delta;}

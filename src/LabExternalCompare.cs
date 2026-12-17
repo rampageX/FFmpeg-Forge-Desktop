@@ -91,7 +91,7 @@ namespace FFmpegForge
     {
         readonly Job source;
         readonly TextBox output, result;
-        readonly FlatBtn run, stop, save;
+        readonly FlatBtn run, stop, save, diagnosticZip;LabDiagnostics diagnostics;
         readonly LabRunProgress progress;
         Thread worker;
         volatile bool cancel;
@@ -112,18 +112,19 @@ namespace FFmpegForge
             run=new FlatBtn("Compare"){Width=Theme.S(120),Height=Theme.S(34),Primary=true,Enabled=false};
             stop=new FlatBtn("Stop"){Width=Theme.S(90),Height=Theme.S(34),Enabled=false};
             save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};
-            footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);
+            footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);diagnosticZip=new FlatBtn("Diagnostic ZIP…"){Width=Theme.S(146),Height=Theme.S(34),Enabled=false};footer.Controls.Add(diagnosticZip);diagnosticZip.Click+=(o,e)=>{if(diagnostics!=null)diagnostics.ExportDialog(this);};
             result=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.None};
             progress=new LabRunProgress();Controls.Add(result);Controls.Add(top);Controls.Add(progress);Controls.Add(footer);
             browse.Click+=(s,e)=>{using(var d=new OpenFileDialog{Filter="Video files|*.mkv;*.mp4;*.mov;*.webm;*.avi;*.ts;*.m2ts|All files|*.*"}){if(d.ShowDialog(this)==DialogResult.OK){output.Text=d.FileName;run.Enabled=true;save.Enabled=false;result.Clear();}}};
             run.Click+=(s,e)=>{
                 if(worker!=null&&worker.IsAlive)return;
-                var candidate=new Job{Path=output.Text};int count=full.Checked?-1:0;bool allowResize=resize.Checked;cancel=false;run.Enabled=browse.Enabled=save.Enabled=false;stop.Enabled=true;result.Text="Analysing matched samples…";progress.Start(0);
+                var candidate=new Job{Path=output.Text};int count=full.Checked?-1:0;bool allowResize=resize.Checked;cancel=false;run.Enabled=browse.Enabled=save.Enabled=diagnosticZip.Enabled=false;stop.Enabled=true;result.Text="Analysing matched samples…";progress.Start(0);
                 worker=new Thread(()=>{
                     string report;bool ok=false;
-                    try {report=LabExternalCompare.Evaluate(source,candidate,count,msg=>UI(()=>result.Text=msg),()=>cancel,allowResize,(done,total)=>UI(()=>progress.Update(done,total)));ok=true;}
-                    catch(Exception ex){report=ex.Message;}
-                    UI(()=>{result.Text=report;save.Enabled=ok;run.Enabled=browse.Enabled=true;stop.Enabled=false;progress.Finish(ok);});
+                    using(var diag=new LabDiagnostics("external")){diagnostics=diag;diag.Log("Reference "+source.Path+"; output "+candidate.Path+"; count "+count+"; resize "+allowResize);
+                    try {report=LabExternalCompare.Evaluate(source,candidate,count,msg=>{diag.Log(msg);UI(()=>result.Text=msg);},()=>cancel,allowResize,(done,total)=>UI(()=>progress.Update(done,total)));ok=true;}
+                    catch(Exception ex){report=ex.Message;}diag.Write("comparison.txt",report);diag.Log(cancel?"Stopped.":ok?"Completed.":"Failed.");}
+                    UI(()=>{result.Text=report;diagnosticZip.Enabled=true;save.Enabled=ok;run.Enabled=browse.Enabled=true;stop.Enabled=false;progress.Finish(ok);});
                 }){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>{cancel=true;result.Text="Stopping…";};

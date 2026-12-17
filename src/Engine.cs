@@ -970,6 +970,7 @@ namespace FFmpegForge
 
         internal static string RunCapture(string exe, string args, int timeoutMs)
         {
+            var diag=LabDiagnostics.Current;var watch=Stopwatch.StartNew();if(diag!=null)diag.Log("Capture: "+exe+" "+args);
             var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false, CreateNoWindow = true,
@@ -981,7 +982,9 @@ namespace FFmpegForge
                 var errTask = p.StandardError.ReadToEndAsync();
                 string o = p.StandardOutput.ReadToEnd();
                 if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } }
-                return o + "\n" + errTask.Result;
+                string all=o+"\n"+errTask.Result;
+                if(diag!=null)diag.Log("Capture elapsed "+watch.Elapsed.TotalSeconds.ToString("0.000",CultureInfo.InvariantCulture)+"s; "+(all.Length>24000?all.Substring(0,12000)+"\n... truncated ...\n"+all.Substring(all.Length-12000):all));
+                return all;
             }
         }
 

@@ -23,7 +23,7 @@ namespace FFmpegForge
         readonly Label lblVal, lblStatus;
         readonly LabRunProgress progress;
         readonly FlowLayoutPanel codecBox;
-        readonly FlatBtn bRun, bStop, bReport;
+        readonly FlatBtn bRun, bStop, bReport, diagnosticZip;LabDiagnostics diagnostics;
         readonly Panel results;
         readonly StatTiles tiles;
         readonly CodecBars bars;
@@ -103,6 +103,11 @@ namespace FFmpegForge
             var matrix = new FlatBtn("Batch / parameter experiments…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0,Theme.S(6),0,0) };
             matrix.Click += (s,e) => { if (worker != null && worker.IsAlive) return; using (var f = new LabMatrixForm(job)) { f.Icon = Icon; f.ShowDialog(this); } };
             lt.Controls.Add(matrix);
+            var benchmark=new FlatBtn("VMAF Benchmark…"){Width=Theme.S(280),Height=Theme.S(34),Margin=new Padding(0,Theme.S(6),0,0)};
+            benchmark.Click+=(s,e)=>{if(worker!=null&&worker.IsAlive)return;using(var f=new LabBenchmarkForm(job)){f.Icon=Icon;f.ShowDialog(this);}};
+            lt.Controls.Add(benchmark);
+            diagnosticZip=new FlatBtn("Diagnostic ZIP…"){Width=Theme.S(280),Height=Theme.S(34),Enabled=false};
+            diagnosticZip.Click+=(s,e)=>{if(diagnostics!=null)diagnostics.ExportDialog(this);};lt.Controls.Add(diagnosticZip);
             var labWorkspace = new FlatBtn("LAB temporary folder…") { Width = Theme.S(280), Height = Theme.S(34), Margin = new Padding(0, Theme.S(6), 0, 0) };
             labWorkspace.Click += (s,e) => { try { if (LabWorkspaceSettings.BrowseTempRoot(this)) lblStatus.Text = "LAB working folder: " + LabWorkspaceSettings.TempRoot; } catch (Exception ex) { lblStatus.Text = ex.Message; } };
             lt.Controls.Add(labWorkspace);
@@ -239,7 +244,7 @@ namespace FFmpegForge
             double audio = measuredAudio = (double)nuAudio.Value; measuredPreset = cbPreset.Text; measuredSize = cbSize.Text;
             cancel = false;progress.Start(codecs.Count);
             cbMode.Enabled = cbPreset.Enabled = cbSize.Enabled = cbSamples.Enabled = nuVmaf.Enabled = nuMB.Enabled = nuAudio.Enabled = codecBox.Enabled = false;
-            bRun.Enabled = bReport.Enabled = false; bStop.Enabled = true;
+            bRun.Enabled = bReport.Enabled = diagnosticZip.Enabled = false; bStop.Enabled = true;
             res = new List<SmartEncode.Result>(); best = null; sourceRate=null; referenceScore=double.NaN; lblSourceRate.Text="Reading source bitrate…"; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
             if (session != null) { session.Cleanup(); session = null; }
             foreach (var f in maps.Values) try { File.Delete(f); } catch { }
@@ -248,14 +253,15 @@ namespace FFmpegForge
             worker = new Thread(() =>
             {
                 string err = null;
+                try{using(var diag=new LabDiagnostics("analysis")){diagnostics=diag;diag.Log("Source "+job.Path+"; codecs "+string.Join(",",codecs.Select(c=>c.Key))+"; preset "+preset+"; samples "+samples+"; size index "+sizeIdx+"; audio "+audio);diag.Xml("settings.xml",t);
                 try
                 {
                     int th = new[] { 0, 1080, 720, 2160 }[sizeIdx];
                     string vf = th > 0 && th != job.Height ? "scale=-2:" + th + ":flags=lanczos" : null;
                     var wins = SmartEncode.PlanWindows(0, job.Duration, samples, 2.0);
                     if (wins.Count == 0) wins.Add(new[] { 0.0, Math.Max(1, job.Duration) });
-                    var s = SmartEncode.SamplesFromSource(job, wins, vf, m => UI(() => lblStatus.Text = m), () => cancel, out err);
-                    session = s;s.Progress=m=>UI(()=>lblStatus.Text=m);
+                    var s = SmartEncode.SamplesFromSource(job, wins, vf, m => {diag.Log(m);UI(() => lblStatus.Text = m);}, () => cancel, out err);
+                    session = s;s.Progress=m=>{diag.Log(m);UI(()=>lblStatus.Text=m);};
                     if (err != null) { UI(() => Done(err)); return; }
                     UI(() => lblStatus.Text = "Reading source packet baseline…");
                     sourceRate=LabSourceRate.Read(s,()=>cancel);
@@ -274,7 +280,7 @@ namespace FFmpegForge
                     foreach (var c in codecs)
                     {
                         if (cancel) break;
-                        var r = SmartEncode.Search(s, c, t, budget, preset, "mkv", m => UI(() => lblStatus.Text = m), () => cancel);
+                        var r = SmartEncode.Search(s, c, t, budget, preset, "mkv", m => {diag.Log(m);UI(() => lblStatus.Text = m);}, () => cancel);
                         lock (res) res.Add(r);
                         if (r.Best != null) MakeMap(r);
                         int n=++completed;UI(()=>{if(!cancel)progress.Update(n,codecs.Count);Redraw();});
@@ -282,7 +288,9 @@ namespace FFmpegForge
                     lock (res) best = SmartEncode.Pick(res, t);
                     UI(() => Done(cancel ? "Stopped." : null));
                 }
-                catch (Exception ex) { UI(() => Done(ex.Message)); }
+                catch (Exception ex) { diag.Log(ex.ToString());UI(() => Done(ex.Message)); }
+                finally{diag.Log(cancel?"Stopped.":err??"Analysis ended.");}}
+                }finally{UI(()=>{try{diagnostics.Write("report.html",Report(false));}catch(Exception ex){diagnostics.Log(ex.Message);}diagnosticZip.Enabled=true;});}
             }) { IsBackground = true };
             worker.Start();
         }
@@ -445,7 +453,8 @@ namespace FFmpegForge
         static string H(string s) { return System.Net.WebUtility.HtmlEncode(s ?? ""); }
         static string N(double d, string f) { return double.IsNaN(d) ? "—" : d.ToString(f, CultureInfo.InvariantCulture); }
 
-        public string Report()
+        public string Report(){return Report(true);}
+        string Report(bool includeMaps)
         {
             List<SmartEncode.Result> list; lock (res) list = res.Where(r => r.Best != null).ToList();
             var pick = best;
@@ -493,7 +502,7 @@ namespace FFmpegForge
             b.Append("<h2>Quality across the video</h2><p>" + H(lblParts.Text).Replace("\n", "<br>") + "</p>");
             // maps
             b.Append("<h2>Compression defect maps</h2><p class=\"m\">Weakest frame of each codec: encoded picture (left), difference with the source (right, blue = low, red = high). HDR preview is tone-mapped only for display; HDR difference is native luma code-value difference.</p>");
-            lock (maps)
+            if(includeMaps)lock (maps)
                 foreach (var r in list)
                 {
                     string f; if (!maps.TryGetValue(r.Codec.Key, out f) || !File.Exists(f)) continue;

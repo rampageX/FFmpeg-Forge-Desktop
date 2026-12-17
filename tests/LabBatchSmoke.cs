@@ -28,6 +28,22 @@ class LabBatchSmoke {
    nv.Mode="QP";nv.Value=28;Check(nv.Args(s).Contains("-rc constqp -qp 28"),"QP plan");
    Console.WriteLine("PASS: local texture identity, blur response, bright peak identity and NVENC argument plans (no GPU execution)");
   }finally{s.Cleanup();}
+  Check(LabBenchmark.Order().SequenceEqual(new[]{false,true,true,false,false,true}),"Balanced benchmark order");
+  Check(Math.Abs(LabBenchmark.MaxDelta(new[]{10.0,20.0},new[]{10.0,21.0})-1)<1e-9,"Frame delta");
+  bool badDelta=false;try{LabBenchmark.MaxDelta(new[]{1.0},new[]{double.NaN});}catch(InvalidDataException){badDelta=true;}Check(badDelta,"Nonfinite benchmark score rejected");
+  var diagnostic=new LabDiagnostics("smoke",Path.Combine(a[1],"diagnostics"));
+  using(diagnostic){
+   Run("-f lavfi -i color=size=16x16:duration=0.1 -f null -");
+   diagnostic.Frames("smoke CPU",new[]{10.0,20.0});
+   diagnostic.Write("report.html","<html>test</html>");
+   File.WriteAllText(Path.Combine(diagnostic.Folder,"not-exported.yuv"),"private media");
+  }
+  string diagnosticZip=Path.Combine(a[1],"diagnostics.zip");diagnostic.Export(diagnosticZip);
+  Check(File.Exists(diagnosticZip)&&File.ReadAllBytes(diagnosticZip).Take(2).SequenceEqual(new byte[]{80,75}),"Diagnostic ZIP signature");
+  Check(File.ReadAllText(Path.Combine(diagnostic.Folder,"session.log")).Contains("Exit 0"),"Subprocess exit recorded");
+  Check(Directory.GetFiles(diagnostic.Folder,"frames-*.csv").Length==1,"Per-frame diagnostics");
+  Check(LabDiagnostics.Current==null,"LAB diagnostic scope ended");
+  Console.WriteLine("PASS: benchmark order, score delta and diagnostic ZIP");
   var request=new LabMatrixRequest{Codecs=new[]{"nvh265"},Mode="BPP",Values=new[]{.04,.05},Presets=new[]{3,6},Tunes=new[]{"hq"},Spatial=new[]{0,1},Temporal=new[]{0,1},Aq=new[]{8},Lookahead=new[]{16},BFrames=new[]{2},Grain=new[]{-1},Denoise=new[]{-1}};
   var matrix=LabMatrixPlanner.Build(request,c=>true);
   Check(matrix.Raw==16&&matrix.Invalid==8&&matrix.Trials.Count==8&&matrix.Trials.All(t=>t.Spatial==1&&t.AqStrength==8),"Locked AQ and matrix accounting");

@@ -358,6 +358,7 @@ namespace FFmpegForge
                 frames.Clear();
                 try { frames.AddRange(ReadFrameScores(Path.Combine(s.Dir, stat), vmaf)); } catch { }
             }
+            if(LabDiagnostics.Current!=null)LabDiagnostics.Current.Frames(s.Dir+"/"+name,ReadFrameScores(Path.Combine(s.Dir,stat),vmaf));
             return v;
         }
 
@@ -490,24 +491,29 @@ namespace FFmpegForge
         public static int Exec(string exe, string args, string dir, Func<bool> cancel, Action<string> onLine, out string tail)
         {
             var t = new List<string>();
+            var diag=LabDiagnostics.Current;var clock=Stopwatch.StartNew();int result=-2;
+            if(diag!=null)diag.Log("Exec: "+exe+" "+args+"; cwd="+dir);
+            var stdout=new Queue<string>();var stderr=new Queue<string>();int outCount=0,errCount=0;
+            Action<Queue<string>,string,bool> capture=(q,line,isError)=>{if(diag==null||line==null)return;lock(q){int n=isError?++errCount:++outCount;string bounded=line.Length>4096?line.Substring(0,2048)+" ... "+line.Substring(line.Length-2048):line;if(n<=40)diag.Log((isError?"stderr: ":"stdout: ")+bounded);else{q.Enqueue(bounded);if(q.Count>40)q.Dequeue();}}};
             try
             {
                 var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardErrorEncoding = Encoding.UTF8 };
                 if (dir != null) psi.WorkingDirectory = dir;
                 using (var p = new Process { StartInfo = psi })
                 {
-                    p.ErrorDataReceived += (o, e) => { if (e.Data == null) return; if (onLine != null) onLine(e.Data); lock (t) { t.Add(e.Data); if (t.Count > 8) t.RemoveAt(0); } };
-                    p.OutputDataReceived += (o, e) => { };
+                    p.ErrorDataReceived += (o, e) => { if (e.Data == null) return; capture(stderr,e.Data,true); if (onLine != null) onLine(e.Data); lock (t) { t.Add(e.Data); if (t.Count > 8) t.RemoveAt(0); } };
+                    p.OutputDataReceived += (o, e) => capture(stdout,e.Data,false);
                     p.Start();
                     p.BeginErrorReadLine(); p.BeginOutputReadLine();
                     while (!p.WaitForExit(200))
-                        if (cancel != null && cancel()) { try { p.Kill(); } catch { } try { p.WaitForExit(3000); } catch { } lock (t) tail = "Cancelled"; return -1; }
+                        if (cancel != null && cancel()) { try { p.Kill(); } catch { } try { p.WaitForExit(3000); } catch { } lock (t) tail = "Cancelled"; return result=-1; }
                     p.WaitForExit();
                     lock (t) tail = string.Join(" / ", t.ToArray());
-                    return p.ExitCode;
+                    return result=p.ExitCode;
                 }
             }
-            catch (Exception ex) { tail = ex.Message; return -2; }
+            catch (Exception ex) { tail = ex.Message; if(diag!=null)diag.Log(ex.Message);return -2; }
+            finally{if(diag!=null){lock(stdout)foreach(var l in stdout)diag.Log("stdout tail: "+l);lock(stderr)foreach(var l in stderr)diag.Log("stderr tail: "+l);diag.Log("Exit "+result+"; "+clock.Elapsed.TotalSeconds.ToString("R",CultureInfo.InvariantCulture)+"s; stdout lines="+outCount+"; stderr lines="+errCount);}}
         }
     }
 }

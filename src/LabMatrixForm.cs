@@ -36,7 +36,7 @@ namespace FFmpegForge
         }
         readonly FlatBtn run,stop,save,addPlan,removePlan,addFiles,removeFiles;
         List<LabTrial> trials=new List<LabTrial>();
-        volatile bool cancel;Thread worker;string html;
+        volatile bool cancel;Thread worker;string html;LabDiagnostics diagnostics;readonly FlatBtn diagnosticZip;
         public LabMatrixForm(Job j)
         {
             Text="Encoding Lab — Batch / parameter experiments";StartPosition=FormStartPosition.CenterParent;
@@ -101,7 +101,7 @@ namespace FFmpegForge
             plans=List();right.Controls.Add(plans);
             status=Box("");status.Multiline=true;status.ReadOnly=true;status.ScrollBars=ScrollBars.Vertical;status.Dock=DockStyle.Fill;right.Controls.Add(status);
             var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=Theme.S(50),Padding=new Padding(Theme.S(6)),BackColor=Theme.Side};
-            run=new FlatBtn("Run experiments"){Width=Theme.S(150),Height=Theme.S(34),Primary=true};stop=new FlatBtn("Stop"){Width=Theme.S(90),Height=Theme.S(34),Enabled=false};save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};removePlan=new FlatBtn("Remove configuration"){Width=Theme.S(175),Height=Theme.S(34)};footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);footer.Controls.Add(removePlan);
+            run=new FlatBtn("Run experiments"){Width=Theme.S(150),Height=Theme.S(34),Primary=true};stop=new FlatBtn("Stop"){Width=Theme.S(90),Height=Theme.S(34),Enabled=false};save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};removePlan=new FlatBtn("Remove configuration"){Width=Theme.S(175),Height=Theme.S(34)};footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);footer.Controls.Add(removePlan);diagnosticZip=new FlatBtn("Diagnostic ZIP…"){Width=Theme.S(146),Height=Theme.S(34),Enabled=false};footer.Controls.Add(diagnosticZip);diagnosticZip.Click+=(o,e)=>{if(diagnostics!=null)diagnostics.ExportDialog(this);};
             progress=new LabRunProgress();Controls.Add(right);Controls.Add(left);Controls.Add(progress);Controls.Add(footer);
             codec.SelectedIndexChanged+=(s,e)=>SyncCodec();SyncCodec();initializing=false;
             previewPlan.Click+=(s,e)=>{try{var p=BuildPlan();status.Text=PlanText(p);}catch(Exception ex){status.Text=ex.Message;}};
@@ -147,15 +147,16 @@ namespace FFmpegForge
                     TempRoot=temp,KeepEncodedFiles=keep,OutputDirectory=output,GpuScore=gpu,CompareScore=gpu&&compareScore.Checked,
                     OutputRunId=memoryState==null?Guid.NewGuid().ToString("N"):memoryState.Manifest.OutputRunId};string cp=sessionPath;
                 cancel=false;html=null;status.Clear();SetBusy(true);progress.Start(target*paths.Count,sm);
-                worker=new Thread(()=>{bool finished=false;try{
+                worker=new Thread(()=>{bool finished=false;using(var diag=new LabDiagnostics("matrix")){diagnostics=diag;diag.Xml("manifest.xml",m);try{
                     if(cp!=null||memoryState==null||memoryState.Manifest.Fingerprint!=LabExperimentState.Fingerprint(m))memoryState=LabExperimentState.Open(m,cp);
                     var elapsed=System.Diagnostics.Stopwatch.StartNew();
-                    var rows=memoryState.Run(msg=>UI(()=>status.AppendText(msg+"\r\n")),()=>cancel,(done,total,cached)=>UI(()=>progress.Update(done,total,cached)));
+                    var rows=memoryState.Run(msg=>{diag.Log(msg);UI(()=>status.AppendText(msg+"\r\n"));},()=>cancel,(done,total,cached)=>UI(()=>progress.Update(done,total,cached)));
                     html=LabBatch.Report(rows,paths.Count,memoryState.Manifest.Selected.Count,settings.Count,sm,target,elapsed.Elapsed.TotalSeconds,memoryState.LastGpuProbeSeconds);
+                    diag.Write("report.html",html);diag.Xml("rows.xml",rows);
                     finished=!cancel;
                     int ok=rows.Count(x=>x.Error==null);
                     UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted; confirmed hardware rejects do not consume the smart budget. "+(keep?"Retained clips: "+output:"Temporary encodes cleaned after measurement")+". Save the HTML report or Run to resume.\r\n"));
-                }catch(Exception ex){UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{UI(()=>{progress.Finish(finished);SetBusy(false);});}}){IsBackground=true};worker.Start();
+                }catch(Exception ex){diag.Log(ex.ToString());UI(()=>status.AppendText(ex.Message+"\r\n"));}finally{diag.Log(cancel?"Stopped.":finished?"Completed.":"Failed.");}}UI(()=>{progress.Finish(finished);SetBusy(false);});}){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>cancel=true;
             save.Click+=(s,e)=>{using(var d=new SaveFileDialog{Filter="HTML report|*.html",FileName="Encoding Lab experiments.html"})if(d.ShowDialog(this)==DialogResult.OK)try{File.WriteAllText(d.FileName,html);}catch(Exception ex){status.Text=ex.Message;}};
@@ -214,7 +215,7 @@ namespace FFmpegForge
         }
         static double[] Parse(string v){return v.Split(',').Select(x=>double.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
         static int[] Ints(string v){return v.Split(',').Select(x=>int.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();}
-        void SetBusy(bool b){parameterPanel.Enabled=!b;run.Enabled=previewPlan.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;}
+        void SetBusy(bool b){parameterPanel.Enabled=!b;run.Enabled=previewPlan.Enabled=addPlan.Enabled=removePlan.Enabled=addFiles.Enabled=removeFiles.Enabled=!b;stop.Enabled=b;save.Enabled=!b&&html!=null;diagnosticZip.Enabled=!b&&diagnostics!=null;}
         void UI(Action a){try{if(!IsDisposed)BeginInvoke(a);}catch{}}
         static DarkCombo Combo(string[] items){var c=new DarkCombo{DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Theme.Card,ForeColor=Theme.Text};c.Items.AddRange(items);c.SelectedIndex=0;return c;}
         static TextBox Box(string value){return new TextBox{Text=value,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.FixedSingle};}
