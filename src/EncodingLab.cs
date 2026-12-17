@@ -21,6 +21,7 @@ namespace FFmpegForge
         readonly ComboBox cbMode, cbPreset, cbSize, cbSamples, cbMap;
         readonly NumericUpDown nuVmaf, nuMB, nuAudio;
         readonly Label lblVal, lblStatus;
+        readonly LabRunProgress progress;
         readonly FlowLayoutPanel codecBox;
         readonly FlatBtn bRun, bStop, bReport;
         readonly Panel results;
@@ -169,7 +170,7 @@ namespace FFmpegForge
             rt.Controls.Add(Card("Compression defect map", mapBox, cw));
             results.Controls.Add(rt);
 
-            Controls.Add(results); Controls.Add(left); Controls.Add(foot);
+            progress=new LabRunProgress();Controls.Add(results); Controls.Add(left); Controls.Add(progress); Controls.Add(foot);
             cbMode.SelectedIndexChanged += (s, e) => SyncMode();
             bRun.Click += (s, e) => Start();
             bStop.Click += (s, e) => { cancel = true; lblStatus.Text = "Stopping…"; };
@@ -236,7 +237,7 @@ namespace FFmpegForge
             int sizeIdx = cbSize.SelectedIndex;
             int samples = new[] { 0, 3, 5, 8, 12 }[Math.Max(0, cbSamples.SelectedIndex)];
             double audio = measuredAudio = (double)nuAudio.Value; measuredPreset = cbPreset.Text; measuredSize = cbSize.Text;
-            cancel = false;
+            cancel = false;progress.Start(codecs.Count);
             cbMode.Enabled = cbPreset.Enabled = cbSize.Enabled = cbSamples.Enabled = nuVmaf.Enabled = nuMB.Enabled = nuAudio.Enabled = codecBox.Enabled = false;
             bRun.Enabled = bReport.Enabled = false; bStop.Enabled = true;
             res = new List<SmartEncode.Result>(); best = null; sourceRate=null; referenceScore=double.NaN; lblSourceRate.Text="Reading source bitrate…"; grain = -1; grainMax = double.NaN; lblGrain.Text = lblParts.Text = "—"; frameChart.Series.Clear(); frameChart.Invalidate();
@@ -254,7 +255,7 @@ namespace FFmpegForge
                     var wins = SmartEncode.PlanWindows(0, job.Duration, samples, 2.0);
                     if (wins.Count == 0) wins.Add(new[] { 0.0, Math.Max(1, job.Duration) });
                     var s = SmartEncode.SamplesFromSource(job, wins, vf, m => UI(() => lblStatus.Text = m), () => cancel, out err);
-                    session = s;
+                    session = s;s.Progress=m=>UI(()=>lblStatus.Text=m);
                     if (err != null) { UI(() => Done(err)); return; }
                     UI(() => lblStatus.Text = "Reading source packet baseline…");
                     sourceRate=LabSourceRate.Read(s,()=>cancel);
@@ -269,13 +270,14 @@ namespace FFmpegForge
                     if (!job.IsHdr) grain = LabGrain.NoiseOf(s.Ref, s.W, s.H, () => cancel, out grainMax);
                     if (double.IsNaN(grain)) grain = -1;
                     double budget = SmartEncode.VideoBudgetKbps(t.SizeMB, s.FullSeconds, audio);
+                    int completed=0;
                     foreach (var c in codecs)
                     {
                         if (cancel) break;
                         var r = SmartEncode.Search(s, c, t, budget, preset, "mkv", m => UI(() => lblStatus.Text = m), () => cancel);
                         lock (res) res.Add(r);
                         if (r.Best != null) MakeMap(r);
-                        UI(Redraw);
+                        int n=++completed;UI(()=>{if(!cancel)progress.Update(n,codecs.Count);Redraw();});
                     }
                     lock (res) best = SmartEncode.Pick(res, t);
                     UI(() => Done(cancel ? "Stopped." : null));
@@ -287,6 +289,7 @@ namespace FFmpegForge
 
         void Done(string err)
         {
+            progress.Finish(err==null);
             bRun.Enabled = true; bStop.Enabled = false;
             cbMode.Enabled = cbPreset.Enabled = cbSize.Enabled = cbSamples.Enabled = nuVmaf.Enabled = nuMB.Enabled = nuAudio.Enabled = codecBox.Enabled = true;
             Redraw();

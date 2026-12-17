@@ -34,6 +34,36 @@ jobs:
           ldd dist/tools/vmaf/vmaf.exe
           while read -r dll; do cp "$dll" dist/tools/vmaf/; done < <(ldd dist/tools/vmaf/vmaf.exe | awk '$3 ~ /^\/mingw64\/bin\// {print $3}')
           dist/tools/vmaf/vmaf.exe --version
+      - name: Checkout pinned Vulkan VMAF helper sources
+        uses: actions/checkout@v4
+        with:
+          repository: 4KVCD/libvmaf-fast
+          ref: 87c992b089e76572be77e08fa7e98f4371e1d1bf
+          path: upstream-vmaf-fast
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package experimental Vulkan VMAF worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install numpy==2.2.6 pyinstaller==6.14.2
+          if ($LASTEXITCODE -ne 0) {throw 'Python build dependencies failed'}
+          python -m PyInstaller --noconfirm --onedir --name forge-vmaf-fast --paths upstream-vmaf-fast/fast/python --distpath "$env:RUNNER_TEMP/vmaf-worker" tools/forge_vmaf_fast.py
+          if ($LASTEXITCODE -ne 0) {throw 'Vulkan worker build failed'}
+          $dest='dist/tools/vmaf-fast'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/vmaf-worker/forge-vmaf-fast/*" $dest -Recurse -Force
+          $zip="$env:RUNNER_TEMP/libvmaf-fast.zip"
+          Invoke-WebRequest 'https://github.com/4KVCD/libvmaf-fast/releases/download/libvmaf-fast-v1.5/libvmaf-fast-v1.5-windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b78e5c265e0b2f600d0b1ba7a4514cf3f96d0d384e59ddf4fc94a1ae8b6b2d33') {throw 'Vulkan archive hash mismatch'}
+          Expand-Archive $zip $dest -Force
+          New-Item -ItemType Directory -Force "$dest/model" | Out-Null
+          Get-ChildItem upstream-vmaf/model -Directory | Where-Object {$_.Name -match '^(hdr_)?vmaf_v1\.'} | Copy-Item -Destination "$dest/model" -Recurse
+          Copy-Item upstream-vmaf-fast/LICENSE "$dest/LICENSE-libvmaf-fast.txt"
+          if (-not (Test-Path "$dest/model/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json")) {throw 'Pinned model missing'}
+          & "$dest/forge-vmaf-fast.exe" --help
+          if ($LASTEXITCODE -ne 0) {throw 'Vulkan worker startup failed'}
       - name: Compile Lite
         shell: cmd
         run: build.bat
@@ -87,4 +117,5 @@ jobs:
           path: |
             dist/FFmpegForge.exe
             dist/tools/vmaf/**
+            dist/tools/vmaf-fast/**
           if-no-files-found: error

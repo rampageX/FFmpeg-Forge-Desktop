@@ -152,7 +152,8 @@ namespace FFmpegForge
             public string Model;
             public List<double> Timeline = new List<double>();
             public List<List<double>> PartTimelines = new List<List<double>>();
-            public bool PreserveOnCleanup;
+            public bool PreserveOnCleanup, GpuScore;
+            public Action<string> Progress;
             public void Cleanup() { if (PreserveOnCleanup) return; try { if (Dir != null && Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }
         }
 
@@ -287,10 +288,12 @@ namespace FFmpegForge
             var sw = Stopwatch.StartNew();
             string e;
             var firstErrors=new List<string>();bool matrix=c.Key.StartsWith("matrix",StringComparison.Ordinal);
+            if(s.Progress!=null)s.Progress("Encoding…");
             int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel "+(matrix?"warning":"error")+" -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux " + args + LabVmafV1.Tags(s.Source) + " " + outName, s.Dir, cancel, matrix?(Action<string>)(line=>{lock(firstErrors)if(firstErrors.Count<12)firstErrors.Add(line);}):null, out e);
             pt.Seconds = sw.Elapsed.TotalSeconds;
             string outPath = Path.Combine(s.Dir, outName);
             if (code != 0 || !File.Exists(outPath)) { error = code == -1 ? "Cancelled." : c.Label + " failed: " + (matrix&&firstErrors.Count>0?string.Join(" / ",firstErrors.ToArray())+" / ... / ":"")+e; return null; }
+            if(s.Progress!=null)s.Progress("Checking decoded timestamps…");
             if (!SameTimeline(s.Timeline,ReadTimeline(outPath))) { error = "Encoded frame timestamps differ from the reference; route not measured."; return null; }
             pt.File = outPath;
             pt.Bytes = VideoBytes(outPath);
@@ -325,9 +328,10 @@ namespace FFmpegForge
             // This is a compression-only test: compare decoded presentation frame N to N,
             // never let framesync select a neighbouring frame because of sub-frame PTS drift.
             // Reject dropped/extra frames before normalizing the metric-only timeline.
+            if (s.GpuScore && !s.Metric.EndsWith("v1")) { error="Vulkan requires native VMAF v1.";return double.NaN; }
+            if (s.Metric.EndsWith("v1")) return LabVmafV1.Score(s,distorted,name,frames,cancel,out error);
             if (CountFrames(Path.IsPathRooted(distorted) ? distorted : Path.Combine(s.Dir, distorted)) != s.Frames)
             { error = "Decoded output frame count differs from reference."; return double.NaN; }
-            if (s.Metric.EndsWith("v1")) return LabVmafV1.Score(s,distorted,name,frames,cancel,out error);
             string fmt = "settb=1/1000,setpts=N*40,format=yuv420p10le";
             bool vmaf = s.Metric == "VMAF";
             string stat = name + (vmaf ? ".csv" : ".ssim.log");

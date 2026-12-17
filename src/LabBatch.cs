@@ -124,7 +124,7 @@ namespace FFmpegForge
         {
             return Run(files,trials,sampleCount,detail,log,cancel,new List<LabBatchRow>(),null);
         }
-        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow,string tempRoot=null,bool keepEncodedFiles=false,string outputDirectory=null,string outputRunId=null)
+        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow,string tempRoot=null,bool keepEncodedFiles=false,string outputDirectory=null,string outputRunId=null,bool gpuScore=false)
         {
             var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var ids=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
@@ -145,9 +145,11 @@ namespace FFmpegForge
                     string error=LabVmafV1.Validate(j);
                     if(!j.HasVideo||j.IsInterlaced||j.Duration<=0||!Path.IsPathRooted(path)||!File.Exists(path))error="Progressive local video with known duration required.";
                     if(error==null)s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,sampleCount,2),null,log,cancel,out error,tempRoot);
+                    if(s!=null){s.GpuScore=gpuScore;s.Progress=log;}
                     for(int n=0;n<trials.Count&&!cancel();n++) {
                         var t=trials[n];if(completed.Contains(path.ToUpperInvariant()+"|"+t.Identity))continue;
                         var row=new LabBatchRow{Source=path,Trial=t,Metric=s==null?LabVmafV1.Metric(j):s.Metric+(s.Metric.EndsWith("v1")?" / "+s.Model:""),Signal=j.IsHdr?j.ColorTransfer:"SDR"};
+                        if(gpuScore)row.Metric+=" / Vulkan";
                         rows.Add(row);log((++done)+"/"+((long)paths.Count*trials.Count)+" "+Path.GetFileName(path)+" — "+t.Label);
                         try {
                         if(error!=null){row.Error=error;continue;}
@@ -165,7 +167,7 @@ namespace FFmpegForge
                             row.Kbps=point.Kbps;row.Fps=point.Fps;row.EncSeconds=point.Seconds;
                             row.Estimate=row.Kbps*1000/8*j.Duration;
                             row.ActualBpp=point.Bytes*8.0/(s.W*(double)s.H*s.Frames);
-                            if(detail)try{row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}
+                            if(detail)try{log("Local texture / bright peak measurement…");row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}
                             if(keepEncodedFiles){
                                 try{
                                     string retained=RetainedPath(outputDirectory,outputRunId,path,t);

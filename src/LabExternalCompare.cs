@@ -12,7 +12,7 @@ namespace FFmpegForge
 {
     public static class LabExternalCompare
     {
-        public static string Evaluate(Job source, Job output, int count, Action<string> log, Func<bool> cancel, bool allowResize=false)
+        public static string Evaluate(Job source, Job output, int count, Action<string> log, Func<bool> cancel, bool allowResize=false,Action<int,int> progress=null)
         {
             if (!source.Probed) Runner.Probe(source);
             if (!output.Probed) Runner.Probe(output);
@@ -38,6 +38,7 @@ namespace FFmpegForge
             string metric=null,model=null;
             var all=new List<double>();var per=new List<string>();
             int groupSize=full?1:windows.Count;
+            if(progress!=null)progress(0,windows.Count);
             for(int w=0;w<windows.Count;w+=groupSize){
                 if(cancel())throw new OperationCanceledException();
                 var selected=windows.Skip(w).Take(groupSize).ToList();
@@ -58,6 +59,7 @@ namespace FFmpegForge
                     double mean=SmartEncode.Score(a,b.Ref,"external",scores,cancel,out error);
                     if(double.IsNaN(mean)||scores.Count!=a.Frames)throw new InvalidOperationException(error??"Incomplete frame scores.");
                     metric=a.Metric;model=a.Model;all.AddRange(scores);int offset=0;
+                    if(progress!=null)progress(Math.Min(w+groupSize,windows.Count),windows.Count);
                     for(int i=0;i<a.WindowFrames.Count;i++){
                         var values=scores.Skip(offset).Take(a.WindowFrames[i]).ToList();offset+=values.Count;
                         per.Add(TimeSpan.FromSeconds(a.Windows[i][0]).ToString()+"  "+F(values.Average())+" ("+F(values.Min())+")");
@@ -90,6 +92,7 @@ namespace FFmpegForge
         readonly Job source;
         readonly TextBox output, result;
         readonly FlatBtn run, stop, save;
+        readonly LabRunProgress progress;
         Thread worker;
         volatile bool cancel;
         public LabExternalForm(Job j)
@@ -111,16 +114,16 @@ namespace FFmpegForge
             save=new FlatBtn("Save HTML…"){Width=Theme.S(130),Height=Theme.S(34),Enabled=false};
             footer.Controls.Add(run);footer.Controls.Add(stop);footer.Controls.Add(save);
             result=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BackColor=Theme.Card,ForeColor=Theme.Text,BorderStyle=BorderStyle.None};
-            Controls.Add(result);Controls.Add(top);Controls.Add(footer);
+            progress=new LabRunProgress();Controls.Add(result);Controls.Add(top);Controls.Add(progress);Controls.Add(footer);
             browse.Click+=(s,e)=>{using(var d=new OpenFileDialog{Filter="Video files|*.mkv;*.mp4;*.mov;*.webm;*.avi;*.ts;*.m2ts|All files|*.*"}){if(d.ShowDialog(this)==DialogResult.OK){output.Text=d.FileName;run.Enabled=true;save.Enabled=false;result.Clear();}}};
             run.Click+=(s,e)=>{
                 if(worker!=null&&worker.IsAlive)return;
-                var candidate=new Job{Path=output.Text};int count=full.Checked?-1:0;bool allowResize=resize.Checked;cancel=false;run.Enabled=browse.Enabled=save.Enabled=false;stop.Enabled=true;result.Text="Analysing matched samples…";
+                var candidate=new Job{Path=output.Text};int count=full.Checked?-1:0;bool allowResize=resize.Checked;cancel=false;run.Enabled=browse.Enabled=save.Enabled=false;stop.Enabled=true;result.Text="Analysing matched samples…";progress.Start(0);
                 worker=new Thread(()=>{
                     string report;bool ok=false;
-                    try {report=LabExternalCompare.Evaluate(source,candidate,count,msg=>UI(()=>result.Text=msg),()=>cancel,allowResize);ok=true;}
+                    try {report=LabExternalCompare.Evaluate(source,candidate,count,msg=>UI(()=>result.Text=msg),()=>cancel,allowResize,(done,total)=>UI(()=>progress.Update(done,total)));ok=true;}
                     catch(Exception ex){report=ex.Message;}
-                    UI(()=>{result.Text=report;save.Enabled=ok;run.Enabled=browse.Enabled=true;stop.Enabled=false;});
+                    UI(()=>{result.Text=report;save.Enabled=ok;run.Enabled=browse.Enabled=true;stop.Enabled=false;progress.Finish(ok);});
                 }){IsBackground=true};worker.Start();
             };
             stop.Click+=(s,e)=>{cancel=true;result.Text="Stopping…";};

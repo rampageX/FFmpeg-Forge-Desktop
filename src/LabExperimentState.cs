@@ -15,7 +15,7 @@ namespace FFmpegForge
         public List<string> Paths=new List<string>(),Selected=new List<string>();
         public List<LabTrial> Trials=new List<LabTrial>();
         public int Samples,Budget;
-        public bool Detail,Smart,KeepEncodedFiles;
+        public bool Detail,Smart,KeepEncodedFiles,GpuScore;
         public string TempRoot,OutputDirectory,OutputRunId;
     }
     public sealed class LabExperimentState
@@ -35,6 +35,7 @@ namespace FFmpegForge
             var b=new StringBuilder("LabMatrixV2\n");
             b.AppendLine(Environment.MachineName).AppendLine(Environment.OSVersion.ToString());
             b.AppendLine(Signature(Runner.FFmpeg)).AppendLine(Signature(Runner.FFprobe)).AppendLine(Signature(LabVmafV1.ToolPath)).AppendLine(Signature(typeof(LabBatch).Assembly.Location));
+            if(m.GpuScore)b.AppendLine("Vulkan v1").AppendLine(Signature(LabVmafV1.GpuToolPath));
             b.AppendLine(m.Samples+"|"+m.Detail+"|"+m.Smart+"|"+m.Budget);
             b.AppendLine(m.TempRoot+"|"+m.KeepEncodedFiles+"|"+(m.KeepEncodedFiles?m.OutputDirectory:""));
             foreach(var p in m.Paths)b.AppendLine(Signature(p));
@@ -83,10 +84,13 @@ namespace FFmpegForge
             if(file!=null)Write(Path.Combine(file+".rows",key+".xml"),row);
             keys.Add(key);Rows.Add(row);
         }
-        public List<LabBatchRow> Run(Action<string> log,Func<bool> cancel)
+        public List<LabBatchRow> Run(Action<string> log,Func<bool> cancel,Action<int,int,int> progress=null)
         {
             var m=Manifest;
             int target=LabSearch.Budget(m.Trials.Count,m.Smart,m.Budget);
+            int cached=Rows.Count;
+            if(progress!=null)progress(cached,Math.Max(target,m.Selected.Count)*m.Paths.Count,cached);
+            if(m.GpuScore&&!cancel())LabVmafV1.ProbeGpu(cancel,log);
             var byId=m.Trials.ToDictionary(t=>t.Identity,StringComparer.Ordinal);
             int maxAttempts=m.Smart?Math.Min(m.Trials.Count,2*target):target;
             if(m.Selected.Count>maxAttempts)throw new InvalidDataException("Saved selection exceeds bounded attempts.");
@@ -117,7 +121,9 @@ namespace FFmpegForge
                     chosen=m.Selected.Select(id=>byId[id]).ToList();
                 }
                 log("Selected "+chosen.Count+" configurations; budget "+target+", bounded attempts "+maxAttempts+", planned search space "+m.Trials.Count+".");
-                LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,Record,m.TempRoot,m.KeepEncodedFiles,m.OutputDirectory,m.OutputRunId);
+                int planned=Math.Max(target,chosen.Count)*m.Paths.Count;
+                if(progress!=null)progress(Rows.Count,planned,cached);
+                LabBatch.Run(m.Paths,chosen,m.Samples,m.Detail,log,cancel,Rows,row=>{Record(row);if(progress!=null)progress(Rows.Count,planned,cached);},m.TempRoot,m.KeepEncodedFiles,m.OutputDirectory,m.OutputRunId,m.GpuScore);
             }
             return Rows.ToList();
         }
