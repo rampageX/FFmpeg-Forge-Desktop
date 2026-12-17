@@ -1,0 +1,28 @@
+name: Publish frozen LAB v3.2.0
+on:
+  push:
+    branches: [test/lab-output-retention]
+    paths: [.github/workflows/publish-lab-320.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Download verified Windows artifact and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $target='a4992aed2c95672419f83b4dfe67d8c91137b97b'
+          $run=gh api "repos/$env:GH_REPO/actions/runs/49960129802" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $target -or $run.conclusion -ne 'success') { throw 'Verified build mismatch' }
+          gh run download 49960129802 -R $env:GH_REPO -n FFmpegForge-EncodingLab-Research -D package
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          if (!(Test-Path package/FFmpegForge.exe) -or !(Test-Path package/tools/vmaf/vmaf.exe) -or !(Test-Path package/tools/vmaf-fast/forge-vmaf-fast.exe)) { throw 'Incomplete package' }
+          Compress-Archive -Path package/* -DestinationPath FFmpegForge-Lite-v3.2.0-Windows-x64.zip -CompressionLevel Optimal
+          gh release create v3.2.0 FFmpegForge-Lite-v3.2.0-Windows-x64.zip -R $env:GH_REPO --target $target --title 'FFmpeg Forge Lite v3.2.0' --notes 'Encoding Lab freeze: independent VMAF Benchmark, diagnostic ZIP and performance sampling. CPU remains the default scorer. Vulkan scoring remains experimental. Windows CI passed.'
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
