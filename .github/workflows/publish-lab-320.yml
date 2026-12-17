@@ -20,9 +20,65 @@ jobs:
           $target='a4992aed2c95672419f83b4dfe67d8c91137b97b'
           $run=gh api "repos/$env:GH_REPO/actions/runs/49960129802" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $target -or $run.conclusion -ne 'success') { throw 'Verified build mismatch' }
-          gh run download 49960129802 -R $env:GH_REPO -n FFmpegForge-EncodingLab-Research -D package
+          gh release download v3.1.1 -R $env:GH_REPO -p FFMpegForgeLite.v3.1.1.zip -D base
+          if ($LASTEXITCODE -ne 0) { throw 'Portable baseline download failed' }
+          if ((Get-FileHash base/FFMpegForgeLite.v3.1.1.zip).Hash.ToLowerInvariant() -ne '5a94839f0dba376349e7472aafcbee783565833a44f163602cbdceaee43cf2b3') { throw 'Portable baseline hash mismatch' }
+          gh run download 49960129802 -R $env:GH_REPO -n FFmpegForge-EncodingLab-Research -D payload
           if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
-          if (!(Test-Path package/FFmpegForge.exe) -or !(Test-Path package/tools/vmaf/vmaf.exe) -or !(Test-Path package/tools/vmaf-fast/forge-vmaf-fast.exe)) { throw 'Incomplete package' }
-          Compress-Archive -Path package/* -DestinationPath FFmpegForge-Lite-v3.2.0-Windows-x64.zip -CompressionLevel Optimal
-          gh release create v3.2.0 FFmpegForge-Lite-v3.2.0-Windows-x64.zip -R $env:GH_REPO --target $target --title 'FFmpeg Forge Lite v3.2.0' --notes 'Encoding Lab freeze: independent VMAF Benchmark, diagnostic ZIP and performance sampling. CPU remains the default scorer. Vulkan scoring remains experimental. Windows CI passed.'
-          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          @'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile, ZIP_DEFLATED
+          import hashlib
+          out = Path('FFmpegForge-Lite-v3.2.0-Windows-x64.zip')
+          with ZipFile('base/FFMpegForgeLite.v3.1.1.zip') as z:
+              assert z.testzip() is None
+              names = [i.filename for i in z.infolist() if not i.is_dir()]
+              assert len(names) == len(set(names))
+              original = {n: z.read(n) for n in names}
+          files = original.copy()
+          payload = {}
+          for p in Path('payload').rglob('*'):
+              if p.is_file():
+                  n = p.relative_to('payload').as_posix()
+                  assert n == 'FFmpegForge.exe' or n.startswith(('tools/vmaf/', 'tools/vmaf-fast/')), n
+                  payload[n] = p.read_bytes()
+          assert {'FFmpegForge.exe', 'tools/vmaf/vmaf.exe', 'tools/vmaf-fast/forge-vmaf-fast.exe'} <= payload.keys()
+          files.update(payload)
+          required = {'FFmpegForge.exe', 'ForgeRTX.exe', 'dovi_tool.exe', 'portable.txt', 'README-LITE.txt', 'LICENSE-dovi_tool.txt', 'LICENSE-GPL-3.0.txt', 'SHADER_LICENSES.txt', 'tools/vmaf/vmaf.exe', 'tools/vmaf/LICENSE', 'tools/vmaf-fast/forge-vmaf-fast.exe'}
+          assert required <= files.keys(), required - files.keys()
+          assert any(n.startswith('models/') for n in files)
+          assert any(n.startswith('tools/vmaf-fast/') and n.endswith('.json') for n in files)
+          assert all(PurePosixPath(n).name.lower() not in {'ffmpeg.exe','ffprobe.exe','ffplay.exe'} for n in files)
+          readme = files['README-LITE.txt'].decode('utf-8-sig')
+          readme = readme.replace('3.1.1', '3.2.0').replace('3.1.0', '3.2.0')
+          readme += '\nLAB v3.2.0: keep both tools/vmaf and tools/vmaf-fast intact.\nCPU remains the default scorer; Vulkan is experimental.\n'
+          files['README-LITE.txt'] = readme.encode('utf-8')
+          with ZipFile(out, 'w', compression=ZIP_DEFLATED, compresslevel=6) as z:
+              for n, data in sorted(files.items()):
+                  p = PurePosixPath(n)
+                  assert not p.is_absolute() and '..' not in p.parts
+                  z.writestr(n, data)
+          with ZipFile(out) as z:
+              assert z.testzip() is None
+              assert set(z.namelist()) == set(files)
+              assert original.keys() <= set(z.namelist())
+              assert all(z.read(n) == data for n, data in files.items())
+              assert all(z.read(n) == data for n, data in original.items() if n not in payload and n != 'README-LITE.txt')
+              assert all(z.read(n) == data for n, data in payload.items())
+          print(f'Baseline files: {len(original)}; retained: {len(original)}; verified payload files: {len(payload)}; final files: {len(files)}')
+          print('Root files:', ', '.join(n for n in sorted(files) if '/' not in n))
+          print('SHA256:', hashlib.sha256(out.read_bytes()).hexdigest())
+          '@ | Set-Content -Encoding UTF8 package.py
+          python package.py
+          if ($LASTEXITCODE -ne 0) { throw 'Package verification failed' }
+          $zip='FFmpegForge-Lite-v3.2.0-Windows-x64.zip'
+          $hash=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          $size=(Get-Item $zip).Length
+          gh release upload v3.2.0 $zip --clobber -R $env:GH_REPO
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset replacement failed' }
+          $release=gh api "repos/$env:GH_REPO/releases/tags/v3.2.0" | ConvertFrom-Json
+          $asset=$release.assets | Where-Object name -eq $zip
+          if ($LASTEXITCODE -ne 0 -or $asset.size -ne $size -or $asset.digest -ne "sha256:$hash") { throw 'Published asset verification failed' }
+          $notes="Encoding Lab freeze: independent VMAF Benchmark, diagnostic ZIP and performance sampling. CPU remains the default scorer. Vulkan scoring remains experimental. Windows CI passed.`n`nComplete portable package: all v3.1.1 runtime files retained, verified LAB application and both VMAF helpers included. FFmpeg/FFprobe/FFplay are not bundled.`n`nZIP SHA256: $hash`n`nCommit: $target"
+          gh release edit v3.2.0 -R $env:GH_REPO --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Release notes update failed' }
