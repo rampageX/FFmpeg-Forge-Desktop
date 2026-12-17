@@ -107,6 +107,7 @@ def main():
     data = json.loads(model.read_text(encoding="utf-8"))
     conversion = data["model_dict"].pop("conversion_target", None)
     converter = scorer = None
+    init_start = time.monotonic()
     try:
         width, height, bits = a.width, a.height, 10
         size = width * height * 3
@@ -124,14 +125,22 @@ def main():
             raise RuntimeError("Selected model's CAMBI / SpEED GPU path unavailable")
         started = time.monotonic()
         last = started
+        init_seconds = started - init_start
+        read_seconds = convert_seconds = submit_seconds = 0.0
         with a.reference.open("rb") as ref, a.distorted.open("rb") as dist:
             for i in range(a.frames):
+                part = time.monotonic()
                 r, d = bytearray(ref.read(size)), bytearray(dist.read(size))
+                read_seconds += time.monotonic() - part
                 if len(r) != size or len(d) != size:
                     raise ValueError("Incomplete raw frame pair")
                 if converter:
+                    part = time.monotonic()
                     r, d = converter.convert(r), converter.convert(d)
+                    convert_seconds += time.monotonic() - part
+                part = time.monotonic()
                 scorer.add(r, d)
+                submit_seconds += time.monotonic() - part
                 now = time.monotonic()
                 if now - last >= 1:
                     note(f"Vulkan frames submitted: {i+1}/{a.frames} ({(i+1)/(now-started):.1f} fps)")
@@ -139,7 +148,9 @@ def main():
             if ref.read(1) or dist.read(1):
                 raise ValueError("Unexpected additional frames")
         note("Finishing Vulkan features and prediction…")
+        part = time.monotonic()
         indices, scores = scorer.finish()
+        finish_seconds = time.monotonic() - part
         values = scores["vmaf_v1"]
         if list(indices) != list(range(a.frames)) or not all(math.isfinite(v) for v in values):
             raise ValueError("Invalid frame scores")
@@ -147,6 +158,7 @@ def main():
             writer = csv.writer(f)
             writer.writerow(["Frame", "vmaf"])
             writer.writerows(zip(indices, values))
+        note("LAB_TIMING " + " ".join(f"{x:.6f}" for x in (init_seconds, read_seconds, convert_seconds, submit_seconds, finish_seconds)))
         note(f"Vulkan score: {a.frames/(time.monotonic()-started):.1f} fps")
         return 0
     finally:

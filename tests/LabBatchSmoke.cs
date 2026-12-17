@@ -48,6 +48,8 @@ class LabBatchSmoke {
   var trials=new[]{new LabTrial{CodecKey="h264",Mode="CRF",Value=18,Preset=0},new LabTrial{CodecKey="h264",Mode="CRF",Value=36,Preset=0}};
   var rows=LabBatch.Run(new[]{one,two},trials,3,true,Console.WriteLine,()=>false);
   Check(rows.Count==4&&rows.All(r=>r.Error==null&&r.FrameCount>0&&r.Detail!=null&&r.Estimate>0),"Batch rows: "+string.Join("; ",rows.Select(x=>x.Error??"OK")));
+  Check(rows.All(r=>r.Timing!=null&&r.Timing.Encode>0&&r.Timing.Timeline>0&&r.Timing.ScoreTotal>0&&r.Timing.CpuScore>0&&r.Timing.RawDistorted>0&&r.Timing.Detail>0&&r.Timing.TrialTotal>=r.Timing.Encode+r.Timing.ScoreTotal),"Stage timing");
+  Check(rows[0].Timing.RawReference>0&&rows[1].Timing.RawReference==0,"Reference raw cache timing");
   Check(rows[0].Score>rows[1].Score&&rows[0].Kbps>rows[1].Kbps,"Quality and bitrate discriminate");
   string customTemp=Path.Combine(a[1],"LAB Temp & custom"),keepRoot=Path.Combine(a[1],"Kept test clips");
   var kept=LabBatch.Run(new[]{one},new[]{trials[0]},3,false,Console.WriteLine,()=>false,new LabBatchRow[0],null,customTemp,true,keepRoot,"smoke-keep");
@@ -56,7 +58,7 @@ class LabBatchSmoke {
   Check(Directory.Exists(customTemp)&&Directory.GetDirectories(customTemp).Length==0,"Custom LAB temp session cleaned after preserving output");
   Check(LabBatch.Report(kept,1,1).Contains("Open clip")&&LabBatch.Report(kept,1,1).Contains(System.Net.WebUtility.HtmlEncode(new Uri(kept[0].OutputPath).AbsoluteUri)),"HTML report links to retained clip");
   Console.WriteLine("PASS: selectable LAB workspace, retained test clip, workspace cleanup and HTML file link");
-  var report=LabBatch.Report(rows,2,2);Check(report.Contains("Pareto")&&report.Contains("Pooled P5")&&report.Contains("Texture energy"),"Batch report");
+  var report=LabBatch.Report(rows,2,2);Check(report.Contains("Pareto")&&report.Contains("Pooled P5")&&report.Contains("Texture energy")&&report.Contains("Performance breakdown")&&report.Contains("CPU helper"),"Batch report");
   var candidates=Enumerable.Range(18,20).Select(q=>new LabTrial{CodecKey="h264",Mode="CRF",Value=q,Preset=0}).ToList();
   var first=LabSearch.Next(candidates,new LabTrial[0],new LabBatchRow[0],8);
   var again=LabSearch.Next(candidates,new LabTrial[0],new LabBatchRow[0],8);

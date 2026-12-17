@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Net;
 using System.Security.Cryptography;
+using System.Diagnostics;
 
 namespace FFmpegForge
 {
@@ -107,6 +108,13 @@ namespace FFmpegForge
         static void Read(Stream s,byte[] b){int n=0;while(n<b.Length){int k=s.Read(b,n,b.Length-n);if(k<=0)throw new EndOfStreamException();n+=k;}}
     }
 
+    public sealed class LabTiming
+    {
+        public double Preparation,Encode,Timeline,PacketBytes,ScoreTotal,Probe,RawReference,RawDistorted,CpuScore,VulkanScore,Detail,Retain,TrialTotal;
+        public double GpuInit,GpuRead,GpuConvert,GpuSubmit,GpuFinish,GpuMaxDelta;
+        public bool Compared,GpuBreakdown;
+    }
+
     public sealed class LabBatchRow
     {
         public string Source, Metric, Signal, Args, Error, OutputPath, OutputError;
@@ -115,6 +123,7 @@ namespace FFmpegForge
         public int FrameCount;
         public double ActualBpp;
         public LabDetail Detail;
+        public LabTiming Timing;
         public List<double> Frames = new List<double>();
     }
 
@@ -124,7 +133,7 @@ namespace FFmpegForge
         {
             return Run(files,trials,sampleCount,detail,log,cancel,new List<LabBatchRow>(),null);
         }
-        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow,string tempRoot=null,bool keepEncodedFiles=false,string outputDirectory=null,string outputRunId=null,bool gpuScore=false)
+        public static List<LabBatchRow> Run(IEnumerable<string> files,IList<LabTrial> trials,int sampleCount,bool detail,Action<string> log,Func<bool> cancel,IEnumerable<LabBatchRow> cached,Action<LabBatchRow> onRow,string tempRoot=null,bool keepEncodedFiles=false,string outputDirectory=null,string outputRunId=null,bool gpuScore=false,bool compareScore=false)
         {
             var paths=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var ids=new HashSet<string>(trials.Select(t=>t.Identity),StringComparer.Ordinal);
@@ -139,17 +148,22 @@ namespace FFmpegForge
             {
                 if(cancel())break;
                 if(trials.All(t=>completed.Contains(path.ToUpperInvariant()+"|"+t.Identity)))continue;
+                var prep=Stopwatch.StartNew();
                 var j=new Job{Path=path};Runner.Probe(j);
                 SmartEncode.Session s=null;
                 try {
                     string error=LabVmafV1.Validate(j);
                     if(!j.HasVideo||j.IsInterlaced||j.Duration<=0||!Path.IsPathRooted(path)||!File.Exists(path))error="Progressive local video with known duration required.";
                     if(error==null)s=SmartEncode.SamplesFromSource(j,SmartEncode.PlanWindows(0,j.Duration,sampleCount,2),null,log,cancel,out error,tempRoot);
-                    if(s!=null){s.GpuScore=gpuScore;s.Progress=log;}
+                    double preparation=prep.Elapsed.TotalSeconds;
+                    if(s!=null){s.GpuScore=gpuScore;s.CompareScore=compareScore;s.Progress=log;}
                     for(int n=0;n<trials.Count&&!cancel();n++) {
                         var t=trials[n];if(completed.Contains(path.ToUpperInvariant()+"|"+t.Identity))continue;
                         var row=new LabBatchRow{Source=path,Trial=t,Metric=s==null?LabVmafV1.Metric(j):s.Metric+(s.Metric.EndsWith("v1")?" / "+s.Model:""),Signal=j.IsHdr?j.ColorTransfer:"SDR"};
                         if(gpuScore)row.Metric+=" / Vulkan";
+                        row.Timing=new LabTiming{Preparation=preparation};preparation=0;
+                        if(s!=null)s.Timing=row.Timing;
+                        var trialClock=Stopwatch.StartNew();
                         rows.Add(row);log((++done)+"/"+((long)paths.Count*trials.Count)+" "+Path.GetFileName(path)+" — "+t.Label);
                         try {
                         if(error!=null){row.Error=error;continue;}
@@ -167,7 +181,8 @@ namespace FFmpegForge
                             row.Kbps=point.Kbps;row.Fps=point.Fps;row.EncSeconds=point.Seconds;
                             row.Estimate=row.Kbps*1000/8*j.Duration;
                             row.ActualBpp=point.Bytes*8.0/(s.W*(double)s.H*s.Frames);
-                            if(detail)try{log("Local texture / bright peak measurement…");row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}
+                            if(detail){var stage=Stopwatch.StartNew();try{log("Local texture / bright peak measurement…");row.Detail=LabDetail.Measure(s,point.File,cancel);}catch(Exception ex){row.Error="Detail measurement failed: "+ex.Message;}finally{row.Timing.Detail=stage.Elapsed.TotalSeconds;}}
+                            var retainClock=Stopwatch.StartNew();
                             if(keepEncodedFiles){
                                 try{
                                     string retained=RetainedPath(outputDirectory,outputRunId,path,t);
@@ -179,8 +194,10 @@ namespace FFmpegForge
                                 }
                             }
                             if(string.IsNullOrEmpty(row.OutputError))try{File.Delete(point.File);}catch{}
+                            row.Timing.Retain=retainClock.Elapsed.TotalSeconds;
                         } catch(Exception ex){row.Error=ex.Message;}
                         } finally {
+                            row.Timing.TrialTotal=trialClock.Elapsed.TotalSeconds;
                             if(cancel())rows.Remove(row);
                             else if(onRow!=null)onRow(row);
                         }
@@ -208,13 +225,14 @@ namespace FFmpegForge
             string config=SafeFilePart(trial.Label,56)+"-"+ShortHash(trial.Identity);
             return Path.Combine(root,"Experiment-"+SafeFilePart(runId,32),sourceName,config+".mkv");
         }
+        static string TimingCells(LabTiming t){return string.Concat(new[]{t.Preparation,t.Encode,t.Timeline,t.PacketBytes,t.ScoreTotal,t.Probe,t.RawReference,t.RawDistorted,t.CpuScore,t.VulkanScore,t.GpuInit,t.GpuRead,t.GpuConvert,t.GpuSubmit,t.GpuFinish,t.Detail,t.Retain,t.TrialTotal}.Select((v,i)=>"<td>"+(i>=10&&i<=14&&!t.GpuBreakdown?"—":F(v))+"</td>"))+"<td>"+(t.Compared?t.GpuMaxDelta.ToString("0.########",CultureInfo.InvariantCulture):"—")+"</td>";}
         static string F(double v){return double.IsNaN(v)||double.IsInfinity(v)?"N/A":v.ToString("0.####",CultureInfo.InvariantCulture);}
         static string H(string t){return WebUtility.HtmlEncode(t??"");}
         public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount)
         {
             return Report(rows,fileCount,trialCount,trialCount,false,trialCount);
         }
-        public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount,int space,bool smart,int budget=-1)
+        public static string Report(IList<LabBatchRow> rows,int fileCount,int trialCount,int space,bool smart,int budget=-1,double runSeconds=-1,double gpuProbeSeconds=0)
         {
             if(budget<0)budget=trialCount;
             int rejected=rows.Where(r=>LabNvencCapabilities.IsConfirmedFailure(r.Trial,r.Error)).Select(r=>r.Trial.Identity).Distinct().Count();
@@ -244,7 +262,20 @@ namespace FFmpegForge
                 }else if(!string.IsNullOrEmpty(x.OutputError))clip="<span class=\"warn\">"+H(x.OutputError)+"</span>";
                 b.Append("<tr><td>"+H(Path.GetFileName(x.Source))+"</td><td>"+H(x.Metric)+"</td><td>"+H(x.Trial.Label)+"</td><td>"+(x.FrameCount>0?F(x.Score)+"/"+F(x.P5)+"/"+F(x.Min):"N/A")+"</td><td>"+F(x.Kbps)+"</td><td>"+F(x.ActualBpp)+"</td><td>"+F(x.Fps)+"</td><td>"+H(SmartEncode.Size((long)x.Estimate))+"</td><td>"+clip+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureRatio))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.TextureError))+"</td><td>"+(x.Detail==null?"N/A":F(x.Detail.HighlightRatio))+"</td><td>"+H(x.Args)+" "+H(x.Error)+"</td></tr>");
             }
-            b.Append("</table><p>Detail metrics: native-size luma Laplacian on source-selected active pixels (|response| >=256 on 16-bit scaled code values); bright peak mask requires source code value >=49152 and positive response >=256. 100% energy retention is not proof of fidelity; excess can be added noise or ringing. Error is normalized absolute Laplacian difference. HDR signal-domain proxies are not display luminance. No bright pixels = N/A. AV1 synthetic grain must also be judged visually. Scores of different models/ranges are not pooled.</p>");
+            b.Append("</table>");
+            if(runSeconds>=0)b.Append("<p>Current run wall time (seconds): "+F(runSeconds)+"; Vulkan self-test: "+F(gpuProbeSeconds)+". Stage totals below include previously cached rows if resumed.</p>");
+            var timed=rows.Where(x=>x.Timing!=null).ToList();
+            if(timed.Count>0){
+                b.Append("<h2>Performance breakdown (seconds)</h2><p>Reference preparation charged once per source session. Score total includes metadata, raw exports, helper startup, scoring, CSV and cleanup. GPU submission includes host transfer, queue backpressure and overlapping compute; finish includes synchronization and prediction. A/B uses the same raw frames, CPU first; disk cache/order and process startup can affect timings.</p>");
+                b.Append("<table><tr><th>Source</th><th>Configuration</th><th>Prep</th><th>Encode</th><th>PTS</th><th>Packets</th><th>Score total</th><th>Metadata</th><th>Raw ref</th><th>Raw dist</th><th>CPU helper</th><th>Vulkan helper</th><th>GPU init</th><th>Read</th><th>HDR convert</th><th>Submit</th><th>Finish</th><th>Detail</th><th>Retain/cleanup</th><th>Trial total</th><th>A/B max frame delta</th></tr>");
+                foreach(var x in timed){
+                    var t=x.Timing;
+                    b.Append("<tr><td>"+H(Path.GetFileName(x.Source))+"</td><td>"+H(x.Trial.Label)+"</td>"+TimingCells(t)+"</tr>");
+                }
+                var sum=new LabTiming{Preparation=timed.Sum(x=>x.Timing.Preparation),Encode=timed.Sum(x=>x.Timing.Encode),Timeline=timed.Sum(x=>x.Timing.Timeline),PacketBytes=timed.Sum(x=>x.Timing.PacketBytes),ScoreTotal=timed.Sum(x=>x.Timing.ScoreTotal),Probe=timed.Sum(x=>x.Timing.Probe),RawReference=timed.Sum(x=>x.Timing.RawReference),RawDistorted=timed.Sum(x=>x.Timing.RawDistorted),CpuScore=timed.Sum(x=>x.Timing.CpuScore),VulkanScore=timed.Sum(x=>x.Timing.VulkanScore),GpuInit=timed.Sum(x=>x.Timing.GpuInit),GpuRead=timed.Sum(x=>x.Timing.GpuRead),GpuConvert=timed.Sum(x=>x.Timing.GpuConvert),GpuSubmit=timed.Sum(x=>x.Timing.GpuSubmit),GpuFinish=timed.Sum(x=>x.Timing.GpuFinish),Detail=timed.Sum(x=>x.Timing.Detail),Retain=timed.Sum(x=>x.Timing.Retain),TrialTotal=timed.Sum(x=>x.Timing.TrialTotal),GpuBreakdown=timed.Any(x=>x.Timing.GpuBreakdown),Compared=timed.Any(x=>x.Timing.Compared),GpuMaxDelta=timed.Max(x=>x.Timing.GpuMaxDelta)};
+                b.Append("<tr><th>Total</th><td></td>"+TimingCells(sum)+"</tr></table>");
+            }
+            b.Append("<p>Detail metrics: native-size luma Laplacian on source-selected active pixels (|response| >=256 on 16-bit scaled code values); bright peak mask requires source code value >=49152 and positive response >=256. 100% energy retention is not proof of fidelity; excess can be added noise or ringing. Error is normalized absolute Laplacian difference. HDR signal-domain proxies are not display luminance. No bright pixels = N/A. AV1 synthetic grain must also be judged visually. Scores of different models/ranges are not pooled.</p>");
             return b.ToString();
         }
     }

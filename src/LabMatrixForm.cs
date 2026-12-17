@@ -15,7 +15,7 @@ namespace FFmpegForge
         readonly ComboBox codec,mode,preset,tune,spatial,temporal,denoise;
         readonly TextBox values,aq,look,bframes,grain,status;
         readonly DarkNumeric samples;
-        readonly CheckBox detail,smart,keepClips,gpuScore;
+        readonly CheckBox detail,smart,keepClips,gpuScore,compareScore;
         readonly LabRunProgress progress;
         readonly TextBox tempRootBox,outputRootBox;
         readonly FlatBtn tempBrowseBtn,outputBrowseBtn;
@@ -70,6 +70,8 @@ namespace FFmpegForge
             samples=new DarkNumeric{Minimum=0,Maximum=16,Value=0,BackColor=Theme.Card,ForeColor=Theme.Text};field("Samples per file (0 automatic)",samples);
             detail=new CheckBox{Text="Measure local texture / bright peaks",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(detail);
             gpuScore=new CheckBox{Text="Vulkan VMAF v1 (experimental; no fallback)",AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(gpuScore);
+            compareScore=new CheckBox{Text="CPU / Vulkan A/B on same frames (diagnostic)",AutoSize=true,ForeColor=Theme.Text,Enabled=false};fields.Controls.Add(compareScore);
+            gpuScore.CheckedChanged+=(s,e)=>{compareScore.Enabled=gpuScore.Checked;if(!gpuScore.Checked)compareScore.Checked=false;};
             smart=new CheckBox{Text="Smart search (uncheck for full matrix)",Checked=true,AutoSize=true,ForeColor=Theme.Text};fields.Controls.Add(smart);
             budget=new DarkNumeric{Minimum=1,Maximum=LabMatrixPlanner.MaxTrials,Value=48,BackColor=Theme.Card,ForeColor=Theme.Text};field("Smart configuration budget",budget);
             smart.CheckedChanged+=(s,e)=>budget.Enabled=smart.Checked;
@@ -120,7 +122,7 @@ namespace FFmpegForge
                             samples.Value=m.Samples;detail.Checked=m.Detail;smart.Checked=m.Smart;budget.Value=m.Budget;
                             if(!string.IsNullOrWhiteSpace(m.TempRoot))LabWorkspaceSettings.SetTempRoot(m.TempRoot);
                             if(!string.IsNullOrWhiteSpace(m.OutputDirectory))LabWorkspaceSettings.SetOutputRoot(m.OutputDirectory);
-                            tempRootBox.Text=LabWorkspaceSettings.TempRoot;outputRootBox.Text=LabWorkspaceSettings.OutputRoot;keepClips.Checked=m.KeepEncodedFiles;gpuScore.Checked=m.GpuScore;
+                            tempRootBox.Text=LabWorkspaceSettings.TempRoot;outputRootBox.Text=LabWorkspaceSettings.OutputRoot;keepClips.Checked=m.KeepEncodedFiles;gpuScore.Checked=m.GpuScore;compareScore.Checked=m.CompareScore;
                         }
                         sessionPath=d.FileName;memoryState=null;status.Text="Session: "+sessionPath+"\r\nRun to start or resume with matching inputs and tools.";
                     }catch(Exception ex){status.Text=ex.Message;}
@@ -142,13 +144,14 @@ namespace FFmpegForge
                 string confirm="Valid configurations: "+settings.Count+"\r\nBudget: "+target+"\r\nMaximum source/configuration measurements: "+(long)(sm?Math.Min(settings.Count,2*target):target)*paths.Count+" (includes bounded replacements for confirmed hardware failures)"+"\r\nLAB work folder: "+temp+"\r\n"+(keep?"Retained clips: "+output+"\r\n":"Encoded clips will be deleted after measurement.\r\n")+(sessionPath==null?"In-memory resume only.":"Disk checkpoint: "+sessionPath);
                 if(MessageBox.Show(this,confirm,"Experiment plan",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
                 var m=new LabExperimentManifest{Paths=paths,Trials=settings,Samples=n,Detail=d,Smart=sm,Budget=limit,
-                    TempRoot=temp,KeepEncodedFiles=keep,OutputDirectory=output,GpuScore=gpu,
+                    TempRoot=temp,KeepEncodedFiles=keep,OutputDirectory=output,GpuScore=gpu,CompareScore=gpu&&compareScore.Checked,
                     OutputRunId=memoryState==null?Guid.NewGuid().ToString("N"):memoryState.Manifest.OutputRunId};string cp=sessionPath;
                 cancel=false;html=null;status.Clear();SetBusy(true);progress.Start(target*paths.Count,sm);
                 worker=new Thread(()=>{bool finished=false;try{
                     if(cp!=null||memoryState==null||memoryState.Manifest.Fingerprint!=LabExperimentState.Fingerprint(m))memoryState=LabExperimentState.Open(m,cp);
+                    var elapsed=System.Diagnostics.Stopwatch.StartNew();
                     var rows=memoryState.Run(msg=>UI(()=>status.AppendText(msg+"\r\n")),()=>cancel,(done,total,cached)=>UI(()=>progress.Update(done,total,cached)));
-                    html=LabBatch.Report(rows,paths.Count,memoryState.Manifest.Selected.Count,settings.Count,sm,target);
+                    html=LabBatch.Report(rows,paths.Count,memoryState.Manifest.Selected.Count,settings.Count,sm,target,elapsed.Elapsed.TotalSeconds,memoryState.LastGpuProbeSeconds);
                     finished=!cancel;
                     int ok=rows.Count(x=>x.Error==null);
                     UI(()=>status.AppendText((cancel?"Paused: ":"Done: ")+ok+" successful / "+rows.Count+" attempted; confirmed hardware rejects do not consume the smart budget. "+(keep?"Retained clips: "+output:"Temporary encodes cleaned after measurement")+". Save the HTML report or Run to resume.\r\n"));

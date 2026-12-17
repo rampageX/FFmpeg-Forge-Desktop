@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 
 namespace FFmpegForge
 {
@@ -79,7 +80,9 @@ namespace FFmpegForge
             if ((s.W&1)!=0 || (s.H&1)!=0) {error="Native VMAF requires even sample dimensions.";return double.NaN;}
             string dist=Path.IsPathRooted(distorted)?distorted:Path.Combine(s.Dir,distorted);
             var a=new Job{Path=s.Ref};var b=new Job{Path=dist};
+            var stage=Stopwatch.StartNew();
             Runner.Probe(a);Runner.Probe(b);
+            if(s.Timing!=null)s.Timing.Probe=stage.Elapsed.TotalSeconds;
             if (a.Width!=s.W||b.Width!=s.W||a.Height!=s.H||b.Height!=s.H) {error="Reference and encoded dimensions differ.";return double.NaN;}
             if (s.Source.IsHdr && (Validate(a)!=null||Validate(b)!=null||a.ColorTransfer!=s.Source.ColorTransfer||b.ColorTransfer!=a.ColorTransfer||a.ColorRange!=s.Source.ColorRange||b.ColorRange!=a.ColorRange)) {error="HDR reference or encoded signal metadata differs from source.";return double.NaN;}
             string rr=Path.Combine(s.Dir,"reference-v1.yuv"), dd=Path.Combine(s.Dir,"distorted-v1.yuv"), stat=Path.Combine(s.Dir,name+"-v1.csv");
@@ -90,20 +93,55 @@ namespace FFmpegForge
                 long required=bytes*((File.Exists(rr)?0:1)+(self?0:1));
                 if (new DriveInfo(Path.GetPathRoot(s.Dir)).AvailableFreeSpace<required+64*1024*1024) {error="Insufficient temporary disk space for native VMAF raw frames.";return double.NaN;}
                 if(s.Progress!=null)s.Progress("Exporting metric input frames…");
-                if (!File.Exists(rr) && !Raw(s,s.Ref,rr,cancel,out error)) {try{File.Delete(rr);}catch{} return double.NaN;}
-                if (!self&&!Raw(s,dist,dd,cancel,out error)) return double.NaN;
+                if (!File.Exists(rr)){
+                    stage.Restart();bool ok=Raw(s,s.Ref,rr,cancel,out error);
+                    if(s.Timing!=null)s.Timing.RawReference=stage.Elapsed.TotalSeconds;
+                    if(!ok){try{File.Delete(rr);}catch{} return double.NaN;}
+                }
+                if(!self){
+                    stage.Restart();bool ok=Raw(s,dist,dd,cancel,out error);
+                    if(s.Timing!=null)s.Timing.RawDistorted=stage.Elapsed.TotalSeconds;
+                    if(!ok)return double.NaN;
+                }
                 string args="--reference "+Q(rr)+" --distorted "+Q(self?rr:dd)+" --width "+s.W+" --height "+s.H+" --pixel_format 420 --bitdepth 10 --model version="+s.Model+":name=vmaf --threads "+Math.Max(1,Math.Min(16,Environment.ProcessorCount))+" --csv --output "+Q(stat);
                 if(s.Source.IsHdr) args+=Flags(a,"ref")+Flags(b,"dist");
+                List<double> cpuValues=null;
+                if(s.GpuScore&&s.CompareScore){
+                    if(ToolPath==null){error="CPU helper missing for A/B.";return double.NaN;}
+                    if(s.Progress!=null)s.Progress("A/B: CPU VMAF on identical raw inputs…");
+                    if(File.Exists(stat))File.Delete(stat);
+                    stage.Restart();string cpuTail;
+                    int cpuRc=SmartEncode.Exec(ToolPath,args,s.Dir,cancel,null,out cpuTail);
+                    if(s.Timing!=null)s.Timing.CpuScore=stage.Elapsed.TotalSeconds;
+                    if(cpuRc!=0){error="A/B CPU scoring failed: "+cpuTail;return double.NaN;}
+                    cpuValues=SmartEncode.ReadFrameScores(stat,true);
+                    if(cpuValues.Count!=s.Frames||cpuValues.Any(x=>double.IsNaN(x)||double.IsInfinity(x))){error="A/B CPU frame score count mismatch.";return double.NaN;}
+                }
                 if(s.GpuScore)args="--reference "+Q(rr)+" --distorted "+Q(self?rr:dd)+" --width "+s.W+" --height "+s.H+" --frames "+s.Frames+" --model "+s.Model+" --output "+Q(stat)+(s.Source.ColorRange=="pc"?" --full-range":"");
                 string tail;
                 if(s.Progress!=null)s.Progress(s.GpuScore?"Scoring with Vulkan VMAF…":"Scoring with CPU VMAF…");
                 var watch=System.Diagnostics.Stopwatch.StartNew();
                 if(File.Exists(stat))File.Delete(stat);
-                int rc=SmartEncode.Exec(tool,args,s.Dir,cancel,s.GpuScore?s.Progress:null,out tail);
+                Action<string> onLine=s.GpuScore?(Action<string>)(line=>{
+                    if(s.Progress!=null)s.Progress(line);
+                    if(s.Timing!=null&&line.StartsWith("LAB_TIMING ",StringComparison.Ordinal)){
+                        var f=line.Substring(11).Split(' ');var v=new double[5];
+                        if(f.Length==5&&Enumerable.Range(0,5).All(i=>double.TryParse(f[i],NumberStyles.Float,CultureInfo.InvariantCulture,out v[i])&&v[i]>=0&&!double.IsInfinity(v[i]))){
+                            s.Timing.GpuInit=v[0];s.Timing.GpuRead=v[1];s.Timing.GpuConvert=v[2];s.Timing.GpuSubmit=v[3];s.Timing.GpuFinish=v[4];s.Timing.GpuBreakdown=true;
+                        }
+                    }
+                }):null;
+                int rc=SmartEncode.Exec(tool,args,s.Dir,cancel,onLine,out tail);
+                if(s.Timing!=null){if(s.GpuScore)s.Timing.VulkanScore=watch.Elapsed.TotalSeconds;else s.Timing.CpuScore=watch.Elapsed.TotalSeconds;}
                 if(s.Progress!=null&&rc==0)s.Progress("Metric evaluation: "+(s.Frames/Math.Max(0.001,watch.Elapsed.TotalSeconds)).ToString("0.0",CultureInfo.InvariantCulture)+" fps, "+watch.Elapsed.TotalSeconds.ToString("0.0",CultureInfo.InvariantCulture)+" s");
                 if(rc!=0){error="Native VMAF v1 failed: "+tail;return double.NaN;}
                 var values=SmartEncode.ReadFrameScores(stat,true);
                 if(values.Count!=s.Frames||values.Any(x=>double.IsNaN(x)||double.IsInfinity(x))) {error="Native VMAF frame score count mismatch.";return double.NaN;}
+                if(cpuValues!=null){
+                    double delta=values.Zip(cpuValues,(gpu,cpu)=>Math.Abs(gpu-cpu)).Max();
+                    if(s.Timing!=null){s.Timing.Compared=true;s.Timing.GpuMaxDelta=delta;}
+                    if(s.Progress!=null)s.Progress("A/B maximum per-frame score difference: "+delta.ToString("0.########",CultureInfo.InvariantCulture));
+                }
                 if(frames!=null){frames.Clear();frames.AddRange(values);}
                 return values.Average();
             }

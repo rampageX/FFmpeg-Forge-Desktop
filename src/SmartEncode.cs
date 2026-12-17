@@ -152,7 +152,8 @@ namespace FFmpegForge
             public string Model;
             public List<double> Timeline = new List<double>();
             public List<List<double>> PartTimelines = new List<List<double>>();
-            public bool PreserveOnCleanup, GpuScore;
+            public bool PreserveOnCleanup, GpuScore, CompareScore;
+            public LabTiming Timing;
             public Action<string> Progress;
             public void Cleanup() { if (PreserveOnCleanup) return; try { if (Dir != null && Directory.Exists(Dir)) Directory.Delete(Dir, true); } catch { } }
         }
@@ -291,15 +292,23 @@ namespace FFmpegForge
             if(s.Progress!=null)s.Progress("Encoding…");
             int code = Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel "+(matrix?"warning":"error")+" -i " + Q(Path.GetFileName(s.Ref)) + " -map 0:v:0 -an -sn -dn -fps_mode passthrough -enc_time_base demux " + args + LabVmafV1.Tags(s.Source) + " " + outName, s.Dir, cancel, matrix?(Action<string>)(line=>{lock(firstErrors)if(firstErrors.Count<12)firstErrors.Add(line);}):null, out e);
             pt.Seconds = sw.Elapsed.TotalSeconds;
+            if(s.Timing!=null)s.Timing.Encode=pt.Seconds;
             string outPath = Path.Combine(s.Dir, outName);
             if (code != 0 || !File.Exists(outPath)) { error = code == -1 ? "Cancelled." : c.Label + " failed: " + (matrix&&firstErrors.Count>0?string.Join(" / ",firstErrors.ToArray())+" / ... / ":"")+e; return null; }
             if(s.Progress!=null)s.Progress("Checking decoded timestamps…");
-            if (!SameTimeline(s.Timeline,ReadTimeline(outPath))) { error = "Encoded frame timestamps differ from the reference; route not measured."; return null; }
+            sw.Restart();
+            bool sameTimeline=SameTimeline(s.Timeline,ReadTimeline(outPath));
+            if(s.Timing!=null)s.Timing.Timeline=sw.Elapsed.TotalSeconds;
+            if (!sameTimeline) { error = "Encoded frame timestamps differ from the reference; route not measured."; return null; }
             pt.File = outPath;
+            sw.Restart();
             pt.Bytes = VideoBytes(outPath);
+            if(s.Timing!=null)s.Timing.PacketBytes=sw.Elapsed.TotalSeconds;
             pt.Kbps = pt.Bytes * 8.0 / 1000.0 / s.RefSeconds;
             pt.Fps = s.Frames > 0 && pt.Seconds > 0 ? s.Frames / pt.Seconds : 0;
+            sw.Restart();
             pt.Score = Score(s, outName, name, pt.Frames, cancel, out error);
+            if(s.Timing!=null)s.Timing.ScoreTotal=sw.Elapsed.TotalSeconds;
             if (double.IsNaN(pt.Score)) return null;
             if (pt.Frames.Count != s.Frames) { error = "Frame score count differs from reference."; return null; }
             return pt;
