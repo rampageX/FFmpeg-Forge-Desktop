@@ -15,9 +15,9 @@ using System.Windows.Forms;
 #else
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.5", FrameworkDisplayName = ".NET Framework 4.5")]
 #endif
-[assembly: System.Reflection.AssemblyVersion("5.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("5.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.0")]
+[assembly: System.Reflection.AssemblyVersion("5.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("5.0.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.01")]
 
 namespace FFmpegForge
 {

@@ -1,4 +1,4 @@
-name: Forge 5.0 Windows build
+name: Forge Windows build and release
 on:
   push:
     paths-ignore:
@@ -7,6 +7,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - name: Compile official source and downloader
@@ -25,8 +27,83 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Downloader build failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: Forge-5.0-UI-Fix
+          name: Forge-Windows-build
           path: |
             FFmpegForge.exe
             ForgeDownloader.exe
           if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Forge-Windows-build
+          path: build-output
+      - name: Package and verify full portable and UI update
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content Source/src/Program.cs -Raw), 'AssemblyInformationalVersion\("([^"]+)"\)').Groups[1].Value
+          if ($version -ne '5.01') { throw "Unexpected release version: $version" }
+          $build = Join-Path $PWD 'build-output'
+          foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe') {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $build $name))
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -ne '5.0.1.0') { throw "Wrong version in $name" }
+          }
+          $rar = Join-Path $env:RUNNER_TEMP 'forge-upstream.rar'
+          Invoke-WebRequest -Uri 'https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop/releases/download/5.0/FFmpegForge-5.0-Portable-Windows-x64.rar' -OutFile $rar
+          if ((Get-FileHash $rar -Algorithm SHA256).Hash -ne '4f7021eaefc2e14d9fa9043e375ee5390835598549082f3cfbfa10970c721796') { throw 'Upstream package checksum mismatch' }
+          $seven = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (!(Test-Path $seven)) { $seven = (Get-Command 7z.exe).Source }
+          $stage = Join-Path $env:RUNNER_TEMP 'forge-release'
+          $patch = Join-Path $env:RUNNER_TEMP 'forge-patch'
+          New-Item -ItemType Directory -Force -Path $stage,$patch,dist | Out-Null
+          & $seven x $rar "-o$stage" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Upstream extraction failed' }
+          $root = Join-Path $stage 'FFmpeg'
+          if (!(Test-Path "$root/Source/src/Program.cs") -or !(Test-Path "$root/FFmpegForge.exe")) { throw 'Wrong upstream layout' }
+          foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe') { Copy-Item (Join-Path $build $name) -Destination "$root/$name" -Force }
+          foreach ($path in @('Source/src/ForgeShell.cs','Source/src/AppIcon.cs','Source/src/Design216.cs','Source/src/MainForm.cs','Source/src/MainFormForge.cs','Source/src/Program.cs','Source/downloader/ForgeDownloader.cs')) {
+            Copy-Item $path -Destination (Join-Path $root $path) -Force
+          }
+          Copy-Item RELEASE-NOTES-5.01.md -Destination $root
+          # Preserve the upstream checksum convention (relative to the archive's parent).
+          $lines = Get-ChildItem $root -File -Recurse -Force | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object FullName | ForEach-Object {
+            $rel = [IO.Path]::GetRelativePath($stage,$_.FullName).Replace('\','/')
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$rel
+          }
+          $lines | Set-Content "$root/SHA256SUMS.txt" -Encoding utf8NoBOM
+          foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe','Source','LICENSE-GPL-3.0.txt','THIRD-PARTY-NOTICES.txt','RELEASE-NOTES-5.01.md','SHA256SUMS.txt') {
+            Copy-Item (Join-Path $root $name) -Destination $patch -Recurse -Force
+          }
+          $fullZip = Join-Path $PWD "dist/FFmpegForge-$version-Portable-Windows-x64.zip"
+          $patchZip = Join-Path $PWD "dist/FFmpegForge-$version-UI-Update-Windows-x64.zip"
+          Push-Location $stage
+          & $seven a -tzip -mx=1 $fullZip FFmpeg
+          if ($LASTEXITCODE -ne 0) { throw 'Full ZIP failed' }
+          Pop-Location
+          Push-Location $patch
+          & $seven a -tzip -mx=5 $patchZip '*'
+          if ($LASTEXITCODE -ne 0) { throw 'Update ZIP failed' }
+          Pop-Location
+          foreach ($zip in $fullZip,$patchZip) {
+            & $seven t $zip
+            if ($LASTEXITCODE -ne 0) { throw "ZIP verification failed: $zip" }
+          }
+          Get-ChildItem dist -Filter '*.zip' | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.Name } | Set-Content dist/SHA256SUMS.txt -Encoding utf8NoBOM
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = (Get-Content RELEASE-NOTES-5.01.md -Raw) + "`n`n### SHA-256`n`n" + (Get-Content dist/SHA256SUMS.txt -Raw)
+          $notes | Set-Content release-notes.txt -Encoding utf8NoBOM
+          $assets = @(Get-ChildItem dist -File | ForEach-Object { $_.FullName })
+          gh release create v5.01 @assets --target $env:GITHUB_SHA --title 'FFmpeg Forge 5.01' --notes-file release-notes.txt --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
