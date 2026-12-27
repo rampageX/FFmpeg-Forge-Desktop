@@ -1,6 +1,6 @@
-# FFmpeg Forge 5.01
+# FFmpeg Forge 5.01-r2
 
-This fork uses the official Windows x64 portable release's `Source/` directory as its active source baseline. It retains all upstream features. The only application changes are the dark scrollbars and nested All Tools menu colours. Fork versions follow the upstream version plus 0.01 (5.0 → 5.01).
+This fork uses the official Windows x64 portable release's `Source/` directory as its active source baseline. It retains all upstream features. The only application changes are dark UI corrections (scrollbars, nested All Tools menu colours, list headers, disabled combo borders, inspector labels and progress tracks). Fork versions follow the upstream version plus 0.01 (5.0 → 5.01); r2 is a maintenance revision of the same upstream baseline.
 
 - Upstream: [FFmpeg Forge 5.0](https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop/releases/tag/5.0)
 - Windows package: `FFmpegForge-5.0-Portable-Windows-x64.rar`

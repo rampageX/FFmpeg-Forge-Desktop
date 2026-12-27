@@ -50,11 +50,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = [regex]::Match((Get-Content Source/src/Program.cs -Raw), 'AssemblyInformationalVersion\("([^"]+)"\)').Groups[1].Value
-          if ($version -ne '5.01') { throw "Unexpected release version: $version" }
+          if ($version -ne '5.01-r2') { throw "Unexpected release version: $version" }
           $build = Join-Path $PWD 'build-output'
           foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe') {
             $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $build $name))
-            if ($info.ProductVersion -ne $version -or $info.FileVersion -ne '5.0.1.0') { throw "Wrong version in $name" }
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -ne '5.0.1.1') { throw "Wrong version in $name" }
           }
           $rar = Join-Path $env:RUNNER_TEMP 'forge-upstream.rar'
           Invoke-WebRequest -Uri 'https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop/releases/download/5.0/FFmpegForge-5.0-Portable-Windows-x64.rar' -OutFile $rar
@@ -69,17 +69,21 @@ jobs:
           $root = Join-Path $stage 'FFmpeg'
           if (!(Test-Path "$root/Source/src/Program.cs") -or !(Test-Path "$root/FFmpegForge.exe")) { throw 'Wrong upstream layout' }
           foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe') { Copy-Item (Join-Path $build $name) -Destination "$root/$name" -Force }
-          foreach ($path in @('Source/src/ForgeShell.cs','Source/src/AppIcon.cs','Source/src/Design216.cs','Source/src/MainForm.cs','Source/src/MainFormForge.cs','Source/src/Program.cs','Source/downloader/ForgeDownloader.cs')) {
-            Copy-Item $path -Destination (Join-Path $root $path) -Force
-          }
-          Copy-Item RELEASE-NOTES-5.01.md -Destination $root
+          # Overlay the entire tracked Source tree from this exact commit, so
+          # every fix is included in both the binaries and corresponding source.
+          $sourceZip = Join-Path $env:RUNNER_TEMP 'forge-source.zip'
+          git archive --format=zip --output=$sourceZip HEAD Source
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          & $seven x $sourceZip "-o$root" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Source overlay failed' }
+          Copy-Item RELEASE-NOTES-5.01.md,RELEASE-NOTES-5.01-r2.md -Destination $root
           # Preserve the upstream checksum convention (relative to the archive's parent).
           $lines = Get-ChildItem $root -File -Recurse -Force | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object FullName | ForEach-Object {
             $rel = [IO.Path]::GetRelativePath($stage,$_.FullName).Replace('\','/')
             '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$rel
           }
           $lines | Set-Content "$root/SHA256SUMS.txt" -Encoding utf8NoBOM
-          foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe','Source','LICENSE-GPL-3.0.txt','THIRD-PARTY-NOTICES.txt','RELEASE-NOTES-5.01.md','SHA256SUMS.txt') {
+          foreach ($name in 'FFmpegForge.exe','ForgeDownloader.exe','Source','LICENSE-GPL-3.0.txt','THIRD-PARTY-NOTICES.txt','RELEASE-NOTES-5.01.md','RELEASE-NOTES-5.01-r2.md','SHA256SUMS.txt') {
             Copy-Item (Join-Path $root $name) -Destination $patch -Recurse -Force
           }
           $fullZip = Join-Path $PWD "dist/FFmpegForge-$version-Portable-Windows-x64.zip"
@@ -102,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = (Get-Content RELEASE-NOTES-5.01.md -Raw) + "`n`n### SHA-256`n`n" + (Get-Content dist/SHA256SUMS.txt -Raw)
+          $notes = (Get-Content RELEASE-NOTES-5.01-r2.md -Raw) + "`n`n### SHA-256`n`n" + (Get-Content dist/SHA256SUMS.txt -Raw)
           $notes | Set-Content release-notes.txt -Encoding utf8NoBOM
           $assets = @(Get-ChildItem dist -File | ForEach-Object { $_.FullName })
-          gh release create v5.01 @assets --target $env:GITHUB_SHA --title 'FFmpeg Forge 5.01' --notes-file release-notes.txt --latest
+          gh release create v5.01-r2 @assets --target $env:GITHUB_SHA --title 'FFmpeg Forge 5.01-r2' --notes-file release-notes.txt --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
