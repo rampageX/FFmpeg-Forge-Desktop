@@ -1,0 +1,32 @@
+name: Forge 5.0 Windows build
+on:
+  push:
+    paths-ignore:
+      - 'Lite/**'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile official source and downloader
+        shell: pwsh
+        working-directory: Source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $refs = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          $dotnet = (Get-Command dotnet).Source
+          $csc = Get-ChildItem (Join-Path (Split-Path $dotnet) 'sdk\*\Roslyn\bincore\csc.dll') | Sort-Object FullName | Select-Object -Last 1
+          $r = @('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xml') | ForEach-Object { "-r:$refs\$_.dll" }
+          & $dotnet $csc.FullName -noconfig '@build.rsp' -nostdlib+ @r '-out:..\FFmpegForge.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Forge build failed' }
+          $rd = @('mscorlib','System','System.Windows.Forms') | ForEach-Object { "-r:$refs\$_.dll" }
+          & $dotnet $csc.FullName -noconfig '@downloader.rsp' -nostdlib+ @rd '-r:..\FFmpegForge.exe' '-out:..\ForgeDownloader.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Downloader build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forge-5.0-UI-Fix
+          path: |
+            FFmpegForge.exe
+            ForgeDownloader.exe
+          if-no-files-found: error

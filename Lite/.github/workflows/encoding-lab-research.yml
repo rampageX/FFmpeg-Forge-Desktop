@@ -1,0 +1,121 @@
+name: Encoding Lab research — native HDR VMAF and VFR
+on:
+  push:
+    branches: [test/encoding-lab-research, test/lab-output-retention]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Netflix VMAF
+        uses: actions/checkout@v4
+        with:
+          repository: Netflix/vmaf
+          ref: 300d98af79af906813bb8edc048fea704251cd50
+          path: upstream-vmaf
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-nasm mingw-w64-x86_64-pkg-config mingw-w64-x86_64-gcc mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-zimg vim
+      - name: Build native VMAF v1 with zimg color conversion
+        shell: msys2 {0}
+        run: |
+          set -euxo pipefail
+          meson setup upstream-vmaf/libvmaf/build upstream-vmaf/libvmaf --buildtype release --default-library static -Denable_zimg=true -Denable_float=true -Denable_tests=false -Denable_docs=false
+          meson compile -C upstream-vmaf/libvmaf/build
+          mkdir -p dist/tools/vmaf
+          cp upstream-vmaf/libvmaf/build/tools/vmaf.exe dist/tools/vmaf/
+          cp upstream-vmaf/LICENSE dist/tools/vmaf/
+          ldd dist/tools/vmaf/vmaf.exe
+          while read -r dll; do cp "$dll" dist/tools/vmaf/; done < <(ldd dist/tools/vmaf/vmaf.exe | awk '$3 ~ /^\/mingw64\/bin\// {print $3}')
+          dist/tools/vmaf/vmaf.exe --version
+      - name: Checkout pinned Vulkan VMAF helper sources
+        uses: actions/checkout@v4
+        with:
+          repository: 4KVCD/libvmaf-fast
+          ref: 87c992b089e76572be77e08fa7e98f4371e1d1bf
+          path: upstream-vmaf-fast
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package experimental Vulkan VMAF worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install numpy==2.2.6 pyinstaller==6.14.2
+          if ($LASTEXITCODE -ne 0) {throw 'Python build dependencies failed'}
+          python -m PyInstaller --noconfirm --onedir --name forge-vmaf-fast --paths upstream-vmaf-fast/fast/python --distpath "$env:RUNNER_TEMP/vmaf-worker" tools/forge_vmaf_fast.py
+          if ($LASTEXITCODE -ne 0) {throw 'Vulkan worker build failed'}
+          $dest='dist/tools/vmaf-fast'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/vmaf-worker/forge-vmaf-fast/*" $dest -Recurse -Force
+          $zip="$env:RUNNER_TEMP/libvmaf-fast.zip"
+          Invoke-WebRequest 'https://github.com/4KVCD/libvmaf-fast/releases/download/libvmaf-fast-v1.5/libvmaf-fast-v1.5-windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b78e5c265e0b2f600d0b1ba7a4514cf3f96d0d384e59ddf4fc94a1ae8b6b2d33') {throw 'Vulkan archive hash mismatch'}
+          Expand-Archive $zip $dest -Force
+          New-Item -ItemType Directory -Force "$dest/model" | Out-Null
+          Get-ChildItem upstream-vmaf/model -Directory | Where-Object {$_.Name -match '^(hdr_)?vmaf_v1\.'} | Copy-Item -Destination "$dest/model" -Recurse
+          Copy-Item upstream-vmaf-fast/LICENSE "$dest/LICENSE-libvmaf-fast.txt"
+          if (-not (Test-Path "$dest/model/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json")) {throw 'Pinned model missing'}
+          & "$dest/forge-vmaf-fast.exe" --help
+          if ($LASTEXITCODE -ne 0) {throw 'Vulkan worker startup failed'}
+      - name: Compile Lite
+        shell: cmd
+        run: build.bat
+      - name: Obtain pinned official FFmpeg 9.1 stable fixture
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'forge42'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download nightly-20261215 -R rampageX/FFmpeg -p FGS-FFmpeg-Stable-Windows-x64-Static.zip -D $dir
+          if ($LASTEXITCODE -ne 0) {throw 'Download failed'}
+          $zip=Join-Path $dir 'FGS-FFmpeg-Stable-Windows-x64-Static.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0cca8f34a900a1b08047cd16929c9b460100ac34ba3533a626c71edb2fc3c19e') {throw 'Pinned FFmpeg fixture mismatch'}
+          Expand-Archive -LiteralPath $zip -DestinationPath "$dir/unpacked" -Force
+          $ff=Get-ChildItem "$dir/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) {throw 'ffmpeg.exe missing'}
+          & $ff.FullName -version
+          if ($LASTEXITCODE -ne 0) {throw 'FFmpeg fixture failed'}
+      - name: Measure real samples
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/EncodingLabSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\EncodingLabSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
+          & dist/EncodingLabSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Lab & samples')
+          if ($LASTEXITCODE -ne 0) {throw 'Encoding Lab smoke failed'}
+      - name: Native HDR and VFR regression
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LabResearchSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LabResearchSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Test compilation failed'}
+          & dist/LabResearchSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'HDR & VFR')
+          if ($LASTEXITCODE -ne 0) {throw 'Research smoke failed'}
+      - name: Parameter matrix, grain and local detail regression
+        shell: pwsh
+        run: |
+          $ff=Get-ChildItem "$env:RUNNER_TEMP/forge42/unpacked" -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /out:dist/LabBatchSmoke.exe /r:dist/FFmpegForge.exe (Join-Path $PWD 'tests\LabBatchSmoke.cs')
+          if ($LASTEXITCODE -ne 0) {throw 'Batch test compilation failed'}
+          & dist/LabBatchSmoke.exe $ff.FullName (Join-Path $env:RUNNER_TEMP 'Batch & detail')
+          if ($LASTEXITCODE -ne 0) {throw 'Batch research smoke failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FFmpegForge-EncodingLab-Research
+          path: |
+            dist/FFmpegForge.exe
+            dist/tools/vmaf/**
+            dist/tools/vmaf-fast/**
+          if-no-files-found: error

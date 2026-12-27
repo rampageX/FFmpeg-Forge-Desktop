@@ -1,0 +1,17 @@
+[package]
+name = "forge-engine"
+version = "4.2.0"
+edition = "2021"
+description = "FFmpeg Forge process engine: runs FFmpeg, ffprobe, yt-dlp and the other tools for FFmpeg Forge"
+license = "GPL-3.0-or-later"
+publish = false
+
+# No dependencies: only the Rust standard library and a few Windows API functions declared in src/sys.rs.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true

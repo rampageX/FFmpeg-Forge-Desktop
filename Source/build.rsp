@@ -1,0 +1,60 @@
+# FFmpeg Forge - compiler options shared by build.sh (Linux / macOS) and build.ps1 / build.bat (Windows).
+# Plain C# 5 / .NET Framework 4.5, no obfuscation, no packer, no post-processing of the executable.
+-nologo
+-target:winexe
+-platform:anycpu
+-optimize+
+-debug-
+-langversion:5
+-warn:4
+-utf8output
+-win32icon:src/app.ico
+-resource:src/app.ico,app.ico
+-win32manifest:src/app.manifest
+-resource:shaders/FSR.glsl,FSR.glsl
+-resource:shaders/NIS.glsl,NIS.glsl
+-resource:shaders/SGSR.glsl,SGSR.glsl
+-resource:shaders/Anime4K.glsl,Anime4K.glsl
+-resource:shaders/OptiScaler.glsl,OptiScaler.glsl
+-resource:shaders/FSR2.glsl,FSR2.glsl
+-resource:src/hrir_ircam.bin,hrir_ircam.bin
+-resource:aidenoise/forge_ai_denoise.py,forge_ai_denoise.py
+-resource:aidenoise/network_scunet.py,network_scunet.py
+-resource:aidenoise/LICENSE-SCUNet.txt,LICENSE-SCUNet.txt
+-resource:aidenoise/forge_visionnext.py,forge_visionnext.py
+-resource:aidenoise/forge_custom_ai.py,forge_custom_ai.py
+-resource:aidenoise/forge_vsr_arch.py,forge_vsr_arch.py
+-resource:aidenoise/forge_interp.py,forge_interp.py
+-resource:aidenoise/forge_recavsr.py,forge_recavsr.py
+-resource:aidenoise/forge_xm_fetch.py,forge_xm_fetch.py
+-resource:aidenoise/forge_xm_unideblur.py,forge_xm_unideblur.py
+-resource:aidenoise/forge_xm_moge.py,forge_xm_moge.py
+"-resource:aidenoise/library/BasicVSR++ x4 - temporal video upscale (REDS).py,lib:BasicVSR++ x4 - temporal video upscale (REDS).py"
+"-resource:aidenoise/library/BasicVSR++ x1 - compressed video restoration (NTIRE 2021).py,lib:BasicVSR++ x1 - compressed video restoration (NTIRE 2021).py"
+"-resource:aidenoise/library/RealBasicVSR x4 - degraded video restoration and upscale.py,lib:RealBasicVSR x4 - degraded video restoration and upscale.py"
+-resource:aidenoise/forge_restore.py,forge_restore.py
+-resource:aidenoise/forge_demucs.py,forge_demucs.py
+-resource:aidenoise/forge_ocio.py,forge_ocio.py
+-resource:aidenoise/forge_wpe.py,forge_wpe.py
+-resource:aidenoise/forge_audiosr.py,forge_audiosr.py
+-resource:aidenoise/forge_clap.py,forge_clap.py
+-resource:aidenoise/forge_vision.py,forge_vision.py
+-resource:aidenoise/forge_media.py,forge_media.py
+-resource:aidenoise/forge_vpy.py,forge_vpy.py
+-resource:aidenoise/forge_pynode.py,forge_pynode.py
+
+-resource:aidenoise/forge_razornext.py,forge_razornext.py
+-resource:aidenoise/forge_ltx25.py,forge_ltx25.py
+-resource:aidenoise/forge_optipulsar.py,forge_optipulsar.py
+-resource:aidenoise/forge_kandinsky.py,forge_kandinsky.py
+-resource:aidenoise/forge_kandinsky_imagesr.py,forge_kandinsky_imagesr.py
+-resource:aidenoise/forge_flashvsr.py,forge_flashvsr.py
+-resource:aidenoise/forge_bsa_shim.py,forge_bsa_shim.py
+-resource:aidenoise/forge_dvsr_fetch.py,forge_dvsr_fetch.py
+-resource:aidenoise/forge_seedvr2_stream.py,forge_seedvr2_stream.py
+-resource:qtgmc/forge_qtgmc.py,forge_qtgmc.py
+-resource:art/header.jpg,header.jpg
+-resource:art/drop.jpg,drop.jpg
+-recurse:src/*.cs
+-resource:aidenoise/yunet.bin,yunet.bin
+-resource:aidenoise/forge_gpu_engine.py,forge_gpu_engine.py

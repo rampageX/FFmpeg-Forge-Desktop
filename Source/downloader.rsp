@@ -1,0 +1,13 @@
+# ForgeDownloader.exe - "Download a video" as its own program (4.2). Built after FFmpegForge.exe, which it references.
+-nologo
+-target:winexe
+-platform:anycpu
+-optimize+
+-debug-
+-langversion:5
+-warn:4
+-utf8output
+-win32icon:downloader/downloader.ico
+-resource:downloader/downloader.ico,downloader.ico
+-win32manifest:src/app.manifest
+downloader/ForgeDownloader.cs

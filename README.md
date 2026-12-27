@@ -1,28 +1,10 @@
-# FFmpeg Forge Lite 3.1.1
+# FFmpeg Forge 5.0
 
-Portable Windows desktop toolkit for video, audio and image conversion and processing. Based on Lite 2.3.5 with conventional local GUI features from upstream 4.1, a compact main workspace and square Graphite Aurora controls.
+This fork uses the official Windows x64 portable release's `Source/` directory as its active source baseline. It retains all upstream features. The only application changes are the dark scrollbars and nested All Tools menu colours.
 
-**Download:** [FFMpegForgeLite.v3.1.1.zip](https://github.com/rampageX/FFmpeg-Forge-Desktop/releases/download/v3.1.1/FFMpegForgeLite.v3.1.1.zip)
-
-Extract the ZIP, run **FFmpegForge.exe**, then select your own **FFmpeg location...** (ffmpeg.exe with ffprobe.exe alongside). No FFmpeg binaries are bundled.
-
-The native VMAF v1 helper is included under `tools/vmaf` for Encoding Lab; keep that directory beside the executable.
-
-## Features
-
-- **Convert & Batch Processing:** video, audio and images; per-file settings, filters, metadata, subtitles, DVD/Blu-ray RIP and local watch folders.
-- **Encoding Lab:** SDR/HDR VMAF, VFR comparison, batch parameter matrices, budgeted search, local resume and HTML reports.
-- **AutoPilot & Restoration:** source diagnostics and repair, deinterlacing, crop and restoration workflows.
-- **Color Studio & Audio Lab:** color grading, HDR/color tools, audio processing and channel routing.
-- **Toolbox:** local media inspection, editing, verification and auxiliary tools.
-- **Pipeline & Multitrack:** local processing graphs and timeline editing.
-
-Optional engines require compatible hardware and configured local dependencies. No new AI, CLI, network, OFX or Photoshop features are introduced.
-
-## Development
-
-Run **build.bat** on Windows with the .NET Framework C# compiler to generate `dist/FFmpegForge.exe`.
-
-[Release notes](docs/RELEASE-3.1.1.md) · [Development guidance](docs/DEVELOPMENT.md)
-
-Original project: https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop
+- Upstream: [FFmpeg Forge 5.0](https://github.com/Aaronstanley78/FFmpeg-Forge-Desktop/releases/tag/5.0)
+- Windows package: `FFmpegForge-5.0-Portable-Windows-x64.rar`
+- SHA-256: `4f7021eaefc2e14d9fa9043e375ee5390835598549082f3cfbfa10970c721796`
+- Previous Lite 3.2.0 development and build files are preserved under [Lite/](Lite/), including its own documentation.
+- Build from `Source/` using the supplied build scripts. To test, replace only the rebuilt executables in a separate copy of the official portable distribution.
+- Upstream licence and third-party notices are retained. The original distribution is required for bundled runtimes, tools and assets.

@@ -1,0 +1,3 @@
+FFmpeg Forge portable mode.
+While this file is next to FFmpegForge.exe, settings and caches are kept in the Settings folder
+and the FFmpeg in the bin folder is used. Delete this file to use the normal (installed) mode.
