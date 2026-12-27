@@ -569,7 +569,19 @@ namespace FFmpegForge
         {
             loading = true;
             var c = tl.Selected;
-            foreach (Control x in inspector.Controls) if (!(x is Label)) x.Enabled = c != null;
+            foreach (Control x in inspector.Controls)
+            {
+                if (x is Label) continue;
+                // Keep the setting title readable when no clip is selected.
+                // Disable the actual numeric input, not its containing row.
+                var row = x as TableLayoutPanel;
+                if (row != null)
+                {
+                    foreach (Control child in row.Controls)
+                        if (!(child is Label)) child.Enabled = c != null;
+                }
+                else x.Enabled = c != null;
+            }
             if (c != null)
             {
                 clipTitle.Text = c.Name + "\n" + (c.Picture ? "picture" : (c.HasVideo ? "video" : "") + (c.HasAudio ? " + sound" : "")) + " · source " + Fx.Time(c.SrcDur > 80000 ? 0 : c.SrcDur, false);

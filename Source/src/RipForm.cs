@@ -228,7 +228,7 @@ namespace FFmpegForge
             var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, BackColor = Theme.Bg, Margin = new Padding(0, Theme.S(10), 0, 0) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (int i = 0; i < 3; i++) bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            bar = new ProgressBar { Dock = DockStyle.Fill, Height = Theme.S(10), Margin = new Padding(0, Theme.S(16), Theme.S(16), 0), Maximum = 1000 };
+            bar = new DarkProgressBar { Dock = DockStyle.Fill, Height = Theme.S(10), Margin = new Padding(0, Theme.S(16), Theme.S(16), 0), Maximum = 1000 };
             btnRip = Btn("RIP", 170, true); btnRip.Glow = true; btnRip.Icon = "refresh"; btnRip.Height = Theme.S(44); btnRip.Click += (s, e) => StartRip();
             btnCancel = Btn("Cancel", 110); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(44); btnCancel.Enabled = false; btnCancel.Click += (s, e) => { cancel = true; Log("Cancelling…", Theme.Gold); };
             var bClose = Btn("Close", 110); bClose.Height = Theme.S(44); bClose.Click += (s, e) => Close();

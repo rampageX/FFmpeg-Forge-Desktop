@@ -300,7 +300,7 @@ namespace FFmpegForge
             AppIcon.Apply(this);
             var top = new Panel { Dock = DockStyle.Top, Height = Theme.S(84), Padding = new Padding(Theme.S(16), Theme.S(12), Theme.S(16), 0) };
             status = new Label { Dock = DockStyle.Top, Height = Theme.S(26), Text = "Starting…", Font = new Font("Segoe UI Semibold", 10.5f) };
-            bar = new ProgressBar { Dock = DockStyle.Top, Height = Theme.S(16), Maximum = 1000 };
+            bar = new DarkProgressBar { Dock = DockStyle.Top, Height = Theme.S(16), Maximum = 1000 };
             var note = new Label { Dock = DockStyle.Top, Height = Theme.S(28), ForeColor = licenceNote != null ? Theme.Accent1 : Theme.Muted, Text = licenceNote ?? "Official sources only; every file is checked with its SHA-256 before it is used." };
             top.Controls.Add(note); top.Controls.Add(bar); top.Controls.Add(status);
             log = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Card, ForeColor = Theme.Muted, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 8.5f) };

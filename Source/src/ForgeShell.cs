@@ -80,7 +80,8 @@ namespace FFmpegForge
             if (scrollAttached.TryGetValue(c, out marker)) return;
             scrollAttached.Add(c, new object());
             c.ControlAdded += (s, e) => AttachScrollbars(e.Control);
-            c.HandleCreated += (s, e) => ApplyScrollbars(c);
+            c.HandleCreated += (s, e) => { ApplyScrollbars(c); var l = c as ListView; if (l != null) StyleListHeader(l); };
+            var list = c as ListView; if (list != null) StyleListHeader(list);
             var combo = c as ComboBox;
             if (combo != null) combo.DropDown += (s, e) => ApplyScrollbars(combo);
             ApplyScrollbars(c);
@@ -108,41 +109,303 @@ namespace FFmpegForge
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
         }
-        /// Paints the part of a list header beyond the last column, which Windows leaves white.
-        public static void Header(ListView l) { if (AppPaths.IsWindows) { EventHandler a = (s, e) => { try { IntPtr h = SendMessage(l.Handle, 0x101F, IntPtr.Zero, IntPtr.Zero); if (h != IntPtr.Zero) new HeaderFill { List = l }.AssignHandle(h); } catch { } }; if (l.IsHandleCreated) a(l, EventArgs.Empty); l.HandleCreated += a; } }
+        // Preserve existing owner-drawn rows and headers. For native Details lists
+        // opt into header-only drawing; native Windows still draws the items.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ListView, object> styledLists =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<ListView, object>();
+        static void StyleListHeader(ListView list)
+        {
+            if (list.View != View.Details || list.HeaderStyle == ColumnHeaderStyle.None) return;
+            object marker;
+            if (!styledLists.TryGetValue(list, out marker))
+            {
+                styledLists.Add(list, new object());
+                if (!list.OwnerDraw)
+                {
+                    list.DrawColumnHeader += (sender, e) =>
+                    {
+                        using (var brush = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(brush, e.Bounds);
+                        using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                        var r = e.Bounds; r.X += Theme.S(4); r.Width = Math.Max(0, r.Width - Theme.S(6));
+                        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+                        flags |= e.Header.TextAlign == HorizontalAlignment.Center ? TextFormatFlags.HorizontalCenter :
+                            e.Header.TextAlign == HorizontalAlignment.Right ? TextFormatFlags.Right : TextFormatFlags.Left;
+                        TextRenderer.DrawText(e.Graphics, e.Header.Text, list.Font, r, Theme.Muted, flags);
+                    };
+                    list.DrawItem += (sender, e) => e.DrawDefault = true;
+                    list.DrawSubItem += (sender, e) => e.DrawDefault = true;
+                    list.OwnerDraw = true;
+                }
+            }
+            Header(list);
+        }
+        // Paint the actual unoccupied part of the header, including the final
+        // one-pixel seam. Use native header item rectangles instead of summing
+        // column widths (which is wrong after horizontal scrolling).
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ListView, HeaderState> headers =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<ListView, HeaderState>();
+        sealed class HeaderState
+        {
+            public HeaderFill Window;
+        }
+        public static void Header(ListView list)
+        {
+            if (!AppPaths.IsWindows) return;
+            HeaderState state;
+            if (!headers.TryGetValue(list, out state))
+            {
+                state = new HeaderState();
+                headers.Add(list, state);
+                var captured = state;
+                list.HandleCreated += (sender, e) => BindHeader(list, captured);
+            }
+            BindHeader(list, state);
+        }
+        static void BindHeader(ListView list, HeaderState state)
+        {
+            if (!list.IsHandleCreated || list.IsDisposed || list.Disposing) return;
+            try
+            {
+                IntPtr h = SendMessage(list.Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);
+                if (h == IntPtr.Zero) return;
+                if (state.Window != null && state.Window.Handle == h) return;
+                if (state.Window != null && state.Window.Handle != IntPtr.Zero) state.Window.ReleaseHandle();
+                state.Window = new HeaderFill { List = list };
+                state.Window.AssignHandle(h);
+            }
+            catch { }
+        }
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendHeaderRect(IntPtr h, int m, IntPtr w, ref NativeRect r);
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out NativeRect r);
         class HeaderFill : NativeWindow
         {
             public ListView List;
             protected override void WndProc(ref Message m)
             {
-                base.WndProc(ref m); if (m.Msg == 0x82) { ReleaseHandle(); return; } if (m.Msg != 0x0F) return;
-                try { int x = 0; foreach (ColumnHeader c in List.Columns) x += c.Width; using (var g = Graphics.FromHwnd(Handle)) using (var b = new SolidBrush(Theme.Panel)) { var r = Rectangle.Ceiling(g.VisibleClipBounds); if (r.Right > x) g.FillRectangle(b, x, 0, r.Right - x, r.Bottom); } } catch { }
+                base.WndProc(ref m);
+                if (m.Msg == 0x82) { ReleaseHandle(); return; }
+                if (m.Msg != 0x0F) return;
+                try
+                {
+                    NativeRect client;
+                    if (!GetClientRect(Handle, out client)) return;
+                    int right = 0;
+                    for (int i = 0; i < List.Columns.Count; i++)
+                    {
+                        NativeRect item = new NativeRect();
+                        if (SendHeaderRect(Handle, 0x1207, (IntPtr)i, ref item) != IntPtr.Zero)
+                            right = Math.Max(right, item.Right);
+                    }
+                    if (right < client.Right)
+                        using (var g = Graphics.FromHwnd(Handle))
+                        using (var b = new SolidBrush(Theme.Card))
+                            g.FillRectangle(b, Math.Max(0, right), 0, client.Right - Math.Max(0, right), client.Bottom);
+                }
+                catch { }
             }
         }
         /// Arrows of a numeric box, in the colours of the interface.
         public static void Spin(NumericUpDown n) { if (n.Controls.Count == 0) return; var b = n.Controls[0]; b.Paint += (s, e) => { var g = e.Graphics; g.Clear(Theme.Card); g.SmoothingMode = SmoothingMode.AntiAlias; float w = b.Width, h = b.Height, d = Theme.S(3); using (var p = new Pen(n.Enabled ? Theme.Muted : Theme.Border, 1.4f)) { g.DrawLines(p, new[] { new PointF(w / 2 - d, h * 0.34f), new PointF(w / 2, h * 0.34f - d), new PointF(w / 2 + d, h * 0.34f) }); g.DrawLines(p, new[] { new PointF(w / 2 - d, h * 0.66f), new PointF(w / 2, h * 0.66f + d), new PointF(w / 2 + d, h * 0.66f) }); } }; }
     }
 
-    /// Drop-down list drawn in the colours of the interface (border, arrow, items).
+    /// Native combo with the verified Lite non-client border repair.
     public class ForgeCombo : ComboBox
     {
-        public ForgeCombo() { DropDownStyle = ComboBoxStyle.DropDownList; FlatStyle = FlatStyle.Flat; BackColor = Theme.Card; ForeColor = Theme.Text; DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = Theme.S(20); MouseEnter += (s, e) => { hot = true; Invalidate(); }; MouseLeave += (s, e) => { hot = false; Invalidate(); }; DarkNative.Apply(this, "DarkMode_CFD"); }
-        bool hot;
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ComboInfo
+        {
+            public int Size;
+            public NativeRect Item;
+            public NativeRect Button;
+            public int State;
+            public IntPtr Combo, Edit, List;
+        }
+        [DllImport("user32.dll")] private static extern bool GetComboBoxInfo(IntPtr hwnd, ref ComboInfo info);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateSolidBrush(int color);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr brush);
+        [DllImport("gdi32.dll")] private static extern int SetTextColor(IntPtr dc, int color);
+        [DllImport("gdi32.dll")] private static extern int SetBkColor(IntPtr dc, int color);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        private IntPtr disabledBrush;
+        private bool hovered, repairQueued;
+
+        private static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
+
+        public ForgeCombo()
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+            FlatStyle = FlatStyle.Flat;
+            BackColor = Theme.Card;
+            ForeColor = Theme.Text;
+            ItemHeight = Theme.S(20);
+            DropDownStyle = ComboBoxStyle.DropDownList;
+        }
+
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            bool field = (e.State & DrawItemState.ComboBoxEdit) != 0, sel = !field && (e.State & DrawItemState.Selected) != 0; using (var b = new SolidBrush(sel ? Theme.Selection : Theme.Card)) e.Graphics.FillRectangle(b, e.Bounds); if (e.Index < 0) return;
-            TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, new Rectangle(e.Bounds.X + Theme.S(3), e.Bounds.Y, e.Bounds.Width - Theme.S(4), e.Bounds.Height), Enabled ? Theme.Text : Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            if (e.Graphics == null) return;
+            bool selected = (e.State & DrawItemState.ComboBoxEdit) == 0 && (e.State & DrawItemState.Selected) != 0;
+            bool disabled = !Enabled;
+            Color bg = selected ? Theme.Selection : Theme.Card;
+            using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
+            int index = e.Index;
+            string label = index >= 0 && index < Items.Count
+                ? (GetItemText(Items[index]) ?? "") : (Text ?? "");
+            var bounds = new Rectangle(e.Bounds.X + Theme.S(3), e.Bounds.Y,
+                Math.Max(0, e.Bounds.Width - Theme.S(4)), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, label, Font, bounds,
+                disabled ? Theme.Muted : Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (!AppPaths.IsWindows) return;
+            try { SetWindowTheme(Handle, "", ""); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            ApplyPopupTheme();
+        }
+
+        private void ApplyPopupTheme()
+        {
+            if (!AppPaths.IsWindows || !IsHandleCreated || Disposing || IsDisposed) return;
+            var info = new ComboInfo { Size = Marshal.SizeOf(typeof(ComboInfo)) };
+            if (!GetComboBoxInfo(Handle, ref info) || info.List == IntPtr.Zero) return;
+            try { SetWindowTheme(info.List, "DarkMode_Explorer", null); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        protected override void OnDropDown(EventArgs e) { ApplyPopupTheme(); base.OnDropDown(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; base.OnMouseEnter(e); PaintChrome(); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; base.OnMouseLeave(e); PaintChrome(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); PaintChrome(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); PaintChrome(); }
+        protected override void OnDropDownClosed(EventArgs e) { base.OnDropDownClosed(e); PaintChrome(); }
+
+        private void QueueResizeRepair()
+        {
+            if (repairQueued || !IsHandleCreated || !Visible || IsDisposed || Disposing) return;
+            repairQueued = true;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    repairQueued = false;
+                    if (IsDisposed || Disposing || !IsHandleCreated || !Visible) return;
+                    Invalidate();
+                });
+            }
+            catch (InvalidOperationException) { repairQueued = false; }
+        }
+
         protected override void WndProc(ref Message m)
         {
-            base.WndProc(ref m); if (m.Msg != 0x0F || Width < 24) return; try { using (var g = Graphics.FromHwnd(Handle)) Skin(g); } catch { }
+            int msg = m.Msg;
+            // A disabled native EDIT child may ignore WinForms BackColor.
+            if (AppPaths.IsWindows && !Enabled && (msg == 0x0138 || msg == 0x0133))
+            {
+                if (disabledBrush == IntPtr.Zero) disabledBrush = CreateSolidBrush(ColorRef(Theme.Card));
+                if (disabledBrush != IntPtr.Zero)
+                {
+                    SetTextColor(m.WParam, ColorRef(Theme.Muted));
+                    SetBkColor(m.WParam, ColorRef(Theme.Card));
+                    m.Result = disabledBrush;
+                    return;
+                }
+            }
+            base.WndProc(ref m);
+            if (msg == 0x0047 || msg == 0x0005) QueueResizeRepair(); // WINDOWPOSCHANGED, SIZE
+            // Never overdraw on WM_ERASEBKGND: native ComboBox painting has not
+            // finished there. Paint once after WM_PAINT / WM_NCPAINT instead.
+            if (msg == 0x000F || msg == 0x0085 || msg == 0x000A)
+                PaintChrome(); // PAINT, NCPAINT, ENABLE
         }
-        void Skin(Graphics g)
+
+        // Paint the non-client edge with a WINDOW DC. Graphics.FromHwnd only
+        // covers the client; native WinForms left a bright 1px right-hand edge.
+        // Limit all repaints to the arrow and its unused inner rim: text, caret,
+        // selection and native popup remain owned by WinForms.
+        private void PaintChrome()
         {
-            int bw = Theme.S(20); using (var b = new SolidBrush(Theme.Card)) g.FillRectangle(b, Width - bw - 1, 1, bw, Height - 2); g.SmoothingMode = SmoothingMode.AntiAlias; float cx = Width - bw / 2f - 2, cy = Height / 2f, d = Theme.S(4); using (var p = new Pen(Enabled ? Color.FromArgb(205, 208, 214) : Theme.Border, 1.5f)) g.DrawLines(p, new[] { new PointF(cx - d, cy - d / 2), new PointF(cx, cy + d / 2), new PointF(cx + d, cy - d / 2) }); g.SmoothingMode = SmoothingMode.None; using (var p = new Pen(hot && Enabled ? Color.FromArgb(96, 100, 108) : Theme.Border)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            if (!AppPaths.IsWindows || !IsHandleCreated || Disposing || IsDisposed ||
+                DropDownStyle == ComboBoxStyle.Simple || Width < 10 || Height < 8) return;
+            var info = new ComboInfo { Size = Marshal.SizeOf(typeof(ComboInfo)) };
+            bool known = GetComboBoxInfo(Handle, ref info);
+            int left = known ? info.Button.Left : Width - SystemInformation.VerticalScrollBarWidth;
+            int right = known ? info.Button.Right : Width - 1;
+            left = Math.Max(2, Math.Min(Width - 3, left));
+            right = Math.Max(left + 1, Math.Min(Width - 1, right));
+
+            IntPtr dc = GetWindowDC(Handle);
+            if (dc == IntPtr.Zero) return;
+            try
+            {
+                using (Graphics g = Graphics.FromHdc(dc))
+                using (Brush dark = new SolidBrush(Theme.Card))
+                {
+                    // Native disabled combos can paint a light 1px inset around
+                    // the value rectangle. Clear only pixels OUTSIDE rcItem.
+                    int itemLeft = known ? info.Item.Left : 2;
+                    int itemTop = known ? info.Item.Top : 2;
+                    int itemRight = known ? info.Item.Right : left;
+                    int itemBottom = known ? info.Item.Bottom : Height - 2;
+                    itemLeft = Math.Max(1, Math.Min(Width - 2, itemLeft));
+                    itemTop = Math.Max(1, Math.Min(Height - 2, itemTop));
+                    itemRight = Math.Max(itemLeft, Math.Min(left, itemRight));
+                    itemBottom = Math.Max(itemTop, Math.Min(Height - 1, itemBottom));
+
+                    g.FillRectangle(dark, 1, 1, Width - 2, itemTop - 1);
+                    g.FillRectangle(dark, 1, itemBottom, Width - 2, Height - 1 - itemBottom);
+                    g.FillRectangle(dark, 1, itemTop, itemLeft - 1, itemBottom - itemTop);
+                    g.FillRectangle(dark, itemRight, itemTop,
+                        Math.Max(0, Width - 1 - itemRight), itemBottom - itemTop);
+
+                    // Blank the native arrow/its separator, including the far
+                    // right 1px NC seam that used to stay white.
+                    g.FillRectangle(dark, left, 1, Width - left - 1, Height - 2);
+                    g.FillRectangle(dark, Math.Max(1, left - 2), 2, 2, Height - 4);
+                    Color edge = !Enabled ? Theme.Border :
+                        Focused || DroppedDown ? Theme.Blue :
+                        hovered ? Theme.Muted : Theme.Border;
+                    using (Pen inner = new Pen(Theme.Card))
+                        g.DrawRectangle(inner, 1, 1, Width - 3, Height - 3);
+                    using (Pen border = new Pen(edge))
+                        g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+                    int cx = (left + right) / 2, cy = Height / 2;
+                    using (Pen arrow = new Pen(Enabled ? Theme.Text : Theme.Muted,
+                        Math.Max(1f, Theme.Scale)))
+                        g.DrawLines(arrow, new[] {
+                            new Point(cx - Theme.S(3), cy - Theme.S(1)),
+                            new Point(cx, cy + Theme.S(2)),
+                            new Point(cx + Theme.S(3), cy - Theme.S(1))
+                        });
+                }
+            }
+            finally { ReleaseDC(Handle, dc); }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            repairQueued = false;
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disabledBrush != IntPtr.Zero) { DeleteObject(disabledBrush); disabledBrush = IntPtr.Zero; }
+            base.Dispose(disposing);
         }
     }
+
 
     /// Tick box in the colours of the interface.
     public class ForgeCheck : CheckBox
@@ -165,6 +428,44 @@ namespace FFmpegForge
         protected override void UpdateEditText() { if (zero != null && Value == 0 && !ContainsFocus) { ChangingText = true; Text = "0 (" + zero + ")"; } else base.UpdateEditText(); }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); UpdateEditText(); } protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); UpdateEditText(); }
     }
+
+    // Same dark progress-paint policy as FGS. No animations or native white track.
+    public sealed class DarkProgressBar : ProgressBar
+    {
+        public DarkProgressBar()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = Theme.Card;
+            ForeColor = Theme.Blue;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Rectangle r = ClientRectangle;
+            if (r.Width < 2 || r.Height < 2) return;
+            using (Brush background = new SolidBrush(Theme.Card))
+                e.Graphics.FillRectangle(background, r);
+            Rectangle fill = Rectangle.Inflate(r, -1, -1);
+            double p = Math.Max(0, Math.Min(1, (Value - Minimum) /
+                (double)Math.Max(1, Maximum - Minimum)));
+            fill.Width = (int)Math.Round(fill.Width * p);
+            if (fill.Width > 0 && fill.Height > 0)
+                using (Brush brush = Theme.ProgressBrush(r))
+                    e.Graphics.FillRectangle(brush, fill);
+            using (Pen edge = new Pen(Theme.Border))
+                e.Graphics.DrawRectangle(edge, 0, 0, r.Width - 1, r.Height - 1);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            int msg = m.Msg;
+            base.WndProc(ref m);
+            // ProgressBar has no OnValueChanged virtual method in .NET 4.
+            // Invalidate only after native range / position messages.
+            if (msg == 0x0402 || msg == 0x0401 || msg == 0x0406)
+                Invalidate(); // PBM_SETPOS, PBM_SETRANGE, PBM_SETRANGE32
+        }
+    }
+
 
     /// Small button with an icon (and sometimes a text), flat.
     public class IconBtn : Control

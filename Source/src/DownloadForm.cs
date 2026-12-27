@@ -96,7 +96,7 @@ namespace FFmpegForge
             t.Controls.Add(lWarn, 0, r); t.SetColumnSpan(lWarn, 4); r++;
 
             var mid = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(18), 0, Theme.S(18), Theme.S(8)) };
-            bar = new ProgressBar { Dock = DockStyle.Top, Height = Theme.S(14), Maximum = 1000 };
+            bar = new DarkProgressBar { Dock = DockStyle.Top, Height = Theme.S(14), Maximum = 1000 };
             lStatus = new Label { Dock = DockStyle.Top, Height = Theme.S(26), ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft };
             tLog = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Card, ForeColor = Theme.Muted, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.5f) };
             mid.Controls.Add(tLog); mid.Controls.Add(lStatus); mid.Controls.Add(bar);

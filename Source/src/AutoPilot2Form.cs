@@ -43,7 +43,7 @@ namespace FFmpegForge
             AppIcon.Apply(this);
 
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(92), BackColor = Theme.Side, Padding = new Padding(Theme.S(16), Theme.S(10), Theme.S(16), Theme.S(12)) };
-            bar = new ProgressBar { Dock = DockStyle.Top, Height = Theme.S(8), Maximum = 1000 };
+            bar = new DarkProgressBar { Dock = DockStyle.Top, Height = Theme.S(8), Maximum = 1000 };
             lblStatus = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft, Text = "Analysing " + Path.GetFileName(job.Path) + "…", Padding = new Padding(Theme.S(10), 0, 0, 0) };
             bRun = new FlatBtn("Process the video") { Dock = DockStyle.Right, Width = Theme.S(200), Primary = true, Enabled = false };
             bStop = new FlatBtn("Stop") { Dock = DockStyle.Right, Width = Theme.S(100), Enabled = true };
