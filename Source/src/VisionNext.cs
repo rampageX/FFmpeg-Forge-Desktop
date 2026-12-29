@@ -19,6 +19,10 @@ namespace FFmpegForge
         public string Name { get { return VeFx.ModelName(Model); } }   // 3.0.1: VisionNext, RazorNext, OptiPulsar
         public bool Opti { get { return Model == "optipulsar"; } }
         public bool Resolve { get { return Model == "resolvenextlite"; } }   // 4.3: ResolveNext Lite (Visual Enhancer only)
+        public bool Mirnet { get { return MirnetEngine.Is(Model); } }        // 5.1: MIRNet-v2, included too
+        public bool Cq { get { return CqEnhancer.Is(Model); } }              // 5.1: LTX 2.5 CQ Enhancer (WanGP)
+        public bool Winky { get { return WinkyEngine.Is(Model) || Mirnet || Steppe; } }
+        public bool Steppe { get { return Model == "steppe"; } }             // 5.1: Steppe 2.1, included too          // 5.1: WinkyUpscaler 2, included in the program
         public int Imagination = -1;     // ResolveNext Lite: 0..8, -1 = default (pictures 4, videos 2)
         public int Scale = 2;        // 1 or 2
         public int Tile = 512;       // 256 or 512
@@ -119,8 +123,8 @@ namespace FFmpegForge
     {
         public static string Dir = "";
         public static readonly string[] DefaultDirs = { @"F:\Nouveau dossier", @"C:\Program Files\Visual Enhancer", @"C:\Visual Enhancer" };
-        public static readonly string[] Models = { "VisionNext", "RazorNext", "OptiPulsar", "ResolveNext Lite" };
-        public static readonly string[] ModelKeys = { "visionnext", "razornext", "optipulsar", "resolvenextlite" };
+        public static readonly string[] Models = { "VisionNext", "RazorNext", "OptiPulsar", "ResolveNext Lite", "WinkyUpscaler 2 Detailed", "WinkyUpscaler 2 Fast", "MIRNet-v2 (non-commercial)", "Steppe 2.1", "LTX 2.5 CQ Enhancer" };
+        public static readonly string[] ModelKeys = { "visionnext", "razornext", "optipulsar", "resolvenextlite", "winky", "winkyfast", "mirnet", "steppe", "cq" };
         public static readonly string[] MemBudgets = { "auto", "unlimited", "12", "8", "6" };
         public static readonly int[] Scales = { 1, 2 };
         public static readonly int[] Tiles = { 256, 512 };
@@ -245,13 +249,15 @@ namespace FFmpegForge
             bool opti = v.Opti;
             bool resolve = v.Resolve;                 // 4.3: ResolveNext Lite runs through Visual Enhancer only
             if (resolve) ResolveNextLite.Missing();    // finds VE_CLI.exe in the usual folders
-            bool builtin = v.Engine == 0 && !resolve;
+            bool winky = v.Winky, cq = v.Cq; bool builtin = (v.Engine == 0 && !resolve) || winky || cq;
             bool razor = v.Razor;
             string nm = v.Name;
-            string exe = builtin ? (razor ? RazorBuiltin.Python : opti ? OptiBuiltin.Python : VisionBuiltin.Python) : ExePath;
+            string exe = cq ? null : winky ? WinkyEngine.Exe : builtin ? (razor ? RazorBuiltin.Python : opti ? OptiBuiltin.Python : VisionBuiltin.Python) : ExePath;
+            if (winky) { string wm = v.Steppe ? SteppeEngine.Missing() : v.Mirnet ? MirnetEngine.Missing() : WinkyEngine.Missing(v.Model); if (wm != null) { error = nm + ": " + wm; return null; } }
+            if (cq) { string cm = CqEnhancer.Missing(); if (cm != null) { error = nm + ": " + cm; return null; } exe = LtxEngine.Python(LtxEngine.App); }
             if (builtin && opti && !OptiBuiltin.Ready) { error = "The OptiPulsar model is not installed: in the AI Upscale section (Model: OptiPulsar) click \"Install OptiPulsar model\" (no Visual Enhancer needed)."; return null; }
             if (builtin && razor && !RazorBuiltin.Ready) { error = "The RazorNext model is not installed: in the AI Upscale section (Model: RazorNext) click \"Install RazorNext model\" (no Visual Enhancer needed)."; return null; }
-            if (builtin && !razor && !opti && !VisionBuiltin.Ready) { error = "The VisionNext model is not installed: in the AI Upscale section (Model: VisionNext) click \"Install VisionNext model\" (no Visual Enhancer needed)."; return null; }
+            if (builtin && !winky && !cq && !razor && !opti && !VisionBuiltin.Ready) { error = "The VisionNext model is not installed: in the AI Upscale section (Model: VisionNext) click \"Install VisionNext model\" (no Visual Enhancer needed)."; return null; }
             if (!builtin && exe == null) { error = "Upscale " + nm + " with Visual Enhancer: choose the folder that contains VE_CLI.exe (AI Upscale → Visual Enhancer folder…)." + (string.IsNullOrEmpty(Dir) ? "" : " Current folder: " + Dir); return null; }
             if (!builtin && !razor && !opti && !resolve && !RuntimeInstalled) { error = "The VisionNext runtime of Visual Enhancer is missing (bin\\runtime\\visionnext): update Visual Enhancer."; return null; }
             if (job.Kind == MediaKind.Audio || fmt.Kind == MediaKind.Audio) { error = "Upscale " + nm + " needs a video or a picture."; return null; }
@@ -278,6 +284,11 @@ namespace FFmpegForge
                 scale = v.Scale == 1 || v.Scale == 2 || v.Scale == 4 ? v.Scale : 0;
                 if (scale == 0) { error = nm + " upscales ×1, ×2 or ×4: pick one of these factors."; return null; }
             }
+            else if (winky || cq)
+            {
+                scale = v.Scale >= 1 && v.Scale <= 4 ? v.Scale : 0;
+                if (scale == 0) { error = nm + " upscales ×1, ×2, ×3 or ×4: pick one of these factors."; return null; }
+            }
             else if (opti)
             {
                 // OptiPulsar (NERVE, built-in or Visual Enhancer): ×1, ×2, ×4, ×8 (native ×2 and ×4)
@@ -302,7 +313,7 @@ namespace FFmpegForge
             { error = "The " + nm + " output (" + (w * scale) + "×" + (h * scale) + ") is too large for " + vkey + " (max " + (vkey.Contains("264") ? "4096" : "8192") + " px): choose H.265 / libx264 / libx265 or a smaller upscale factor."; return null; }
             if (w * scale > 16384 || h * scale > 16384) { error = "The " + nm + " output would be larger than 16384 pixels: use a smaller upscale factor."; return null; }
 
-            var p = new Plan { Exe = exe, Builtin = builtin, Name = nm.Replace(" ", ""), WorkDir = builtin ? (razor ? RazorBuiltin.AppDir : opti ? OptiBuiltin.Root : VisionBuiltin.AppDir) : Path.GetDirectoryName(exe), Output = outPath, InW = w, InH = h, OutW = w * scale, OutH = h * scale, Video = !image };
+            var p = new Plan { Exe = exe, Builtin = builtin, Name = nm.Replace(" ", ""), WorkDir = winky ? WinkyEngine.Dir : cq ? LtxEngine.App : builtin ? (razor ? RazorBuiltin.AppDir : opti ? OptiBuiltin.Root : VisionBuiltin.AppDir) : Path.GetDirectoryName(exe), Output = outPath, InW = w, InH = h, OutW = w * scale, OutH = h * scale, Video = !image };
             p.TempDir = Path.Combine(Path.GetTempPath(), "FFmpegForge-" + nm.Replace(" ", "") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             p.Name = nm;
 
@@ -324,6 +335,7 @@ namespace FFmpegForge
             if (dn != null) pre.Add(dn);
             string userV = s.UserVideoChain();
             if (userV.Length > 0) pre.Add(userV);
+            if (v.Mirnet && scale > 1) pre.Add(MirnetEngine.Enlarge(w * scale, h * scale));      // MIRNet-v2 restores an enlarged picture
             pre.Add("format=rgb24");
             string streamDec = null;
             if (image)
@@ -346,7 +358,9 @@ namespace FFmpegForge
             string veModel = resolve ? "--engine resolvenextlite --model resolvenextlite --scale " + scale + " --imagination " + (v.Imagination >= 0 && v.Imagination <= 8 ? v.Imagination : (image ? 4 : 2)).ToString(CultureInfo.InvariantCulture) + " --format png"
                                    : opti ? VeFx.UpscaleArgs(v.Model, scale, null) : razor ? "--engine razornext --scale " + scale + " --memory-budget " + mem + " --format png"
                                    : "--engine visionnext --model " + (string.IsNullOrEmpty(v.Model) ? "visionnext" : v.Model) + " --scale " + scale + " --tile " + tile + " --format png";
-            if (builtin && opti)
+            if (cq) p.VeArgs = "";      // filled by MakeDriver below
+            else if (winky) p.VeArgs = v.Steppe ? SteppeEngine.Args(w, h, scale, v.UseGpu) : v.Mirnet ? MirnetEngine.Args(scale, p.OutW, p.OutH, v.UseGpu) : WinkyEngine.Args(v.Model, w, h, scale, v.UseGpu);      // streamed by MakeDriver below
+            else if (builtin && opti)
             {
                 p.VeArgs = "-u forge_optipulsar.py -w " + w + " -h " + h + " -u " + scale;    // streamed by MakeDriver below
             }
@@ -431,6 +445,18 @@ namespace FFmpegForge
         /// no picture files and a single encode, with the same per-frame result as the official inference script.
         static void MakeDriver(Plan p, string dec, string enc, VisionSettings v, int scale, int tile, double seconds)
         {
+            if (v.Cq)
+            {
+                bool pic = seconds <= 0 && !p.Video && enc.Contains("-frames:v 1 -update 1");
+                p.Driver = new Rtx.DriverPlan { W = p.InW, H = p.InH, OW = p.OutW, OH = p.OutH, Expected = seconds, DecArgs = dec, EncArgs = enc };
+                CqEnhancer.Fill(p.Driver, CqEnhancer.Lora(pic), p.InW, p.InH, p.OutW, p.OutH, pic, null, null);
+                return;
+            }
+            if (v.Winky)
+            {
+                p.Driver = new Rtx.DriverPlan { W = p.InW, H = p.InH, OW = p.OutW, OH = p.OutH, Expected = seconds, Helper = WinkyEngine.Exe, HelperName = "ForgeWinky", DecArgs = dec, EncArgs = enc, HelperArgs = p.VeArgs };
+                return;
+            }
             if (v.Opti)
             {
                 // OptiPulsar (NERVE): decoder -> forge_optipulsar.py -> final encoder

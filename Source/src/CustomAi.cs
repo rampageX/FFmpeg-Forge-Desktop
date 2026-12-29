@@ -46,6 +46,7 @@ namespace FFmpegForge
             {
                 foreach (var f in Directory.GetFiles(LibraryDir))
                     if (Extensions.Contains(Path.GetExtension(f).ToLowerInvariant())) l.Add(Path.GetFileName(f));
+                string od = Path.Combine(LibraryDir, "OpenModelDB"); if (Directory.Exists(od)) foreach (var f in Directory.GetFiles(od)) if (Extensions.Contains(Path.GetExtension(f).ToLowerInvariant())) l.Add(Path.Combine("OpenModelDB", Path.GetFileName(f)));      // 2027.0
             }
             catch { }
             l.Sort(StringComparer.OrdinalIgnoreCase);

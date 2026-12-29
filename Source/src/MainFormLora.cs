@@ -217,6 +217,7 @@ namespace FFmpegForge
 
         void UpdateLoraRows()
         {
+            if (Later(UpdateLoraRows)) return;
             if (secLora == null || lblLoraInfo == null) return;
             bool on = chkLora.Checked;
             foreach (var c in loraRows) if (c != null) c.Visible = on;

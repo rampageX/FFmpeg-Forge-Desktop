@@ -27,9 +27,12 @@ if not exist uv\uv.exe (
   call :getuv || goto :fail
 )
 echo [2/6] Python 3.12 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 :: environments moved aside by an earlier run (see :freevenv)
 for /d %%D in (venv-old-*) do rmdir /s /q "%%D" >nul 2>&1
 if not exist venv\Scripts\python.exe goto :ffskip1mk
@@ -41,8 +44,10 @@ if exist venv goto :venvbusy
 :ffskip1mk
 uv\uv.exe venv --python 3.12 --seed venv || goto :fail
 :ffskip1
-echo [3/6] PyTorch 2.10 with CUDA 12.8 (large download)...
-uv\uv.exe pip install --python venv\Scripts\python.exe "torch==2.10.*" --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+echo [3/6] PyTorch 2.10 with CUDA 12.8 (downloaded once for all the AI engines)...
+venv\Scripts\python.exe -c "import torch,sys; sys.exit(0 if torch.version.cuda and torch.__version__.startswith('2.10.') else 1)" >nul 2>&1 && goto :fftorch1
+uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+:fftorch1
 uv\uv.exe pip install --python venv\Scripts\python.exe "diffusers==0.37.1" "accelerate>=1.0,<2" "einops>=0.8" "av>=17,<19" "safetensors>=0.6" numpy pillow huggingface_hub || goto :fail
 echo [4/6] Triton for Windows (optional: faster attention kernels)...
 uv\uv.exe pip install --python venv\Scripts\python.exe "triton-windows>=3.6,<3.7" || echo     Triton not installed: RazorNext uses exact PyTorch attention instead (slower, same result).

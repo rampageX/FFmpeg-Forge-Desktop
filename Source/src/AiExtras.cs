@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -227,7 +228,7 @@ namespace FFmpegForge
         {
             using (var p = new Process { StartInfo = psi })
             {
-                DataReceivedEventHandler h = (o, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log(e.Data.Trim()); };
+                DataReceivedEventHandler h = (o, e) => { if (!string.IsNullOrWhiteSpace(e.Data) && !RunStatus.Feed(e.Data)) log(e.Data.Trim()); };
                 p.OutputDataReceived += h; p.ErrorDataReceived += h;
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 while (!p.WaitForExit(500)) if (cancel()) { try { p.Kill(); } catch { } return -3; }
@@ -271,6 +272,7 @@ namespace FFmpegForge
                 if (mode >= 3)
                 {
                     var map = files.ToDictionary(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant(), f => f);
+                    if (mode == 4 && map.ContainsKey("other")) SplitOther(map, outRoot, log, cancel);      // 2027.0: synth and strings on their own
                     result = DemucsRemix.Mix(map, src, mode == 4 ? DemucsRemix.Bed716 : DemucsRemix.Bed71, remixFormat, log, cancel, out error);
                     if (result == null) return null;
                     if (!keepStems) return result;
@@ -283,6 +285,20 @@ namespace FFmpegForge
                 return result != null ? result + "  (stems: " + dest + ")" : dest;
             }
             finally { try { File.Delete(wav); } catch { } try { Directory.Delete(outRoot, true); } catch { } }
+        }
+
+        /// 2027.0: Demucs has no synth and no strings: they are taken out of its "other" stem with the 53-stem model of the Stem Studio
+        /// (downloaded at the first use). When that is not possible they stay in the other instruments and the remix goes on.
+        static void SplitOther(Dictionary<string, string> map, string dir, Action<string> log, Func<bool> cancel)
+        {
+            string err; double last = -1; var m = StemModels.Find("mega"); if (!StemModels.Have(m)) log("Synth and strings: the 53-stem model is downloaded first, once (" + MainForm.FmtSize(m.Size) + ").");
+            string model = StemModels.Ensure(m, (t, p) => { if (p - last >= 0.1 || p >= 1) { last = p; log(t + "  " + (int)(p * 100) + " %"); } }, cancel, out err); if (model == null) { if (!cancel()) log("Synth and strings stay with the other instruments: " + err); return; }
+            string raw = Path.Combine(dir, "other.f32"), o = Path.Combine(dir, "split"), job = Path.Combine(dir, "split.json"), script = Path.Combine(AiDenoise.Root, "forge_stems.py"); log("Taking the synth and the strings out of the other instruments…");
+            if (Runner.Run("-hide_banner -nostdin -y -loglevel error -i " + Q(map["other"]) + " -ac 2 -ar 44100 -f f32le " + Q(raw), 1, p => { }, l => { }, cancel, out err) != 0) { log("Synth and strings stay with the other instruments. " + err); return; }
+            File.WriteAllText(script, Res("forge_stems.py").Replace("\r\n", "\n"), new UTF8Encoding(false)); File.WriteAllText(job, "{\"steps\":[{\"model\":\"" + model.Replace("\\", "\\\\") + "\",\"kind\":\"mega\",\"heads\":[" + StemModels.HeadOf("synth") + "," + StemModels.HeadOf("strings") + "]}],\"margin\":2.0}", new UTF8Encoding(false));
+            int code = RunLogged(Py("-u " + Q(script) + " -song " + Q(raw) + " -out " + Q(o) + " -job " + Q(job) + " -wait 0", AiDenoise.Root), l => { if (!l.StartsWith("OK ") && !l.StartsWith("SPEED ") && !l.StartsWith("READY ")) log("  " + l); }, cancel); if (code != 0) { if (code != -3) log("Synth and strings stay with the other instruments."); return; }
+            var w = new[] { "synth", "strings", "other" }; var f = new[] { "0", "1", "rest" }; var got = new string[3]; for (int i = 0; i < 3; i++) { got[i] = Path.Combine(dir, "split " + w[i] + ".wav"); if (Runner.Run("-hide_banner -nostdin -y -loglevel error -f f32le -ar 44100 -ac 2 -i " + Q(Path.Combine(o, f[i] + ".f32")) + " -c:a pcm_f32le " + Q(got[i]), 1, p => { }, l => { }, cancel, out err) != 0) return; }
+            for (int i = 0; i < 3; i++) map[w[i]] = got[i];
         }
 
         public static string Separate(string src, bool four, Action<string> log, Func<bool> cancel, out string error) { return Separate(src, four ? 1 : 0, 0, false, log, cancel, out error); }

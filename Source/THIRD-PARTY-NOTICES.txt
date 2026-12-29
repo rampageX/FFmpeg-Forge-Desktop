@@ -1,4 +1,4 @@
-FFmpeg Forge 4.3 - Universal video, audio and image converter
+FFmpeg Forge 5.1 - Universal video, audio and image converter
 Copyright © 2026 FFmpeg Forge contributors. Free software under the GNU General Public License v3 (LICENSE-GPL-3.0.txt). The complete source code is in the Source folder.
 This program comes with ABSOLUTELY NO WARRANTY.
 
@@ -29,12 +29,27 @@ Third-party components included:
       Kai Zhang et al., github.com/cszn/SCUNet. Source\aidenoise\LICENSE-SCUNet.txt
   - YuNet face detector (model embedded in FFmpegForge.exe, 5.0)  [MIT]
       Shiqi Yu, github.com/ShiqiYu/libfacedetection, OpenCV Zoo. Source\aidenoise\LICENSE-YuNet.txt
+  - WinkyUpscaler 2, Detailed and Fast models (5.1)  [Apache-2.0]
+      Copyright 2026 Luca Castelli (zyromay / Winky, getwinky.me), github.com/zyromay/WinkyUpscaler-2. Unmodified ONNX files.
+      winky\LICENSE-WinkyUpscaler2.txt, winky\NOTICE-WinkyUpscaler2.txt
+  - Steppe 2.1, Recursive 100M upscaler and AyVAE-2D (5.1)  [MIT]
+      Copyright (c) 2026 TensorForger, github.com/TensorForger/ComfyUI-Steppe; AyVAE adapted from KVAE-2D-3.0, Copyright
+      (c) Kandinsky Lab, MIT. steppe\LICENSE-Steppe.txt, steppe\NOTICE-Steppe.txt, steppe\LICENSE-KVAE.txt
+  - MIRNet-v2 models, converted to ONNX (5.1): NON-COMMERCIAL USE ONLY  [Academic Public License]
+      Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, Ling Shao,
+      github.com/swz30/MIRNetv2. mirnet\LICENSE-MIRNetv2.md, mirnet\README-mirnet.txt
+  - ONNX Runtime 1.24.3 (runs WinkyUpscaler 2, 5.1)  [MIT]
+      Microsoft Corporation. winky\LICENSE-ONNXRuntime.txt, winky\ThirdPartyNotices-ONNXRuntime.txt
+  - DirectML 1.15 and Visual C++ 2015-2022 runtime (used by ONNX Runtime)  [Microsoft redistributables]
+      Microsoft Corporation, unmodified files. winky\README-winky.txt
   - NVIDIA OptiX SDK headers (ForgeOptiX.exe)  [NVIDIA SDK licence]
       NVIDIA Corporation. LICENSE-OptiX.txt
 
 Downloaded only when you install an optional engine, under their own licences:
   - uv, Python, PyTorch, NumPy and other Python packages  [their own licences (MIT, Apache-2.0, BSD, PSF)]
   - SCUNet model, NERVE (OptiPulsar), VOSR (VisionNext), RelayVSR (RazorNext)  [Apache-2.0 / their own licences]
+  - LTX 2.5 CQ Enhancer (5.1): CQ Video and Image Enhancer LoRAs by CQdesign, huggingface.co/CQdesign  [no licence stated:
+    personal use]; base model LTX 2.5 by Lightricks  [LTX-2 Community License]
   - SeedVR2, WanGP / LTX 2.5, Kandinsky 6.0 VSR, spandrel, VapourSynth / vsjetpack  [their own licences]
   - SeedVR2 1.4B (lvladikov/SeedVR2-1.4B, distillation of ByteDance-Seed SeedVR2 7B), downloaded from Hugging Face
     on first use by the Explorer menu  [Apache-2.0; the terms of SeedVR2 7B also apply]
@@ -83,3 +98,13 @@ Optional AI engines added in 4.1 (not included; installed on request from the AI
   distributed: your own installation is used. VapourSynth - LGPL-2.1 (installed with QTGMC).
   yt-dlp (yt-dlp contributors, github.com/yt-dlp/yt-dlp) - Unlicense, and Deno (the Deno authors, github.com/denoland/deno)
   - MIT: not distributed; downloaded from their official GitHub releases by install_tools.bat ytdlp (Download a video).
+  2027.0 OpenModelDB: the catalogue (openmodeldb.json: names, authors, licences, addresses, SHA-256) comes from
+  github.com/OpenModelDB/open-model-database - GPL-3.0. The models are not distributed: each one is downloaded from the address its
+  author gave, when you choose it, under its own licence (shown in the program and on openmodeldb.info). spandrel and
+  spandrel_extra_arches (chaiNNer) - MIT, with the licences of the architectures they contain. forge_omdb_arch.py holds TSCUNet and
+  SCUNet blocks (aaf6aa, after Kai Zhang et al.) - Apache-2.0; SOF-VSR for traiNNer (victorca25, after Longguang Wang et al.) -
+  Apache-2.0; HMA (korouuuuu) - MIT.
+  2027.0 Stem Studio, not distributed - downloaded on first use: mvsep_mega_model_bs_roformer_53_stems_v1 (ZFTurbo / MVSep) - MIT;
+  model_bs_roformer_ep_368_sdr_12.9628 (viperx / playdasegunda) and bs_roformer_male_female_by_aufr33_sdr_7.2889 (aufr33) - no
+  licence stated. BS-RoFormer: Wei-Tsung Lu et al. (ByteDance); layer names after lucidrains/BS-RoFormer - MIT and
+  ZFTurbo/Music-Source-Separation-Training - MIT.

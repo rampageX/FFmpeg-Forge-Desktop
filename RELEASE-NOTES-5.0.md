@@ -14,6 +14,7 @@ One interface, graphite and orange. It replaces the ones of 4.x, and there is no
 - **OUTPUT:** destination, timecode and metadata, trim, extra FFmpeg arguments.
 - **RENDER:** the whole queue with progress and sizes, and the activity log.
 - The render queue has a tick per file; **START RENDER** converts the ticked ones. Workflow presets fill in all the settings, and you can save your own.
+- The start is much faster: one layout instead of hundreds, and nothing waits for the graphics card or the AI engines any more.
 - Panels can be resized, and their size is kept. On a small screen the side panels get narrower and the scopes move to the QC page.
 - `Ctrl+1` to `Ctrl+5` change the page, `Ctrl+F` searches the settings, space plays, `I` and `O` set In and Out, `F11` is full screen.
 - The former Tools menu is in the gear, under **All tools**.
@@ -30,6 +31,15 @@ The right-click menu of Windows Explorer is redone. It replaces the cascades of 
 - WebM no longer needs a graphics card with an AV1 or VP9 encoder. Opus no longer fails on mono sound.
 - The Uninstall entry is gone: untick **Explorer right-click menu** on the OUTPUT page.
 - Turn it on with the same box on the OUTPUT page. If it was already on, open FFmpeg Forge once and the menu is rewritten. On Windows 11 it is under **Show more options**.
+
+## AI Models
+
+- PyTorch is downloaded once and stored once. The AI engines now share their downloads (folder `AI-Shared`), and each engine uses the same files through NTFS hard links. Before, every engine downloaded PyTorch again and kept two copies of it.
+- What earlier versions already downloaded is used again. **AI Models > Disk space…** stores the identical files of the engines already installed once, and can delete the downloads.
+- Two engines need another PyTorch and download their own once: LTX 2.5 / WanGP (Python 3.11, CUDA 13) and AudioSR (Python 3.10, PyTorch 2.5).
+- On a drive that is not NTFS (exFAT USB stick), PyTorch is still downloaded once, but each engine keeps its own copy.
+- The list stays where you clicked when an installation starts or ends.
+- Installing Demucs, yt-dlp, OpenColorIO or the AI deblur from the scripts no longer goes on with other models that were not asked for.
 
 ## Forge Studio
 
@@ -96,7 +106,9 @@ Compares the installed models on your own video: speed, fidelity, sharpness, sta
 
 ## Forge Render Manager
 
-- All renders in one list: progress, time left, pause, stop, order, priority, log.
+- All renders in one list: progress, time left, order, priority, log.
+- Each line has its own buttons: pause, cancel, remove. A render in progress can be cancelled (it stays in the list and can be started again) or removed at once. The unfinished file is deleted and the queue goes on. Several lines can be selected; right-click and Delete work too.
+- The Render Queue of the main window does the same: right-click a file, **Cancel this conversion** or **Remove from list**.
 - Several renders at the same time, one per graphics card when there are several.
 - Night schedule. GPU load, video memory and temperature.
 - After a crash or a restart, the interrupted renders are offered again. The finished stages are not done twice.

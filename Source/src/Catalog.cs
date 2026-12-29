@@ -57,6 +57,15 @@ namespace FFmpegForge
             }
         }
 
+        /// Answer of FFmpeg to -encoders, -filters or -version, kept until ffmpeg.exe changes (each call loads a 230 MB program).
+        public static string RunKept(string name, Func<string> run)
+        {
+            string f = Path.Combine(AppPaths.DataDir, "ffmpeg-" + name + ".cache"), key = CacheKey();
+            try { if (!key.EndsWith("?") && File.Exists(f)) { string t = File.ReadAllText(f, Encoding.UTF8); int i = t.IndexOf('\n'); if (i > 0 && t.Substring(0, i) == key && t.Length > i + 40) return t.Substring(i + 1); } } catch { }
+            string o = run(); try { if (o != null && o.Length > 200) { Directory.CreateDirectory(AppPaths.DataDir); File.WriteAllText(f, key + "\n" + o, new UTF8Encoding(false)); } } catch { }
+            return o;
+        }
+
         static string CachePath
         {
             get { return Path.Combine(AppPaths.DataDir, "formats.cache"); }
@@ -74,7 +83,7 @@ namespace FFmpegForge
             {
                 // ---------- encoders (one fast call) ----------
                 var enc = new List<EncoderInfo>();
-                foreach (var raw in Run("-hide_banner -encoders").Split('\n'))
+                foreach (var raw in RunKept("encoders", () => Run("-hide_banner -encoders")).Split('\n'))
                 {
                     var m = EncLine.Match(raw.TrimEnd('\r'));
                     if (!m.Success || m.Groups[7].Value == "=") continue;

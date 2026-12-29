@@ -127,7 +127,7 @@ namespace FFmpegForge
         {
             int w = 640, h = Math.Max(64, (int)Math.Round(640.0 * srcH / Math.Max(1, srcW) / 32) * 32); if (h > 960) { h = 640; w = Math.Max(64, (int)Math.Round(640.0 * srcW / srcH / 32) * 32); }
             var b = new byte[w * h * 3];
-            using (var p = FrameLab.Start("-hide_banner -nostdin -loglevel error -ss " + Fx.F(Math.Max(0, at)) + " -i " + Fx.Q(path) + " -map 0:v:0 -frames:v 1 -an -sn -vf \"" + (string.IsNullOrEmpty(preVf) ? "" : preVf + ",") + "scale=" + w + ":" + h + ",format=bgr24\" -f rawvideo -", false))
+            using (var p = FrameLab.Start("-hide_banner -nostdin -loglevel error " + Fx.At(Math.Max(0, at)) + "-i " + Fx.Q(path) + " -map 0:v:0 -frames:v 1 -an -sn -vf \"" + (string.IsNullOrEmpty(preVf) ? "" : preVf + ",") + "scale=" + w + ":" + h + ",format=bgr24\" -f rawvideo -", false))
             {
                 p.ErrorDataReceived += (s, e) => { }; p.BeginErrorReadLine(); int got = 0; while (got < b.Length) { int n = p.StandardOutput.BaseStream.Read(b, got, b.Length - got); if (n <= 0) break; got += n; }
                 if (got < b.Length) return null;

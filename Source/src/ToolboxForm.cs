@@ -329,7 +329,7 @@ namespace FFmpegForge
         static string Preview(string f, double t, string vf)
         {
             string png = Fx.Temp("toolbox", ".png");
-            Fx.Capture("-y -loglevel error -ss " + Fx.F(t) + " -i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 " + (string.IsNullOrEmpty(vf) ? "" : "-vf \"" + vf + "\" ") + Fx.Q(png), 60000);
+            Fx.Capture("-y -loglevel error " + Fx.At(t) + "-i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 " + (string.IsNullOrEmpty(vf) ? "" : "-vf \"" + vf + "\" ") + Fx.Q(png), 60000);
             return File.Exists(png) ? png : null;
         }
 
@@ -370,7 +370,7 @@ namespace FFmpegForge
                     if (c.B("sheet") && starts.Count > 1)
                     {
                         string dir = Fx.TempDir(Path.Combine("toolbox", "sc" + Guid.NewGuid().ToString("N").Substring(0, 6)));
-                        for (int i = 0; i < Math.Min(starts.Count, 100); i++) Fx.Capture("-y -loglevel error -ss " + Fx.F(starts[i] + 0.05) + " -i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 -vf \"scale=320:-2,drawtext=" + Toolkit.FontArg() + "text='" + (i + 1) + "  " + Fx.Esc(Fx.Time(starts[i], false)) + "':x=6:y=6:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.6\" " + Fx.Q(Path.Combine(dir, i.ToString("0000") + ".png")), 30000);
+                        for (int i = 0; i < Math.Min(starts.Count, 100); i++) Fx.Capture("-y -loglevel error " + Fx.At(starts[i] + 0.05) + "-i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 -vf \"scale=320:-2,drawtext=" + Toolkit.FontArg() + "text='" + (i + 1) + "  " + Fx.Esc(Fx.Time(starts[i], false)) + "':x=6:y=6:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.6\" " + Fx.Q(Path.Combine(dir, i.ToString("0000") + ".png")), 30000);
                         int cols = 6, rows = (Math.Min(starts.Count, 100) + cols - 1) / cols;
                         string png = Fx.OutPath(f, "scenes", ".jpg"), err;
                         Fx.Run("-framerate 1 -i " + Fx.Q(Path.Combine(dir, "%04d.png")) + " -vf tile=" + cols + "x" + rows + ":margin=4:padding=4 -frames:v 1 -q:v 3 -update 1 " + Fx.Q(png), 0, null, null, null, out err);
@@ -684,7 +684,7 @@ namespace FFmpegForge
                     c.Log("Offset: " + off.ToString("+0.000;-0.000", Fx.IC) + " s  (confidence " + conf.ToString("0.0") + (conf < 4 ? " — low: check the result" : "") + ")");
                     var j = Fx.Info(v);
                     string o = Fx.OutPath(v, "synced", ".mkv"), err;
-                    string inA = off >= 0 ? "-itsoffset " + Fx.F(off) + " -i " + Fx.Q(a) : "-ss " + Fx.F(-off) + " -i " + Fx.Q(a);
+                    string inA = off >= 0 ? "-itsoffset " + Fx.F(off) + " -i " + Fx.Q(a) : "" + Fx.At(-off) + "-i " + Fx.Q(a);
                     string maps = c.I("mode") == 0 ? "-map 0:v -map 1:a:0" : "-map 0:v -map 1:a:0 -map 0:a";
                     int code = c.Ff("-i " + Fx.Q(v) + " " + inA + " " + maps + " -c:v copy -c:a flac -metadata:s:a:0 title=\"Synced recording\" -shortest " + Fx.Q(o), j.Duration, out err);
                     if (code != 0) { c.Log("failed: " + err); return null; }
@@ -713,7 +713,7 @@ namespace FFmpegForge
                             // every copy starts at the moment the latest camera started
                             double cut = (offs.Max() - offs[i]); string err;
                             string o = Path.Combine(dir, Path.GetFileNameWithoutExtension(c.Files[i]) + " (synced)" + Path.GetExtension(c.Files[i]));
-                            c.Ff("-ss " + Fx.F(Math.Max(0, cut)) + " -i " + Fx.Q(c.Files[i]) + " -map 0 -c copy -avoid_negative_ts make_zero " + Fx.Q(o), 0, out err);
+                            c.Ff("" + Fx.At(Math.Max(0, cut)) + "-i " + Fx.Q(c.Files[i]) + " -map 0 -c copy -avoid_negative_ts make_zero " + Fx.Q(o), 0, out err);
                         }
                     if (c.B("mosaic"))
                     {

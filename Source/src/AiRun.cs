@@ -16,10 +16,10 @@ namespace FFmpegForge
             public string Key, Name, Family; public int Scale = 4;      // Family: ff (FFmpeg / GPU filters), ai (AiUpscale), seed (SeedVR2)
             public double GbPerMpx = 3, MinGb = 2, Fps1080 = 5;         // memory per million input pixels, smallest card, typical speed (frames of 1920 x 1080 written per second, RTX 4070 class)
             public double Faithful = 0.8, Faces = 0.5, Texture = 0.5, Compressed = 0.5, Anime = 0.3, Temporal = 0.5;      // 0..1, how well suited
-            public bool Diffusion; public string Note = "";
+            public bool Diffusion, Manual /* never chosen automatically (non-commercial licence) */; public string Note = "";
             public override string ToString() { return Name; }
         }
-        public static readonly M[] All =
+        static readonly M[] Base =
         {
             new M { Key = "lanczos", Name = "Lanczos (processor)", Family = "ff", Scale = 0, GbPerMpx = 0, MinGb = 0, Fps1080 = 90, Faithful = 1, Faces = 0.3, Texture = 0.2, Compressed = 0.1, Anime = 0.3, Temporal = 1, Note = "no invention, soft" },
             new M { Key = "fhq", Name = "Forge HQ GPU", Family = "ff", Scale = 0, GbPerMpx = 0.2, MinGb = 1, Fps1080 = 120, Faithful = 0.97, Faces = 0.45, Texture = 0.4, Compressed = 0.15, Anime = 0.45, Temporal = 1, Note = "CUDA / FSR 1 + sharpening" },
@@ -27,6 +27,10 @@ namespace FFmpegForge
             new M { Key = "esrgen", Name = "Real-ESRGAN General v3", Family = "ai", GbPerMpx = 1.2, MinGb = 2, Fps1080 = 24, Faithful = 0.75, Faces = 0.45, Texture = 0.45, Compressed = 0.8, Anime = 0.6, Temporal = 0.65 },
             new M { Key = "spanuni", Name = "NomosUni SPAN x2", Family = "ai", Scale = 2, GbPerMpx = 1, MinGb = 2, Fps1080 = 40, Faithful = 0.85, Faces = 0.5, Texture = 0.55, Compressed = 0.4, Anime = 0.5, Temporal = 0.75 },
             new M { Key = "plksr", Name = "Nomos2 RealPLKSR", Family = "ai", GbPerMpx = 4, MinGb = 4, Fps1080 = 6, Faithful = 0.8, Faces = 0.65, Texture = 0.75, Compressed = 0.7, Anime = 0.5, Temporal = 0.7 },
+            new M { Key = "winkyfast", Name = "WinkyUpscaler 2 Fast", Family = "ai", GbPerMpx = 2, MinGb = 2, Fps1080 = 14, Faithful = 0.8, Faces = 0.5, Texture = 0.55, Compressed = 0.55, Anime = 0.5, Temporal = 0.65, Note = "included, any DirectX 12 card" },
+            new M { Key = "winky", Name = "WinkyUpscaler 2 Detailed", Family = "ai", GbPerMpx = 5, MinGb = 4, Fps1080 = 3, Faithful = 0.82, Faces = 0.65, Texture = 0.75, Compressed = 0.6, Anime = 0.5, Temporal = 0.65, Note = "included, any DirectX 12 card" },
+            new M { Key = "steppe", Name = "Steppe 2.1", Family = "ai", GbPerMpx = 4, MinGb = 4, Fps1080 = 1.5, Faithful = 0.65, Faces = 0.65, Texture = 0.85, Compressed = 0.5, Anime = 0.4, Temporal = 0.5, Diffusion = true, Note = "included, generative" },
+            new M { Key = "mirnet", Name = "MIRNet-v2", Family = "ai", Scale = 1, GbPerMpx = 6, MinGb = 4, Fps1080 = 2, Faithful = 0.85, Faces = 0.55, Texture = 0.4, Compressed = 0.6, Anime = 0.4, Temporal = 0.65, Manual = true, Note = "included, non-commercial use only" },
             new M { Key = "heart", Name = "HEART x4", Family = "ai", GbPerMpx = 9, MinGb = 6, Fps1080 = 1.5, Faithful = 0.85, Faces = 0.75, Texture = 0.85, Compressed = 0.65, Anime = 0.5, Temporal = 0.7 },
             new M { Key = "flashvsr", Name = "FlashVSR v1.1", Family = "ai", GbPerMpx = 16, MinGb = 8, Fps1080 = 7, Faithful = 0.65, Faces = 0.75, Texture = 0.8, Compressed = 0.95, Anime = 0.5, Temporal = 0.95, Diffusion = true },
             new M { Key = "sv2m0", Name = "SeedVR2 3B (GGUF Q4)", Family = "seed", GbPerMpx = 6, MinGb = 8, Fps1080 = 3, Faithful = 0.65, Faces = 0.85, Texture = 0.85, Compressed = 0.9, Anime = 0.5, Temporal = 0.85, Diffusion = true },
@@ -36,7 +40,10 @@ namespace FFmpegForge
             new M { Key = "vosr", Name = "VOSR 2.0 x2", Family = "ai", Scale = 2, GbPerMpx = 14, MinGb = 8, Fps1080 = 0.8, Faithful = 0.65, Faces = 0.75, Texture = 0.85, Compressed = 0.8, Anime = 0.4, Temporal = 0.55, Diffusion = true },
             new M { Key = "kdsr2", Name = "Kandinsky ImageSR 2.0 x2", Family = "ai", Scale = 2, GbPerMpx = 16, MinGb = 10, Fps1080 = 0.5, Faithful = 0.6, Faces = 0.85, Texture = 0.95, Compressed = 0.8, Anime = 0.4, Temporal = 0.4, Diffusion = true },
         };
-        public static M Find(string k) { return All.FirstOrDefault(m => m.Key == k); }
+        /// 2027.0: the downloaded models of OpenModelDB are offered too, never chosen automatically.
+        public static M[] All { get { var l = Base.ToList(); try { foreach (var m in OpenModelDb.InstalledModels()) l.Add(Of(m)); } catch { } return l.ToArray(); } }
+        static M Of(OpenModelDb.M m) { bool light = m.Arch == "SPAN" || m.Arch == "Compact" || m.Arch == "SwiftSRGAN"; bool cnn = m.Arch.Contains("ESRGAN") || m.Arch.Contains("PLKSR") || m.Arch == "MoSR"; return new M { Key = m.Key, Name = m.Name + " (OpenModelDB)", Family = "ai", Scale = m.Scale, GbPerMpx = light ? 1.2 : cnn ? 4 : 9, MinGb = light ? 2 : 4, Fps1080 = light ? 24 : cnn ? 4 : 1, Manual = true, Note = m.License == "" ? "no licence stated" : m.License }; }
+        public static M Find(string k) { var om = OpenModelDb.Get(k); return om != null ? Of(om) : Base.FirstOrDefault(m => m.Key == k); }
 
         static readonly Dictionary<string, string> miss = new Dictionary<string, string>(); static DateTime missTime;
         /// null when the model can run here, else what is missing.
@@ -90,7 +97,7 @@ namespace FFmpegForge
             }
             var am = AiUpscale.Find(key); string mp = AiUpscale.EnsureModel(am, (s, p) => { }, cancel, out err); if (mp == null) return 2;
             int iw, ih; AiUpscale.InputSize(am, job, 1, outW, outH, out iw, out ih); var pl = AiUpscale.Plan(am, mp, job, iw, ih, false, "-hide_banner -nostdin -y -loglevel warning -progress pipe:1 -nostats ",
-                "-i " + Fx.Q(job.Path) + " -map 0:v:0 " + snd + "-sn -vf \"scale=" + outW + ":" + outH + ":flags=lanczos+accurate_rnd+full_chroma_int:out_color_matrix=" + col + ":out_range=tv,setsar=1,format=yuv420p10le" + post + "\" -color_primaries " + col + " -color_trc " + col + " -colorspace " + col + " " + enc + " " + Fx.Q(outPath));
+                "-i " + Fx.Q(job.Path) + " -map 0:v:0 " + snd + "-sn -vf \"scale=" + outW + ":" + outH + ":flags=lanczos+accurate_rnd+full_chroma_int:out_color_matrix=" + col + ":out_range=tv,setsar=1,format=yuv420p10le" + post + "\" -color_primaries " + col + " -color_trc " + col + " -colorspace " + col + " " + enc + " " + Fx.Q(outPath), null, 0, 0, AiUpscale.OutScale(am, iw, ih, outW, outH));
             log(m.Name + ": " + iw + "×" + ih + " → " + outW + "×" + outH); int code = Rtx.RunDriver(pl, prog, l => { if (l.Contains("memory") || l.Contains("device")) log(l.Trim()); }, cancel, out err); return code == 0 && !File.Exists(outPath) ? 3 : code;
         }
         /// Output size: longest side fitted in a w x h frame, even numbers.

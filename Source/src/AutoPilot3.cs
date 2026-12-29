@@ -58,7 +58,7 @@ namespace FFmpegForge
             double wf = o.Mode == "fidelity" ? 2.4 : o.Mode == "max" ? 0.4 : 1.1; AiRun.M best = null; double bs = double.NegativeInfinity;
             foreach (var m in ready)
             {
-                if (m.Key == "lanczos") continue; if (m.Family != "ff" && m.MinGb > free + 0.4) continue; if (!up && m.Family == "ff") continue; if (o.Mode == "fidelity" && m.Diffusion && s.Content == "text") continue;
+                if (m.Key == "lanczos" || m.Manual) continue; if (m.Family != "ff" && m.MinGb > free + 0.4) continue; if (!up && m.Family == "ff") continue; if (o.Mode == "fidelity" && m.Diffusion && s.Content == "text") continue;
                 double v = wf * m.Faithful + 0.6 * m.Temporal + (s.Content == "portrait" || s.Content == "people" ? 1.0 : 0.3) * m.Faces + (s.Content == "landscape" ? 1.0 : 0.4) * m.Texture + 1.4 * dmg * m.Compressed + (s.Content == "animation" ? 2.2 * m.Anime : 0) - (s.Content == "text" && m.Diffusion ? 0.8 : 0); if (s.Motion > 1.6) v += 0.5 * m.Temporal; if (m.Family == "ff") v += o.Mode == "max" ? 0 : dmg < 0.15 ? 0.7 : 0.1; else if (up && o.Mode != "fidelity") v += (o.Mode == "max" ? 0.7 : 0.45) * Math.Min(1, r.OW / (double)r.P.W - 1); /* a large enlargement needs real detail */ if (v > bs) { bs = v; best = m; }
             }
             s.Model = best == null || (!up && dmg < (o.Mode == "max" ? 0.1 : 0.3)) ? (up ? "fhq" : "none") : best.Key; var bm = AiRun.Find(s.Model);

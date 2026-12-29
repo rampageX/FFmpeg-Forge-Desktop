@@ -170,7 +170,7 @@ namespace FFmpegForge
                 if (chain.Length > 0)
                 {
                     string png = Fx.Temp("restore", ".png");
-                    Fx.Capture("-y -loglevel error -ss " + Fx.F(st) + " -i " + Fx.Q(job.Path) + " -map 0:v:0 -t " + Fx.F(t - st + 0.04) + " -vf \"" + chain + ",scale='min(1280,iw)':-2\" -update 1 " + Fx.Q(png), 120000);
+                    Fx.Capture("-y -loglevel error " + Fx.At(st) + "-i " + Fx.Q(job.Path) + " -map 0:v:0 -t " + Fx.F(t - st + 0.04) + " -vf \"" + chain + ",scale='min(1280,iw)':-2\" -update 1 " + Fx.Q(png), 120000);
                     if (File.Exists(png)) { try { using (var ms = new MemoryStream(File.ReadAllBytes(png))) a = new Bitmap(ms); } catch { } try { File.Delete(png); } catch { } }
                 }
                 if (a == null && b != null) a = new Bitmap(b);

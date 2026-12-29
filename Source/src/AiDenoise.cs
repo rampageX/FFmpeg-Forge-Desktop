@@ -144,7 +144,7 @@ namespace FFmpegForge
         /// Keeps the helper scripts of an existing installation up to date with this FFmpeg Forge version.
         public static void SyncScripts()
         {
-            foreach (var f in new[] { "forge_ai_denoise.py", "network_scunet.py", "forge_custom_ai.py", "forge_vsr_arch.py", "forge_interp.py", "forge_gpu_engine.py" })
+            foreach (var f in new[] { "forge_ai_denoise.py", "network_scunet.py", "forge_custom_ai.py", "forge_omdb_arch.py", "forge_vsr_arch.py", "forge_interp.py", "forge_gpu_engine.py" })
             {
                 try
                 {

@@ -431,11 +431,12 @@ namespace FFmpegForge
             Action<string> line = l =>
             {
                 if (string.IsNullOrWhiteSpace(l)) return;
-                l = Ansi.Replace(l, "").TrimEnd();
+                l = Ansi.Replace(l, "").TrimEnd(); if (RunStatus.Feed(l)) return;
                 var m = Prog.Match(l);
+                if (m.Success && m.Groups[2].Value.Contains("loading_model")) { RunStatus.Loading(); return; }      // WanGP says 10 % from the first download to the last
                 if (m.Success)
                 {
-                    double f;
+                    double f; if (m.Groups[1].Value != "0") RunStatus.Working();
                     if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out f)) onProgress(Math.Max(0, Math.Min(1, f)));
                     if (sw.ElapsedMilliseconds - lastLog < 3000) return;
                     lastLog = sw.ElapsedMilliseconds;
@@ -449,6 +450,9 @@ namespace FFmpegForge
                 lock (errs) { errs.Add(l); if (errs.Count > 40) errs.RemoveAt(0); }
                 onLog(l);
             };
+            RunStatus.Begin("Starting WanGP");
+            try
+            {
             using (var p = Process.Start(psi))
             {
                 p.OutputDataReceived += (o, e) => line(e.Data);
@@ -463,6 +467,8 @@ namespace FFmpegForge
                 lock (errs) lastErrors = string.Join(Environment.NewLine, errs.ToArray());
                 return p.ExitCode == -1 ? 255 : p.ExitCode;
             }
+            }
+            finally { RunStatus.End(); }
         }
 
         static void KillTree(Process p)

@@ -316,7 +316,7 @@ namespace FFmpegForge
         {
             error = null;
             string vf = (string.IsNullOrEmpty(chain) ? "" : chain + ",") + "scale=" + w + ":" + h + ":flags=bicubic,format=rgb48le";
-            var psi = new ProcessStartInfo(Runner.FFmpeg, "-hide_banner -nostdin -loglevel error -ss " + F(Math.Max(0, at)) + " -i " + Q(path) + " -map 0:v:0 -frames:v 1 -vf " + Q(vf) + " -f rawvideo -")
+            var psi = new ProcessStartInfo(Runner.FFmpeg, "-hide_banner -nostdin -loglevel error " + Fx.At(Math.Max(0, at)) + "-i " + Q(path) + " -map 0:v:0 -frames:v 1 -vf " + Q(vf) + " -f rawvideo -")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using (var p = Process.Start(psi))
             {

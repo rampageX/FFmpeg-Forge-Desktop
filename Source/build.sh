@@ -24,7 +24,7 @@ echo "Compiler : $CSC"
 echo "Compiler version: $(dotnet "$CSC" -version)"
 echo "References: $REF"
 dotnet "$CSC" -noconfig @build.rsp -deterministic+ -pathmap:"$PWD"=/FFmpegForge/Source -nostdlib+ \
-  -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.Core.dll" -r:"$REF/System.Drawing.dll" -r:"$REF/System.Windows.Forms.dll" -r:"$REF/System.Xml.dll" \
+  -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.Core.dll" -r:"$REF/System.Drawing.dll" -r:"$REF/System.Windows.Forms.dll" -r:"$REF/System.Xml.dll" -r:"$REF/System.IO.Compression.dll" -r:"$REF/System.IO.Compression.FileSystem.dll" \
   -out:"$OUT"
 echo "OK: $OUT"
 sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT"

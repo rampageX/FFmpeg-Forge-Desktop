@@ -183,9 +183,7 @@ namespace FFmpegForge
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = R
             };
-            psi.EnvironmentVariables["UV_PYTHON_INSTALL_DIR"] = Path.Combine(R, "python");
-            psi.EnvironmentVariables["UV_CACHE_DIR"] = Path.Combine(R, "cache");
-            psi.EnvironmentVariables["UV_LINK_MODE"] = "copy";
+            AiShared.Env(psi);
             psi.EnvironmentVariables["UV_HTTP_TIMEOUT"] = "600";
             psi.EnvironmentVariables["UV_HTTP_RETRIES"] = "5";
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";

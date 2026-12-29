@@ -14,12 +14,17 @@ set "UV_HTTP_TIMEOUT=600"
 set "UV_HTTP_RETRIES=5"
 set "UV_URL=https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-pc-windows-msvc.zip"
 set "UV_SHA=297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683"
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 echo Installing the AI runtime: PyTorch CUDA + torchvision, spandrel (MIT) and ONNX Runtime GPU...
-uv\uv.exe pip install --python venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu128 || goto :fail
-uv\uv.exe pip install --python venv\Scripts\python.exe spandrel safetensors onnx onnxruntime-gpu || goto :fail
+venv\Scripts\python.exe -c "import torch,torchvision,sys; sys.exit(0 if torch.version.cuda else 1)" >nul 2>&1 && goto :fftorch1
+uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+:fftorch1
+uv\uv.exe pip install --python venv\Scripts\python.exe "spandrel>=0.4.2" spandrel_extra_arches safetensors onnx onnxruntime-gpu || goto :fail
 venv\Scripts\python.exe -c "import torch, spandrel, onnxruntime as o; print('PyTorch', torch.__version__, '| CUDA', torch.cuda.is_available(), '| spandrel', spandrel.__version__, '| ONNX Runtime', o.__version__, o.get_available_providers())"
 echo.
 echo Done. You can close this window and go back to FFmpeg Forge.

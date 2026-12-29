@@ -126,7 +126,7 @@ namespace FFmpegForge
                 {
                     p.ErrorDataReceived += (o, e) =>
                     {
-                        if (e.Data == null) return;
+                        if (e.Data == null || RunStatus.Feed(e.Data)) return;
                         lock (tail) { tail.AppendLine(e.Data); if (tail.Length > 8000) tail.Remove(0, tail.Length - 6000); }
                         if (log != null && e.Data.StartsWith("ReCaVSR")) log(e.Data);
                     };

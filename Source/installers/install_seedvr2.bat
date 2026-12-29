@@ -33,9 +33,12 @@ if exist app\requirements.txt goto :ffskip1
 call :getrepo "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/archive/f7362118d67db1045f4374428a0f5c814c7d0b7a.zip" || goto :fail
 :ffskip1
 echo [3/5] Python 3.12 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 if not exist venv\Scripts\python.exe goto :ffskip2mk
 :: an existing environment must start: one left damaged (e.g. "No pyvenv.cfg file", its Python folder deleted) is made again
 venv\Scripts\python.exe -c "import sys" >nul 2>&1 && goto :ffskip2
@@ -45,8 +48,10 @@ if exist venv goto :venvbusy
 :ffskip2mk
 uv\uv.exe venv --python 3.12 --seed venv || goto :fail
 :ffskip2
-echo [4/5] PyTorch with CUDA 12.8 (large download)...
-uv\uv.exe pip install --python venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+echo [4/5] PyTorch with CUDA 12.8 (downloaded once for all the AI engines)...
+venv\Scripts\python.exe -c "import torch,torchvision,sys; sys.exit(0 if torch.version.cuda else 1)" >nul 2>&1 && goto :fftorch1
+uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+:fftorch1
 echo [5/5] SeedVR2 requirements...
 uv\uv.exe pip install --python venv\Scripts\python.exe -r app\requirements.txt || goto :fail
 if not exist models mkdir models

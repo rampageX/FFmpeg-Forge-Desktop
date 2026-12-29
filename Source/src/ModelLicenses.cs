@@ -42,6 +42,8 @@ namespace FFmpegForge
             new ModelLicenseInfo("GFPGAN v1.4", ModelUse.Free, "Apache-2.0",
                 "Free, also commercially. Its repository lists third-party parts under other licences (StyleGAN2, DFDNet) that version 1.4 does not use as such; read it for large commercial projects."),
             // ---- your own models / programs
+            new ModelLicenseInfo("LTX 2.5 CQ Enhancer", ModelUse.Check, "LoRA: no licence stated · base model: LTX-2 Community License · WanGP Community License 2.0",
+                "The CQ Enhancer LoRAs (huggingface.co/CQdesign/LTX-2.5-CQ-Video-and-Image-Enhancer-LoRAs) are published without a licence: their author has not said how they may be used. Use them for your own personal work only, unless the author states otherwise. The base model and WanGP have their own conditions, see \"LTX 2.5 Upscale (WanGP)\"."),
             new ModelLicenseInfo("ReCaVSR", ModelUse.Check, "weights: no licence stated · code: Apache-2.0 (ReCaVSR, USTC), GPL-3.0 (ComfyUI, ComfyUI-ReCaVSR) · base model Wan2.2 TI2V-5B: Apache-2.0",
                 "The ReCaVSR weights (huggingface.co/kopper/ReCaVSR) are published without a licence: their authors have not said how they may be used. Use them for your own personal work only, unless the authors state otherwise."),
             new ModelLicenseInfo("UniMotionDeblur", ModelUse.Check, "weights: Apache-2.0 · code (DeepRFTv3): no licence file",
@@ -57,6 +59,11 @@ namespace FFmpegForge
             new ModelLicenseInfo("SeedVR2", ModelUse.Free, "Apache-2.0", null),
             new ModelLicenseInfo("RazorNext", ModelUse.Free, "Apache-2.0", null),
             new ModelLicenseInfo("VisionNext", ModelUse.Free, "Apache-2.0", "Also VOSR 2.0 ×2 of the Explorer menu (4.3)."),
+            new ModelLicenseInfo("OpenModelDB", ModelUse.Conditions, "one licence per model", "2027.0. 664 models by many authors (openmodeldb.info). The licence of each model is shown before you choose it; about 4 out of 10 are for non-commercial use only, and a few state none."),
+            new ModelLicenseInfo("Stem Studio models", ModelUse.Conditions, "MIT · not stated", "2027.0. BS-RoFormer. 53 stems: MIT (ZFTurbo / MVSep). Vocals (viperx) and male / female (aufr33): their authors state no licence, ask them before a commercial use."),
+            new ModelLicenseInfo("Steppe 2.1", ModelUse.Free, "MIT", "Included (5.1). TensorForger, github.com/TensorForger/ComfyUI-Steppe; AyVAE adapted from KVAE-2D-3.0 (Kandinsky Lab, MIT)."),
+            new ModelLicenseInfo("MIRNet-v2", ModelUse.NonCommercial, "Academic Public License", "Included (5.1). Syed Waqas Zamir et al., github.com/swz30/MIRNetv2. Personal, teaching and research use; for commercial use, ask the authors."),
+            new ModelLicenseInfo("WinkyUpscaler 2", ModelUse.Free, "Apache-2.0", "Included (5.1). Luca Castelli (zyromay / Winky, getwinky.me). Runs on ONNX Runtime (Microsoft, MIT) and DirectML."),
             new ModelLicenseInfo("HEART ×4", ModelUse.Free, "Apache-2.0", "Explorer menu (4.3). Philip Hofmann; trained on CC0 pictures only."),
             new ModelLicenseInfo("FlashVSR v1.1", ModelUse.Free, "Apache-2.0", "Explorer menu (4.3). OpenImagingLab; Wan 2.1 1.3B streaming one-step diffusion VSR. Generated detail is invented by the model."),
             new ModelLicenseInfo("Kandinsky ImageSR 2.0", ModelUse.Free, "MIT · VAE Apache-2.0 (FLUX.1-schnell)", "Explorer menu (4.3). Kandinsky Lab; one-step diffusion super-resolution x1 / x2 / x4. Generated detail (hair, skin, text) is invented by the model: check it before professional use."),
@@ -151,8 +158,8 @@ namespace FFmpegForge
             if (s.Seed != null && s.Seed.Enabled) n.Add("SeedVR2");
             if (s.Vision != null && s.Vision.Enabled)
             {
-                n.Add(s.Vision.Razor ? "RazorNext" : s.Vision.Opti ? "OptiPulsar" : s.Vision.Resolve ? "ResolveNext Lite" : "VisionNext");
-                if (s.Vision.Engine == 1) n.Add("Visual Enhancer");
+                n.Add(s.Vision.Cq ? "LTX 2.5 CQ Enhancer" : s.Vision.Steppe ? "Steppe 2.1" : s.Vision.Mirnet ? "MIRNet-v2" : s.Vision.Winky ? "WinkyUpscaler 2" : s.Vision.Razor ? "RazorNext" : s.Vision.Opti ? "OptiPulsar" : s.Vision.Resolve ? "ResolveNext Lite" : "VisionNext");
+                if (s.Vision.Engine == 1 && !s.Vision.Winky && !s.Vision.Cq) n.Add("Visual Enhancer");
             }
             if (s.DeblurEnabled) n.Add("Visual Enhancer");
             if (s.KdEnabled) n.Add("Kandinsky");

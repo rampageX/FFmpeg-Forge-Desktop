@@ -63,6 +63,22 @@ namespace FFmpegForge
                 Label = "NomosUni DAT ×4 — strongest restoration, slowest (NVIDIA GPU)", License = "CC BY 4.0 (Philip Hofmann)",
                 Url = "https://github.com/Phhofm/models/releases/download/4xNomosUniDAT_otf/4xNomosUniDAT_otf.pth",
                 Sha = new[] { "932eac63d7ff9e2e9543aaea7d62ede6b7acfa72a658c93054b1d93e2caf7588", "ad8383661e56aec1a2d3bdcb75eaf9f76c18260b0d0432cc856bc1ad834f5ace" } },
+            // 5.1: WinkyUpscaler 2, included in the program (WinkyEngine: ONNX Runtime, no Python)
+            new Model { Key = "winky", Scale = 4, MaxOver = 4, Short = "WinkyUpscaler 2 Detailed", Engine = "winky",
+                Label = "WinkyUpscaler 2 Detailed ×4 — sharp, natural detail (included, any DirectX 12 card)", License = WinkyEngine.License, Url = WinkyEngine.Url },
+            new Model { Key = "winkyfast", Scale = 4, MaxOver = 4, Short = "WinkyUpscaler 2 Fast", Engine = "winky",
+                Label = "WinkyUpscaler 2 Fast ×4 — several times faster, for videos (included, any DirectX 12 card)", License = WinkyEngine.License, Url = WinkyEngine.Url },
+            // 5.1: Steppe 2.1, included (SteppeEngine)
+            new Model { Key = "steppe", Scale = 4, MaxOver = 4, Short = "Steppe 2.1", Engine = "steppe",
+                Label = "Steppe 2.1 — redraws natural detail, one step (included, any DirectX 12 card)", License = SteppeEngine.License, Url = SteppeEngine.Url },
+            // 5.1: MIRNet-v2, included (MirnetEngine): a network that keeps the size, one set of weights per factor
+            new Model { Key = "mirnet", Scale = 1, Short = "MIRNet-v2", Engine = "mirnet",
+                Label = "MIRNet-v2 — enlarges and cleans, smooth and faithful (included, NON-COMMERCIAL)", License = MirnetEngine.License, Url = MirnetEngine.Url },
+            new Model { Key = "mirnetdn", Scale = 1, MaxOver = 1.0, Short = "MIRNet-v2 Denoise", Engine = "mirnet",
+                Label = "MIRNet-v2 Denoise — removes camera noise, then Forge HQ to the size (included, NON-COMMERCIAL)", License = MirnetEngine.License, Url = MirnetEngine.Url },
+            // 5.1: LTX 2.5 CQ Enhancer (CqEnhancer, WanGP): redraws the picture at its working size (InputSize), then Forge HQ to the size
+            new Model { Key = "cq", Scale = 1, MaxOver = 1.0, Short = "LTX 2.5 CQ Enhancer", Engine = "cq",
+                Label = "LTX 2.5 CQ Enhancer — repairs old and damaged videos and pictures (WanGP, strong NVIDIA card, slow)", License = CqEnhancer.License, Url = CqEnhancer.Url },
             // 4.3: Explorer models of ExplorerVision (forge_custom_ai.py in the AI runtime) and VOSR 2.0 (VisionNext engine)
             new Model { Key = "heart", Scale = 4, Short = "HEART x4", Engine = "custom", Pack = "heart", Tile = 384,
                 Label = "HEART ×4 — transformer super-resolution, highest quality (Phips, ONNX)", License = "Apache-2.0 (Philip Hofmann)",
@@ -95,11 +111,11 @@ namespace FFmpegForge
         /// 4.3 Forge DVD 1080p: inverse telecine of NTSC film DVDs (3:2 pull-down -> the 23.976 film frames).
         public const string Ivtc = "fieldmatch=order=auto:combmatch=full,bwdif=mode=send_frame:deint=interlaced,decimate";
 
-        public static Model Find(string key) { foreach (var m in Models) if (m.Key == key) return m; return null; }
+        public static Model Find(string key) { if (OpenModelDb.Is(key)) return OpenModelDb.ToModel(key); foreach (var m in Models) if (m.Key == key) return m; return null; }
 
         static string Q(string p) { return "\"" + p + "\""; }
 
-        public static string ModelPath(Model m) { return m.Engine != null ? null : AiDenoise.ModelPath(m.File); }
+        public static string ModelPath(Model m) { if (OpenModelDb.Is(m.Key)) return OpenModelDb.Installed(OpenModelDb.Get(m.Key)); return m.Engine != null ? null : AiDenoise.ModelPath(m.File); }
 
         /// 4.3: null when this model can run, else what is missing (Explorer models: their own installation).
         public static string Missing(Model m)
@@ -109,8 +125,13 @@ namespace FFmpegForge
                 ExplorerVision.LoadVisionDir();
                 return VisionBuiltin.Ready ? null : "VOSR 2.0 runs on the VisionNext engine, which is not installed: open FFmpeg Forge > AI Models (AI Model Manager) > VisionNext > Install (about 10 GB, NVIDIA GPU).";
             }
+            if (m != null && m.Engine == "cq") return CqEnhancer.Missing();
+            if (m != null && m.Engine == "steppe") return SteppeEngine.Missing();
+            if (m != null && m.Engine == "mirnet") return MirnetEngine.Missing();
+            if (m != null && m.Engine == "winky") return WinkyEngine.Missing(m.Key);     // 5.1: included in the program
             if (m != null && m.Engine == "kdsr") return KandinskyImageSR.Missing();     // 4.3: its own environment
             if (m != null && m.Engine == "dvsr") return DiffusionVsr.Missing(m.Key);    // 4.3: shared DiffusionVSR environment
+            if (m != null && m.Engine == "omdbx") return !AiDenoise.Ready ? Missing() : CustomAi.HasOnnx ? null : "ONNX Runtime is missing: install the AI runtime again in AI Models.";
             if (m != null && m.Engine == "custom")
             {
                 if (!AiDenoise.Ready) return "the AI runtime (Python + PyTorch) is not installed: open FFmpeg Forge > AI Models > \"AI runtime + AI Denoiser (SCUNet)\" > Install, then " + m.Short + ".";
@@ -129,9 +150,14 @@ namespace FFmpegForge
 
         /// The model file: found in AI-Denoiser\models or models\, else downloaded once from its GitHub release into
         /// AI-Denoiser\models (SHA-256 checked). null + error when it cannot be had.
-        public static string EnsureModel(Model m, Action<string, double> progress, Func<bool> cancel, out string error)
+        public static string EnsureModel(Model m, Action<string, double> progress, Func<bool> cancel, out string error, bool picture = false)
         {
             error = null;
+            if (OpenModelDb.Is(m.Key)) { string op = OpenModelDb.Ensure(OpenModelDb.Get(m.Key), progress, cancel, out error); if (op != null) m.Engine = op.EndsWith(".onnx") ? "omdbx" : null; return op; }      // 2027.0
+            if (m.Engine == "cq") return CqEnhancer.Ensure(picture, progress, cancel, out error);
+            if (m.Engine == "steppe") { error = SteppeEngine.Missing(); return error == null ? SteppeEngine.Dir : null; }
+            if (m.Engine == "mirnet") { error = MirnetEngine.Missing(); return error == null ? MirnetEngine.Dir : null; }
+            if (m.Engine == "winky") { error = WinkyEngine.Missing(m.Key); return error == null ? WinkyEngine.ModelFile(m.Key) : null; }
             if (m.Engine == "vosr")
             {
                 // 4.3: VOSR 2.0 of the VisionNext installation (its checkpoints are checked by VisionBuiltin.Ready)
@@ -167,7 +193,7 @@ namespace FFmpegForge
             try
             {
                 Directory.CreateDirectory(AiDenoise.ModelDirs[0]);
-                YtDlpSetup.Fetch(m.Url, tmp, "Downloading " + m.Short, progress, cancel);
+                YtDlpSetup.Fetch(m.Url, tmp, "Downloading " + m.Short, progress, cancel, true);
                 string h = YtDlpSetup.Sha256(tmp);
                 bool ok = false; foreach (var sha in m.Sha) if (h.Equals(sha, StringComparison.OrdinalIgnoreCase)) ok = true;
                 if (!ok) { error = "the downloaded " + m.File + " does not have the expected SHA-256 (" + h + "): deleted, not used."; return null; }
@@ -208,24 +234,43 @@ namespace FFmpegForge
         {
             double dw = job.Width * sar, dh = job.Height;
             double fit = boxW > 0 && boxH > 0 ? Math.Min(boxW / dw, boxH / dh) : m.Scale;
+            if (m.Engine == "cq") { CqEnhancer.WorkSize(dw, dh, job.Kind == MediaKind.Image, out iw, out ih); return; }      // 5.1: 720 lines for videos, 1920 pixels wide for pictures
             double k = Math.Min(1.0, m.MaxOver * fit / m.Scale);
+            if (m.Key == "mirnet") k = Math.Min(4.0, fit);      // 5.1: the picture is enlarged to the frame before the network (up to ×4)
             iw = (int)Math.Round(dw * k); ih = (int)Math.Round(dh * k);
             iw += iw % 2; ih += ih % 2;
             iw = Math.Max(16, iw); ih = Math.Max(16, ih);
         }
 
+        /// Factor of the picture that comes out of the model. 5.1: WinkyUpscaler 2 gives its ×4 result already averaged to ×2 or ×3 when that
+        /// is enough for the frame (boxW x boxH): the whole source enters the model and the encoder does not get four times too many pixels.
+        public static int OutScale(Model m, int iw, int ih, int boxW, int boxH)
+        {
+            if ((m.Engine != "winky" && m.Engine != "steppe") || boxW <= 0 || boxH <= 0) return m.Scale;
+            double f = Math.Min(boxW / (double)iw, boxH / (double)ih); return f <= 2.01 ? 2 : f <= 3.01 ? 3 : 4;
+        }
+
         /// The model pass: decoder -> AI ×4 -> encoder. encArgsAfterInput: what follows "-i -" in the encoder (for videos the
         /// final conversion, for pictures "-frames:v 1 -update 1 out.png"); extraInputs: e.g. the source for the audio.
-        public static Rtx.DriverPlan Plan(Model m, string modelPath, Job src, int iw, int ih, bool picture, string encPre, string encAfterInput, string preVf = null, int rateNum = 0, int rateDen = 0)
+        public static Rtx.DriverPlan Plan(Model m, string modelPath, Job src, int iw, int ih, bool picture, string encPre, string encAfterInput, string preVf = null, int rateNum = 0, int rateDen = 0, int outScale = 0)
         {
-            AiDenoise.SyncScripts();
-            int ow = iw * m.Scale, oh = ih * m.Scale;
+            if (m.Engine != "winky" && m.Engine != "mirnet" && m.Engine != "steppe" && m.Engine != "cq") AiDenoise.SyncScripts();
+            if (outScale <= 0 || (m.Engine != "winky" && m.Engine != "steppe")) outScale = m.Scale;
+            int ow = iw * outScale, oh = ih * outScale;
             int fn = rateNum > 0 ? rateNum : src.FpsNum > 0 ? src.FpsNum : 25, fd = rateNum > 0 ? Math.Max(1, rateDen) : src.FpsDen > 0 ? src.FpsDen : 1;
             string rate = fn + "/" + fd;
             var p = new Rtx.DriverPlan { W = iw, H = ih, OW = ow, OH = oh, Expected = picture ? 0 : src.Duration, Helper = AiDenoise.Python, HelperName = "ForgeAI" };
             p.DecArgs = "-hide_banner -nostdin -loglevel error -i " + Q(src.Path) + " -map 0:v:0 -an -sn -dn" + (picture ? " -frames:v 1" : " -r " + rate) +
                         " -vf " + Q((string.IsNullOrEmpty(preVf) ? "" : preVf + ",") + "scale=" + iw + ":" + ih + ":flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp,setsar=1,format=rgb24") + " -f rawvideo -";
-            if (m.Engine == "vosr")
+            if (m.Engine == "mirnet")
+            {
+                p.Helper = WinkyEngine.Exe; p.HelperName = "ForgeWinky"; p.HelperArgs = MirnetEngine.Args(m.Key == "mirnetdn" ? 1 : MirnetEngine.Factor(ih / (double)Math.Max(1, src.Height)), iw, ih, true);
+                p.DecArgs = p.DecArgs.Replace(":flags=lanczos+", ":flags=bicubic+");
+            }
+            else if (m.Engine == "cq") CqEnhancer.Fill(p, modelPath, iw, ih, ow, oh, picture, null, null);
+            else if (m.Engine == "steppe") { p.Helper = WinkyEngine.Exe; p.HelperName = "ForgeWinky"; p.HelperArgs = SteppeEngine.Args(iw, ih, outScale, true); }
+            else if (m.Engine == "winky") { p.Helper = WinkyEngine.Exe; p.HelperName = "ForgeWinky"; p.HelperArgs = WinkyEngine.Args(m.Key, iw, ih, outScale, true); }     // 5.1
+            else if (m.Engine == "vosr")
             {
                 // 4.3: VOSR 2.0 (VisionNext engine): forge_visionnext.py streams the frames like the AI upscalers
                 VisionBuiltin.SyncHelper();
@@ -246,7 +291,7 @@ namespace FFmpegForge
                 p.Helper = KandinskyImageSR.Python; p.HelperName = "ForgeKDSR";
                 p.HelperArgs = KandinskyImageSR.HelperArgs(iw, ih, m.Scale);
             }
-            else if (m.Engine == "custom")
+            else if (m.Engine == "custom" || m.Engine == "omdbx")
             {
                 // 4.3: Explorer models (HEART ONNX, UniMotionDeblur / MoGe-2 model scripts): forge_custom_ai.py, exact output size
                 ExplorerVision.SyncScripts();

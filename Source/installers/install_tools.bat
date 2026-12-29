@@ -37,9 +37,12 @@ goto :fail
 if exist uv\uv.exe goto :haveuv
 call :getuv || goto :fail
 :haveuv
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 :: environments moved aside by an earlier run (see :freevenv)
 for /d %%D in (venv-old-*) do rmdir /s /q "%%D" >nul 2>&1
 if not exist venv\Scripts\python.exe goto :ffskip1mk
@@ -53,7 +56,9 @@ uv\uv.exe venv --python 3.12 --seed venv || goto :fail
 :ffskip1
 uv\uv.exe pip install --python venv\Scripts\python.exe opencolorio==2.4.2 || goto :fail
 venv\Scripts\python.exe -c "import PyOpenColorIO as o; print('OpenColorIO', o.__version__)" || goto :fail
-goto :ytdlp
+goto :done
+
+:ytdlp
 :: yt-dlp (Unlicense, github.com/yt-dlp/yt-dlp): downloads videos from YouTube and other sites. Latest official release;
 :: its SHA-256 is read from the SHA2-256SUMS file of the same release and checked.
 :: Deno (MIT, github.com/denoland/deno): the JavaScript runtime yt-dlp needs for YouTube. Latest official release;
@@ -87,7 +92,6 @@ yt-dlp\yt-dlp.exe --version || goto :fail
 yt-dlp\deno.exe --version || goto :fail
 goto :done
 
-:done
 
 :hdr10plus
 :: hdr10plus_tool 1.7.0 (quietvoid, MIT), official Windows release.
@@ -121,9 +125,12 @@ goto :done
 if exist uv\uv.exe goto :haveuv2
 call :getuv || goto :fail
 :haveuv2
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 if not exist venv\Scripts\python.exe goto :ffskip2mk
 :: an existing environment must start: one left damaged (e.g. "No pyvenv.cfg file", its Python folder deleted) is made again
 venv\Scripts\python.exe -c "import sys" >nul 2>&1 && goto :ffskip2

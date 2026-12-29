@@ -26,7 +26,7 @@ echo  ReCaVSR video super-resolution for FFmpeg Forge
 echo  One-step streaming diffusion VSR on Wan2.2 TI2V-5B (USTC),
 echo  run by ComfyUI-ReCaVSR on a minimal ComfyUI 0.49.
 echo  Folder: %CD%
-echo  Downloads: uv + Python 3.12, PyTorch CUDA 12.8 / 13.0 (about 3 GB),
+echo  Downloads: uv + Python 3.12, PyTorch CUDA 12.8 (about 3 GB),
 echo  ComfyUI and its packages (about 300 MB), the int8 transformer
 echo  (6.3 GB), the FlashDecoder (229 MB) and the prompt (4 MB).
 echo  Needs an NVIDIA GPU: 8 GB of VRAM up to 1440p, 24 GB for 4K.
@@ -44,9 +44,12 @@ if not exist uv\uv.exe (
   call :getuv || goto :fail
 )
 echo [2/7] Python 3.12 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 :: environments moved aside by an earlier run (see :freevenv)
 for /d %%D in (venv-old-*) do rmdir /s /q "%%D" >nul 2>&1
 if not exist venv\Scripts\python.exe goto :ffskip1mk
@@ -58,18 +61,11 @@ if exist venv goto :venvbusy
 :ffskip1mk
 uv\uv.exe venv --python 3.12 --seed venv || goto :fail
 :ffskip1
-echo [3/7] PyTorch with CUDA (large download)...
-:: CUDA 13 builds when the NVIDIA driver supports them (580 or newer): ComfyUI's optimized CUDA kernels (comfy-kitchen) need them
-set "FF_CU=cu128"
-set "FF_DRV="
-for /f "tokens=1 delims=." %%V in ('nvidia-smi --query-gpu^=driver_version --format^=csv^,noheader 2^>nul') do if not defined FF_DRV set "FF_DRV=%%V"
-if defined FF_DRV if %FF_DRV% GEQ 580 set "FF_CU=cu130"
-echo     NVIDIA driver %FF_DRV%: PyTorch %FF_CU%
-set "FF_HAVE="
-for /f %%T in ('venv\Scripts\python.exe -c "import torch;print('cu'+torch.version.cuda.replace('.','')[:3])" 2^>nul') do set "FF_HAVE=%%T"
-set "FF_RE="
-if defined FF_HAVE if /i not "%FF_HAVE%"=="%FF_CU%" set "FF_RE=--reinstall-package torch --reinstall-package torchvision --reinstall-package torchaudio"
-uv\uv.exe pip install --python venv\Scripts\python.exe torch torchvision torchaudio %FF_RE% --index-url https://download.pytorch.org/whl/%FF_CU% || goto :fail
+echo [3/7] PyTorch with CUDA (downloaded once for all the AI engines)...
+:: the same PyTorch as the other engines. ComfyUI's kernels for CUDA 13 are not used with it: they are optional
+venv\Scripts\python.exe -c "import torch,torchvision,torchaudio,sys; sys.exit(0 if torch.version.cuda else 1)" >nul 2>&1 && goto :fftorch1
+uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+:fftorch1
 echo [4/7] ComfyUI (minimal, no web interface) and ComfyUI-ReCaVSR...
 if exist ComfyUI\comfy\model_management.py goto :ffskip2
 call :getrepo "%COMFY_URL%" ComfyUI || goto :fail

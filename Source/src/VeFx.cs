@@ -74,7 +74,7 @@ namespace FFmpegForge
 
         public static string ModelName(string model)
         {
-            switch (model) { case "optipulsar": return "OptiPulsar"; case "razornext": return "RazorNext"; case "resolvenextlite": return "ResolveNext Lite"; default: return "VisionNext"; }
+            switch (model) { case "optipulsar": return "OptiPulsar"; case "razornext": return "RazorNext"; case "resolvenextlite": return "ResolveNext Lite"; case "cq": return CqEnhancer.Name; case "steppe": return "Steppe 2.1"; case "mirnet": return "MIRNet-v2"; case "winky": case "winkyfast": return WinkyEngine.Name(model); default: return "VisionNext"; }
         }
 
         public static string Status(string what)

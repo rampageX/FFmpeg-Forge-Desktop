@@ -16,7 +16,7 @@ namespace FFmpegForge
     {
         public string Id = Guid.NewGuid().ToString("N").Substring(0, 12), Input = "", Output = "", Kind = "model", Title = "", State = "waiting", Error = "", Info = "", Node = "";
         public Dictionary<string, object> P = new Dictionary<string, object>(); public int Priority = 1; public double Progress, Seconds; public int Gpu = -1; public bool Local;      // Priority 0 low, 1 normal, 2 high
-        public DateTime Added = DateTime.Now; [NonSerialized] public Process Proc; [NonSerialized] public DateTime Started; [NonSerialized] public string LogText = ""; [NonSerialized] public volatile bool StopNow, Paused; [NonSerialized] public double StartProgress;
+        public DateTime Added = DateTime.Now; [NonSerialized] public Process Proc; [NonSerialized] public DateTime Started; [NonSerialized] public string LogText = ""; [NonSerialized] public volatile bool StopNow, Paused, Discard, HadOutput; [NonSerialized] public double StartProgress;
         public string S(string k, string d) { return MiniJson.Str(P, k) ?? d; } public double N(string k, double d) { return MiniJson.Num(P, k, d); }
         public string WorkDir { get { return Path.Combine(AppPaths.DataDir, "render-work", Id); } }
         public Dictionary<string, object> Write() { return new Dictionary<string, object> { { "id", Id }, { "input", Input }, { "output", Output }, { "kind", Kind }, { "title", Title }, { "state", State }, { "error", Error }, { "info", Info }, { "p", P }, { "priority", Priority }, { "progress", Progress }, { "seconds", Seconds }, { "gpu", Gpu }, { "local", Local }, { "node", Node }, { "added", Added.ToString("s", CultureInfo.InvariantCulture) } }; }
@@ -65,8 +65,8 @@ namespace FFmpegForge
         /// Child process: FFmpegForge.exe --cli task <file.json>. Talks to the Render Manager with single lines on stdout.
         public static int Child(string file)
         {
-            AiRun.Init(); var t = Parse(MiniJson.Parse(File.ReadAllText(file))); if (t == null) { Console.WriteLine("@ERROR bad task file"); return 2; } double last = -1; var sw = Stopwatch.StartNew(); string err; string stop = file + ".stop";
-            int c = t.Run(p => { if (p - last > 0.002 || p >= 1) { last = p; Console.WriteLine("@P " + p.ToString("0.0000", CultureInfo.InvariantCulture)); } }, l => Console.WriteLine("@L " + l.Replace('\n', ' ').Replace('\r', ' ')), Stopper(stop), out err);
+            AiRun.Init(); var t = Parse(MiniJson.Parse(File.ReadAllText(file))); if (t == null) { Console.WriteLine("@ERROR bad task file"); return 2; } double last = -1; var sw = Stopwatch.StartNew(); string err; bool over = false; new Thread(() => { string shown = null; while (!over) { Thread.Sleep(1000); string s = RunStatus.Line; if (over || s == shown) continue; shown = s; Console.WriteLine("@D " + (s ?? "")); } }) { IsBackground = true }.Start(); string stop = file + ".stop";
+            int c = t.Run(p => { if (p - last > 0.002 || p >= 1) { last = p; Console.WriteLine("@P " + p.ToString("0.0000", CultureInfo.InvariantCulture)); } }, l => Console.WriteLine("@L " + l.Replace('\n', ' ').Replace('\r', ' ')), Stopper(stop), out err); over = true;
             if (c != 0) Console.WriteLine("@ERROR " + (err ?? ("code " + c)).Replace('\n', ' ').Replace('\r', ' ')); else Console.WriteLine("@DONE " + sw.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)); return c == 0 ? 0 : c < 0 ? 5 : 3;
         }
 
@@ -116,7 +116,31 @@ namespace FFmpegForge
         }
         static void Fire() { var h = Changed; if (h != null) try { h(); } catch { } }
         public static void Add(RenderTask t, bool start = true) { Load(); lock (Tasks) Tasks.Add(t); Save(); if (start) Start(); Fire(); }
-        public static void Remove(RenderTask t) { Cancel(t); lock (Tasks) Tasks.Remove(t); try { if (Directory.Exists(t.WorkDir)) Directory.Delete(t.WorkDir, true); } catch { } Save(); Fire(); }
+        public static bool Active(RenderTask t) { return t.State == "running" || t.State == "paused"; }
+        /// Takes a render out of the list. In progress: it is ended at once and its unfinished file is deleted.
+        public static void Remove(RenderTask t)
+        {
+            bool on = Active(t); t.Discard = true; lock (Tasks) Tasks.Remove(t);
+            if (on) { t.StopNow = true; var p = t.Proc; if (p != null) try { ProcTree.Kill(p.Id); } catch { } } else CleanWork(t);
+            Save(); Fire();
+        }
+        /// Everything in progress or waiting is cancelled; the renders stay in the list.
+        public static void CancelAll() { Running = false; List<RenderTask> l; lock (Tasks) l = Tasks.Where(t => Active(t) || t.State == "waiting").ToList(); foreach (var t in l) Cancel(t); Fire(); }
+        /// Takes the finished, failed and cancelled renders out of the list (the files made stay on the disk).
+        public static void ClearEnded() { List<RenderTask> l; lock (Tasks) { l = Tasks.Where(t => t.State == "done" || t.State == "failed" || t.State == "stopped").ToList(); foreach (var t in l) Tasks.Remove(t); } foreach (var t in l) CleanWork(t); Save(); Fire(); }
+        static void CleanWork(RenderTask t) { string d = t.WorkDir; new Thread(() => { for (int i = 0; i < 20; i++) { try { if (Directory.Exists(d)) Directory.Delete(d, true); return; } catch { Thread.Sleep(500); } } }) { IsBackground = true }.Start(); }
+        /// The unfinished file of a cancelled render. A file that was there before and was not written yet is kept.
+        static void CleanOutput(RenderTask t)
+        {
+            for (int i = 0; i < 10; i++)
+                try
+                {
+                    if (t.Output.Length == 0) return; if (Directory.Exists(t.Output)) { if (!t.HadOutput) Directory.Delete(t.Output, true); }
+                    else foreach (var f in new[] { t.Output, t.Output + ".part" }) if (File.Exists(f) && File.GetLastWriteTime(f) >= t.Started.AddSeconds(-1)) File.Delete(f);
+                    return;
+                }
+                catch { Thread.Sleep(300); }
+        }
         public static void Move(RenderTask t, int dir) { lock (Tasks) { int i = Tasks.IndexOf(t), k = i + dir; if (i >= 0 && k >= 0 && k < Tasks.Count) { Tasks.RemoveAt(i); Tasks.Insert(k, t); } } Save(); Fire(); }
         public static bool InWindow(DateTime n) { if (!Night) return true; int h = n.Hour; return NightFrom == NightTo || (NightFrom < NightTo ? h >= NightFrom && h < NightTo : h >= NightFrom || h < NightTo); }
 
@@ -142,7 +166,7 @@ namespace FFmpegForge
 
         static void Launch(RenderTask t, string[] node)
         {
-            t.State = "running"; t.Error = ""; t.Info = ""; t.StopNow = false; t.Paused = false; t.Started = DateTime.Now; t.StartProgress = 0; t.Progress = 0; t.Node = node == null ? "" : node[0]; t.LogText = "";
+            t.State = "running"; t.Error = ""; t.Info = ""; t.StopNow = false; t.Paused = false; t.Discard = false; t.Started = DateTime.Now; t.HadOutput = File.Exists(t.Output) || Directory.Exists(t.Output); t.StartProgress = 0; t.Progress = 0; t.Node = node == null ? "" : node[0]; t.LogText = "";
             // several NVIDIA cards: the least busy one gets the task
             if (node == null) { var g = GpuEngine.Gpus().Where(x => x.Nvidia).ToList(); int n; lock (Tasks) n = Tasks.Count(x => x != t && x.State == "running" && x.Node.Length == 0); t.Gpu = -1; if (g.Count > 1) { lock (Tasks) t.Gpu = g.OrderBy(x => Tasks.Count(y => y != t && y.State == "running" && y.Gpu == x.Index)).ThenByDescending(x => x.FreeGb).First().Index; } }
             Save(); Fire(); new Thread(() => { if (node == null) RunHere(t); else RunThere(t, node); Save(); Fire(); }) { IsBackground = true, Name = "Render " + t.Id }.Start();
@@ -150,7 +174,7 @@ namespace FFmpegForge
 
         static void Line(RenderTask t, string l)
         {
-            if (l == null) return; if (l.StartsWith("@P ")) { double p = Fx.D(l.Substring(3)); if (!double.IsNaN(p)) t.Progress = p; } else if (l.StartsWith("@L ")) { t.Info = l.Substring(3); lock (t) t.LogText += DateTime.Now.ToString("HH:mm:ss") + "  " + t.Info + "\r\n"; } else if (l.StartsWith("@ERROR ")) t.Error = l.Substring(7); Fire();
+            if (l == null) return; if (l.StartsWith("@P ")) { double p = Fx.D(l.Substring(3)); if (!double.IsNaN(p)) t.Progress = p; } else if (l.StartsWith("@D ")) t.Info = l.Substring(3); else if (l.StartsWith("@L ")) { t.Info = l.Substring(3); lock (t) t.LogText += DateTime.Now.ToString("HH:mm:ss") + "  " + t.Info + "\r\n"; } else if (l.StartsWith("@ERROR ")) t.Error = l.Substring(7); Fire();
         }
 
         static void RunHere(RenderTask t)
@@ -162,15 +186,15 @@ namespace FFmpegForge
                 using (var p = new Process { StartInfo = psi })
                 {
                     p.OutputDataReceived += (s, e) => Line(t, e.Data); p.ErrorDataReceived += (s, e) => { }; p.Start(); t.Proc = p; p.BeginOutputReadLine(); p.BeginErrorReadLine(); try { p.PriorityClass = t.Priority == 2 ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal; } catch { }
-                    DateTime ask = DateTime.MinValue; while (!p.WaitForExit(200)) if (t.StopNow) { if (ask == DateTime.MinValue) { ask = DateTime.Now; try { File.WriteAllText(f + ".stop", ""); } catch { } } else if ((DateTime.Now - ask).TotalSeconds > 12) ProcTree.Kill(p.Id); }
-                    p.WaitForExit(); int c = p.ExitCode; if (t.StopNow) { t.State = "stopped"; t.Info = "stopped"; t.Error = ""; } else if (c == 0) { t.State = "done"; t.Progress = 1; t.Info = ""; } else { t.State = "failed"; if (t.Error.Length == 0) t.Error = "the render process stopped (code " + c + ")"; }
+                    DateTime ask = DateTime.MinValue; while (!p.WaitForExit(200)) if (t.StopNow) { if (t.Discard) ProcTree.Kill(p.Id); else if (ask == DateTime.MinValue) { ask = DateTime.Now; try { File.WriteAllText(f + ".stop", ""); } catch { } } else if ((DateTime.Now - ask).TotalSeconds > 4) ProcTree.Kill(p.Id); }
+                    p.WaitForExit(); int c = p.ExitCode; if (t.StopNow && c != 0) { CleanOutput(t); t.State = "stopped"; t.Info = ""; t.Error = ""; if (t.Discard) CleanWork(t); } else if (c == 0) { t.State = "done"; t.Progress = 1; t.Info = ""; } else { t.State = "failed"; if (t.Error.Length == 0) t.Error = "the render process stopped (code " + c + ")"; }
                 }
             }
             catch (Exception ex) { t.State = "failed"; t.Error = ex.Message; }
             finally { t.Proc = null; try { File.Delete(f); File.Delete(f + ".stop"); } catch { } }
         }
 
-        public static void Cancel(RenderTask t) { if (t.State == "running" || t.State == "paused") { if (t.Paused) Pause(t, false); t.StopNow = true; } else if (t.State == "waiting") { t.State = "stopped"; Save(); Fire(); } }
+        public static void Cancel(RenderTask t) { if (Active(t)) { t.Info = "cancelling…"; t.StopNow = true; if (t.Paused) Pause(t, false); Fire(); } else if (t.State == "waiting") { t.State = "stopped"; Save(); Fire(); } }
         public static void Retry(RenderTask t) { if (t.State == "failed" || t.State == "stopped" || t.State == "done") { t.State = "waiting"; t.Error = ""; t.Progress = 0; Save(); Start(); } }
         /// Pause: the whole process tree is suspended (the memory of the graphics card stays reserved), then goes on exactly where it was.
         public static void Pause(RenderTask t, bool on) { var p = t.Proc; if (p == null) return; try { ProcTree.Suspend(p.Id, on); t.Paused = on; t.State = on ? "paused" : "running"; } catch { } Fire(); }
@@ -183,16 +207,16 @@ namespace FFmpegForge
             try
             {
                 string q = Convert.ToBase64String(Encoding.UTF8.GetBytes(MiniJson.Write(new Dictionary<string, object> { { "kind", t.Kind }, { "p", t.P }, { "title", t.Title } }))); t.Info = "sending the file to " + n[0]; Fire();
-                var r = Req(n, "/api/worker/task?name=" + Uri.EscapeDataString(Path.GetFileName(t.Input)) + "&ext=" + Uri.EscapeDataString(Path.GetExtension(t.Output)) + "&task=" + Uri.EscapeDataString(q), "POST"); r.ContentType = "application/octet-stream"; r.AllowWriteStreamBuffering = false; r.ContentLength = new FileInfo(t.Input).Length; using (var u = r.GetRequestStream()) using (var f = File.OpenRead(t.Input)) f.CopyTo(u, 1 << 20);
+                var r = Req(n, "/api/worker/task?name=" + Uri.EscapeDataString(Path.GetFileName(t.Input)) + "&ext=" + Uri.EscapeDataString(Path.GetExtension(t.Output)) + "&task=" + Uri.EscapeDataString(q), "POST"); r.ContentType = "application/octet-stream"; r.AllowWriteStreamBuffering = false; r.ContentLength = new FileInfo(t.Input).Length; using (var u = r.GetRequestStream()) using (var f = File.OpenRead(t.Input)) { var buf = new byte[1 << 20]; int k; while ((k = f.Read(buf, 0, buf.Length)) > 0) { if (t.StopNow) throw new Exception("cancelled"); u.Write(buf, 0, k); } }
                 string id = MiniJson.Str(MiniJson.Parse(Text(r)), "id"); if (id == null) throw new Exception("the node refused the task"); int bad = 0;
                 while (true)
                 {
-                    Thread.Sleep(1500); if (t.StopNow) { try { Text(Req(n, "/api/worker/task/stop?id=" + id, "POST")); } catch { } t.State = "stopped"; return; } object d; try { d = MiniJson.Parse(Text(Req(n, "/api/worker/task/state?id=" + id, "GET"))); bad = 0; } catch { if (++bad > 20) throw; continue; }
+                    Thread.Sleep(1500); if (t.StopNow) { try { Text(Req(n, "/api/worker/task/stop?id=" + id, "POST")); } catch { } t.State = "stopped"; t.Info = ""; return; } object d; try { d = MiniJson.Parse(Text(Req(n, "/api/worker/task/state?id=" + id, "GET"))); bad = 0; } catch { if (++bad > 20) throw; continue; }
                     t.Progress = MiniJson.Num(d, "progress", 0) * 0.98; t.Info = MiniJson.Str(d, "info") ?? ""; string st = MiniJson.Str(d, "state"); Fire(); if (st == "failed" || st == "stopped") throw new Exception(MiniJson.Str(d, "error") ?? st);
                     if (st == "done") { Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(t.Output))); using (var a = Req(n, "/api/worker/task/result?id=" + id, "GET").GetResponse()) using (var s = a.GetResponseStream()) using (var f = File.Create(t.Output + ".part")) s.CopyTo(f, 1 << 20); if (File.Exists(t.Output)) File.Delete(t.Output); File.Move(t.Output + ".part", t.Output); t.State = "done"; t.Progress = 1; t.Info = ""; return; }
                 }
             }
-            catch (Exception ex) { string m = ex.Message; t.Node = ""; t.Local = true; t.State = "waiting"; t.Info = n[0] + " failed (" + m + "): rendered on this computer"; }
+            catch (Exception ex) { if (t.StopNow) { t.State = "stopped"; t.Info = ""; t.Node = ""; return; } string m = ex.Message; t.Node = ""; t.Local = true; t.State = "waiting"; t.Info = n[0] + " failed (" + m + "): rendered on this computer"; }
         }
     }
 

@@ -117,7 +117,7 @@ namespace FFmpegForge
         }
 
         /// Finds the faces every few frames on the way and keeps the frames of the original for ProtectNode.
-        class FaceTrack : LabNode
+        internal class FaceTrack : LabNode
         {
             readonly Dictionary<int, LabFrame> tap; readonly SortedDictionary<int, List<RectangleF>> seen = new SortedDictionary<int, List<RectangleF>>(); int last = -1000; public int Count;
             public FaceTrack(Dictionary<int, LabFrame> t) { tap = t; Name = "Face Preserve"; }
@@ -208,7 +208,7 @@ namespace FFmpegForge
         }
         public static int Mux(string video, Job src, string outPath, string ext, Func<bool> cancel, out string err) { return Fx.Run("-i " + Fx.Q(video) + " -i " + Fx.Q(src.Path) + " -map 0:v:0 -map 1:a? -map_metadata 1 -map_chapters 1 -c:v copy " + Enc5.Audio(src, ext) + (ext == ".mp4" ? " -movflags +faststart" : "") + " " + Fx.Q(outPath), src.Duration, null, null, cancel, out err); }
 
-        static string PickModel(Plan p, int ow) { double free = GpuEngine.FreeVram(); return AiRun.Ready.Where(m => m.MinGb <= free + 0.5 || m.MinGb == 0).OrderByDescending(m => m.Compressed * 0.3 + m.Texture * 0.25 + m.Faithful * 0.35 + m.Temporal * 0.3 + (m.Key == "fhq" ? 0.1 : 0)).Select(m => m.Key).FirstOrDefault() ?? "fhq"; }
+        static string PickModel(Plan p, int ow) { double free = GpuEngine.FreeVram(); return AiRun.Ready.Where(m => !m.Manual && (m.MinGb <= free + 0.5 || m.MinGb == 0)).OrderByDescending(m => m.Compressed * 0.3 + m.Texture * 0.25 + m.Faithful * 0.35 + m.Temporal * 0.3 + (m.Key == "fhq" ? 0.1 : 0)).Select(m => m.Key).FirstOrDefault() ?? "fhq"; }
 
         /// Face model with identity control over a whole file (lossless result).
         public static int Faces(string src, string dst, R3Settings s, Action<double> prog, Action<string> log, Func<bool> cancel, out string err)

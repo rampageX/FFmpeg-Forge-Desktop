@@ -15,9 +15,9 @@ using System.Windows.Forms;
 #else
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.5", FrameworkDisplayName = ".NET Framework 4.5")]
 #endif
-[assembly: System.Reflection.AssemblyVersion("5.0.1.1")]
-[assembly: System.Reflection.AssemblyFileVersion("5.0.1.1")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.01-r2")]
+[assembly: System.Reflection.AssemblyVersion("2027.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2027.0.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2027.01")]
 
 namespace FFmpegForge
 {
@@ -32,7 +32,13 @@ namespace FFmpegForge
 #endif
             if (args.Length >= 1 && args[0] == "--cli") { Environment.ExitCode = ForgeCli.Execute(args.Skip(1).ToArray()); return; }
             // 4.2 Download a video on its own (also ForgeDownloader.exe): FFmpegForge.exe --download [link]
+            // FFmpeg Forge Photoshop: ForgePhotoshop.exe is this same program; --photoshop is the engine of the plug-in, without argument it is the setup
+            if (PsSetup.Mine(args)) { PsSetup.Main_(args); return; }
             if (args.Length >= 1 && args[0] == "--download") { Environment.ExitCode = DownloaderApp.Run(args.Skip(1).ToArray(), null); return; }
+#if !FORGE_LEGACY
+            // the code used at the start is compiled in advance on another core (profile written by the previous starts)
+            try { string pr = System.IO.Path.Combine(AppPaths.DataDir, "startup"); System.IO.Directory.CreateDirectory(pr); System.Runtime.ProfileOptimization.SetProfileRoot(pr); System.Runtime.ProfileOptimization.StartProfile(args.Length > 0 && args[0].StartsWith("--") ? args[0].Trim('-') + ".prof" : "main.prof"); } catch { }
+#endif
             // never close silently: any unexpected error is shown and written to FFmpegForge-error.log
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => Report(e.Exception, false);
@@ -57,8 +63,9 @@ namespace FFmpegForge
                 // 5.0 Forge Studio on its own: FFmpegForge.exe --studio [project or media…], or a double-clicked .forgeproject
                 if (args.Length >= 1 && (args[0] == "--studio" || args[0].EndsWith(".forgeproject", StringComparison.OrdinalIgnoreCase)))
                 {
-                    AiRun.Init(); GpuEngine.Apply(); RenderQueue.Load(); var media = args.Where(a => a != "--studio").ToArray(); var st = new ForgeStudioForm(null); if (media.Length > 0) st.Shown += (s, e) => st.Import(media, true); Application.Run(st); RenderManagerForm.WaitAll(); return;
+                    AiRun.Init(); System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { GpuEngine.Apply(); } catch { } }); RenderQueue.Load(); var media = args.Where(a => a != "--studio").ToArray(); var st = new ForgeStudioForm(null); if (media.Length > 0) st.Shown += (s, e) => st.Import(media, true); Application.Run(st); RenderManagerForm.WaitAll(); return;
                 }
+                if (args.Length >= 1 && args[0] == "--stems") { StemForm.Run(args.Length > 1 ? args[1] : null); return; }      // 2027.0
                 if (args.Length >= 3 && args[0] == "--demucs") { DemucsQuickForm.Run(args[1], args.Skip(2).ToArray()); return; }
                 if (args.Length >= 1 && (args[0] == "--register-shell" || args[0] == "--unregister-shell"))
                 {

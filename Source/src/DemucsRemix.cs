@@ -7,8 +7,8 @@ using System.Text;
 namespace FFmpegForge
 {
     /// 4.1: places the stems separated by Demucs (vocals, drums, bass, guitar, piano, other) in a real 7.1, a
-    /// 7.1.6 channel bed (Atmos-style layout: 7.1 + 6 height channels). In 7.1.6 the stems follow an order of
-    /// importance: vocals, drums, bass, piano, guitar, then the other instruments. Every stem gets its own position, the bass
+    /// 7.1.6 channel bed (Atmos-style layout: 7.1 + 6 height channels). 2027.0: in 7.1.6 the stems stand one behind the
+    /// other: the voice in front, then the synth, the strings, the guitar, the piano, and the other instruments at the back. Every stem gets its own position, the bass
     /// feeds the LFE, the ambience and the instruments are spread to the surrounds and the heights with small
     /// delays so the channels stay decorrelated (no phantom collapse). Channel-based: not Dolby Atmos objects.
     public static class DemucsRemix
@@ -62,15 +62,46 @@ namespace FFmpegForge
             }
         }
 
+        /// 2027.0, 7.1.6: the scene from front to back. The voice is the only one in the centre; what stands further away moves to the sides,
+        /// the rear and the heights, arrives a little later and is a little softer in the treble.
+        static List<Send> Sends716(string stem)
+        {
+            switch (stem)
+            {
+                case "vocals": return new List<Send> {
+                    S(null, false, "FC", "0.5*c0+0.5*c1", "FL", "0.2*c0", "FR", "0.2*c1"),
+                    S("adelay=21|27,highpass=f=400,lowpass=f=8000", true, "TFL", "0.07*c0", "TFR", "0.07*c1") };
+                case "drums": return new List<Send> {
+                    S(null, false, "FL", "0.6*c0", "FR", "0.6*c1", "SL", "0.2*c0", "SR", "0.2*c1"),
+                    S("highpass=f=3500,adelay=4|6", true, "TFL", "0.24*c0", "TFR", "0.24*c1") };
+                case "bass": return new List<Send> {
+                    S(null, false, "FL", "0.24*c0+0.2*c1", "FR", "0.2*c0+0.24*c1"),
+                    S("lowpass=f=120,lowpass=f=120", false, "LFE", "0.45*c0+0.45*c1") };
+                case "synth": return new List<Send> {                       // just behind the voice: wide, in front, a little above
+                    S("adelay=5|7", false, "FL", "0.62*c0", "FR", "0.62*c1", "SL", "0.16*c0", "SR", "0.16*c1"),
+                    S("adelay=9|11,highpass=f=200", true, "TFL", "0.36*c0", "TFR", "0.36*c1") };
+                case "strings": return new List<Send> {                     // behind the synth: a curtain from the front sides to the ceiling
+                    S("adelay=9|11,treble=g=-1:f=6000", false, "FL", "0.34*c0", "FR", "0.34*c1", "SL", "0.5*c0", "SR", "0.5*c1"),
+                    S("adelay=14|17,highpass=f=200", true, "TFL", "0.22*c0", "TFR", "0.22*c1", "TSL", "0.36*c0", "TSR", "0.36*c1") };
+                case "guitar": return new List<Send> {                      // on the sides, a little more on the left
+                    S("adelay=12|14,treble=g=-1.5:f=6000", false, "SL", "0.62*c0+0.1*c1", "SR", "0.5*c1", "FL", "0.18*c0", "FR", "0.12*c1", "BL", "0.24*c0", "BR", "0.18*c1"),
+                    S("adelay=18|21,highpass=f=300", true, "TSL", "0.2*c0", "TSR", "0.16*c1") };
+                case "piano": return new List<Send> {                       // between the sides and the rear, a little more on the right
+                    S("adelay=15|17,treble=g=-2:f=6000", false, "SR", "0.46*c1", "SL", "0.36*c0", "BR", "0.5*c1+0.08*c0", "BL", "0.4*c0"),
+                    S("adelay=21|24,highpass=f=300", true, "TSL", "0.14*c0", "TSR", "0.18*c1", "TBL", "0.16*c0", "TBR", "0.2*c1") };
+                default: return new List<Send> {                            // the rest of the music: the back of the room and the rear heights
+                    S("adelay=18|20,treble=g=-2.5:f=6000", false, "BL", "0.62*c0", "BR", "0.62*c1", "SL", "0.2*c0", "SR", "0.2*c1"),
+                    S("adelay=24|27,highpass=f=200", true, "TBL", "0.44*c0", "TBR", "0.44*c1", "TSL", "0.14*c0", "TSR", "0.14*c1") };
+            }
+        }
+
         static string F(double v) { return v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture); }
 
         // ---------------------------------------------------------------- 7.1.6 priority
-        // 7.1.6 keeps the placement of the sends above and sets a clear order of importance: the vocals up front
-        // (louder, with presence), then the drums, the bass, the piano, the guitar, and the other instruments
-        // (background music) last but still clearly audible. dB applied to each stem (measured with the sends above:
-        // vocals 0, drums -1.5, bass -2.5, piano -3.5, guitar -4.5, other -5.5 dB); the vocals also get a presence EQ.
+        // 2027.0: level of each stem after its sends (measured with the same noise in every stem): vocals 0, drums -2.5, synth -3, bass -3.5,
+        // strings -4, guitar -5, piano -6, the other instruments -7 dB. The vocals also get a presence EQ.
         static readonly Dictionary<string, double> Priority716 = new Dictionary<string, double> {
-            { "vocals", 1.5 }, { "drums", -1.9 }, { "bass", -2.5 }, { "piano", -2.4 }, { "guitar", -3.4 }, { "other", -7.6 }, { "instrumental", -7.6 } };
+            { "vocals", 2 }, { "drums", -1.5 }, { "bass", 1.2 }, { "synth", -2.6 }, { "strings", -3.3 }, { "guitar", -4 }, { "piano", -4.9 }, { "other", -6.9 }, { "instrumental", -6.9 } };
         const string VocalPresence = "highpass=f=80,equalizer=f=3000:t=q:w=1:g=2.5";
 
         static string StemPre(string stem, bool heights)
@@ -102,7 +133,7 @@ namespace FFmpegForge
             int idx = 0, k = 0;
             foreach (var kv in stems.OrderBy(x => x.Key))
             {
-                var sends = Sends(kv.Key).Where(s => heights || !s.Height).ToList();
+                var sends = (heights ? Sends716(kv.Key) : Sends(kv.Key == "synth" || kv.Key == "strings" ? "other" : kv.Key)).Where(s => heights || !s.Height).ToList();
                 // drop gains on channels the layout does not have
                 foreach (var s in sends) foreach (var ch in s.G.Keys.ToList()) if (!chans.Contains(ch)) s.G.Remove(ch);
                 sends = sends.Where(s => s.G.Count > 0).ToList();
@@ -153,6 +184,7 @@ namespace FFmpegForge
             }
             string script = Path.Combine(Path.GetTempPath(), "FFmpegForge-remix-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
             File.WriteAllText(script, fc.ToString());
+            if (heights) log("From front to back: " + string.Join(", ", new[] { "vocals", "synth", "strings", "guitar", "piano", "other", "instrumental" }.Where(stems.ContainsKey).Select(x => x == "other" ? "other instruments" : x).ToArray()) + ". Drums and bass hold the front.");
             log(bedName + " remix: " + string.Join(", ", stems.Keys.OrderBy(x => x).ToArray()) + " placed in " + chans.Length + " channels.");
             int code = Runner.Run("-hide_banner -nostdin -y -loglevel error -progress pipe:1 -nostats " + ins + Fx.GraphFile(script) + " " + maps + enc, 0, p => { }, l => log("  " + l), cancel, out error);
             try { File.Delete(script); } catch { }
@@ -165,7 +197,7 @@ namespace FFmpegForge
                 log("Dolby Atmos master (ADM Broadcast Wave, Dolby Atmos Master ADM profile): 7.1.2 bed (L R C LFE Lss Rss Lrs Rrs Lts Rts) + 4 height objects (top front / top rear), 48 kHz 24-bit. Opens in Dolby Atmos tools (Renderer, Resolve, Logic, Nuendo, Pro Tools) as an Atmos session.");
                 return outp;
             }
-            if (heights) log("Order of importance: vocals up front, then drums, bass, piano, guitar, and the background music (other instruments) last but audible.");
+            
             if (heights && format != 3) log("Channel order: " + string.Join(" ", chans) + " (a " + chans.Length + "-channel file: Atmos-style " + bedName + " bed, not Dolby Atmos objects).");
             return outp;
         }

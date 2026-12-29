@@ -207,7 +207,7 @@ namespace FFmpegForge
         /// 3.0.1.5: upscaling models offered after the resolution (GPU: libplacebo shaders / scalers, SeedVR2: CUDA).
         // 4.3: ResolveNext Lite, Real-ESRGAN (AnimeVideo v3, General v3, x4plus), NomosUni SPAN, Nomos2 / NomosWebPhoto RealPLKSR and
         // NomosUni DAT removed from the Explorer menu (ResolveNext Lite stays in the AI Upscale section of the main window)
-        public static readonly string[] QuickModels = { "secam", "recavsr", "dvd1080", "heart", "vosr", "flashvsr", "kdsr4", "kdsr2", "kdsr1", "unideblur", "mogenormal", "fxq", "fhq", "f4k", "fsr", "fsr2", "fsr3", "nis", "sgsr", "anime4k", "ewa", "lanczos", "spline", "bicubic", "nearest", "rtxvsr", "rtxhdr", "dlss", "seedvr2", "sv2m0", "sv2m1", "sv2m2", "sv2m3", "sv2m4", "sv2m5", "sv2m6", "sv2m7", "sv2m8", "sv2m9" };      // 4.3: every SeedVR2 model
+        public static readonly string[] QuickModels = { "winky", "winkyfast", "steppe", "mirnet", "mirnetdn", "cq", "secam", "recavsr", "dvd1080", "heart", "vosr", "flashvsr", "kdsr4", "kdsr2", "kdsr1", "unideblur", "mogenormal", "fxq", "fhq", "f4k", "fsr", "fsr2", "fsr3", "nis", "sgsr", "anime4k", "ewa", "lanczos", "spline", "bicubic", "nearest", "rtxvsr", "rtxhdr", "dlss", "seedvr2", "sv2m0", "sv2m1", "sv2m2", "sv2m3", "sv2m4", "sv2m5", "sv2m6", "sv2m7", "sv2m8", "sv2m9" };      // 4.3: every SeedVR2 model
 
         /// RTX TrueHDR writes 10-bit HDR10: offered for the 10-bit codecs only.
         static readonly string[] HdrCodecs = { "h265-10", "h266", "prores-hq", "prores-xq", "ffv1" };
@@ -247,7 +247,7 @@ namespace FFmpegForge
                 case "recavsr": return RecaVsr.Short;
                 case "resolvenextlite": return ResolveNextLite.Short;
                 case "nomosdat": case "dvd1080": case "esranime": case "esrgen": case "spanuni": case "plksr": case "plksrphoto": case "esrx4":
-                case "heart": case "vosr": case "unideblur": case "mogenormal": case "kdsr4": case "kdsr2": case "kdsr1": case "flashvsr": return AiUpscale.Find(key).Short;      // 4.3
+                case "winky": case "winkyfast": case "steppe": case "mirnet": case "mirnetdn": case "cq": case "heart": case "vosr": case "unideblur": case "mogenormal": case "kdsr4": case "kdsr2": case "kdsr1": case "flashvsr": return AiUpscale.Find(key).Short;      // 4.3
                 case "seedvr2": return "SeedVR2 1.4B";
                 case "sv2m0": case "sv2m1": case "sv2m2": case "sv2m3": case "sv2m4": case "sv2m5": case "sv2m6": case "sv2m7": case "sv2m8": case "sv2m9": return SeedEngine.QuickShort(key);
                 case "rtxvsr": return "RTX Video SR";
@@ -257,7 +257,7 @@ namespace FFmpegForge
                 case "nis": return "NIS"; case "sgsr": return "SGSR"; case "anime4k": return "Anime4K";
                 case "ewa": return "EWA Lanczos Sharp"; case "lanczos": return "Lanczos"; case "spline": return "Spline";
                 case "bicubic": return "Bicubic"; case "nearest": return "Nearest";
-                default: return key;
+                default: { if (OpenModelDb.Is(key)) { var od = OpenModelDb.ToModel(key); if (od != null) return od.Short; } return key; }     // 2027.0
             }
         }
 
@@ -292,6 +292,9 @@ namespace FFmpegForge
             return l;
         }
 
+        /// 2027.0: the formats and sizes a model of OpenModelDB can be used for.
+        public static bool OmdbSize(string id) { var p = (id ?? "").Split(':'); if (p.Length != 3 || (p[0] != "s" && p[0] != "i")) return false; var c = (p[0] == "s" ? StudioCodecs : StudioImages).FirstOrDefault(x => x.Key == p[1]); var z = SizeOf(p[2]); return c != null && z != null && c.Key != "h263" && z.W <= 21504; }
+
         /// Ids that open the window: "open:video", "open:image:ai", "last:video" (nothing chosen yet), and those of the menus of 4.x.
         public static bool IsAsk(string id) { return id != null && (id.EndsWith(":?") || id.StartsWith("pick:") || id.StartsWith("open:")); }
         public static void Ask(string id, out MediaKind kind, out string start, out string focus)
@@ -323,6 +326,11 @@ namespace FFmpegForge
             var pm = (id ?? "").Split(':');
             if (pm.Length == 4 && (pm[0] == "s" || pm[0] == "i"))
             {
+                if (OpenModelDb.Is(pm[3]))      // 2027.0: any model of OpenModelDB, also at the original size (the picture then gets the size of the model)
+                {
+                    var om = OpenModelDb.Get(pm[3]); var ob = om == null || !OmdbSize(pm[0] + ":" + pm[1] + ":" + pm[2]) ? null : Find(pm[0] + ":" + pm[1] + ":" + pm[2]); if (ob == null) return null; ob.Id = id; ob.Model = pm[3]; string osh = ModelShort(pm[3]); ob.Label += "  ·  " + osh;
+                    if (ob.Suffix != null && ob.Suffix.EndsWith(")")) ob.Suffix = ob.Suffix.Substring(0, ob.Suffix.Length - 1) + ", " + osh + ")"; return ob;
+                }
                 if (!QuickModels.Contains(pm[3]) || (pm[0] == "i" && (pm[3] == "fsr2" || pm[3] == "fsr3"))) return null;
                 string mt; var allowed = ModelChoices(pm[0] + ":" + pm[1] + ":" + pm[2], out mt);
                 if (allowed == null || !allowed.Any(x => x.Key == id)) return null;
@@ -437,9 +445,9 @@ namespace FFmpegForge
                 {
                     int n = 1; string kn = ExplorerMenu.KindName(kind); Action<string, string, string, bool, bool> add = (label, icon, args, sep, single) => { using (var k = shell.CreateSubKey((n++).ToString())) { Command(k, label, icon, args + " \"%1\"", sep); if (single) k.SetValue("MultiSelectModel", "Single"); } };
                     add("Convert…", "sliders", "--quick open:" + kn, false, false); add(LastLabel(kn), "refresh", "--quick last:" + kn, false, false);
-                    if (kind == MediaKind.Video) { add("To MP4", "film", "--quick s:easy:src", true, false); add("To MP3 (sound only)", "note", "--quick v-mp3", false, false); add("Enlarge or repair with AI…", "sparkle", "--quick open:video:ai", true, false); add("AutoPilot: analyse and improve…", "ai", "--autopilot", false, true); }
-                    else if (kind == MediaKind.Image) { add("To JPEG", "image", "--quick i:jpeg:src", true, false); add("To PNG", "image", "--quick i:png8:src", false, false); add("Enlarge or repair with AI…", "sparkle", "--quick open:image:ai", true, false); }
-                    else { add("To MP3", "note", "--quick mp3", true, false); add("To FLAC (lossless)", "note", "--quick flac", false, false); add("Surround remix 7.1 / Dolby Atmos…", "speaker", "--demucs ?", true, false); }
+                    if (kind == MediaKind.Video) { add("To MP4", "film", "--quick s:easy:src", true, false); add("To MP3 (sound only)", "note", "--quick v-mp3", false, false); add("Enlarge or repair with AI…", "sparkle", "--quick open:video:ai", true, false); add("664 AI models (OpenModelDB)…", "search", "--quick open:video:omdb", false, false); add("Stem Studio: voices and instruments…", "wave", "--stems", false, true); add("AutoPilot: analyse and improve…", "ai", "--autopilot", false, true); }
+                    else if (kind == MediaKind.Image) { add("To JPEG", "image", "--quick i:jpeg:src", true, false); add("To PNG", "image", "--quick i:png8:src", false, false); add("Enlarge or repair with AI…", "sparkle", "--quick open:image:ai", true, false); add("664 AI models (OpenModelDB)…", "search", "--quick open:image:omdb", false, false); }
+                    else { add("To MP3", "note", "--quick mp3", true, false); add("To FLAC (lossless)", "note", "--quick flac", false, false); add("Stem Studio: voices and instruments…", "wave", "--stems", true, true); add("Surround remix 7.1 / Dolby Atmos…", "speaker", "--demucs ?", false, false); }
                     add("Open in FFmpeg Forge", "bolt", "", true, true);
                 }
             foreach (var e in Extensions())
@@ -616,6 +624,7 @@ namespace FFmpegForge
         public static bool InitFFmpeg()
         {
             string saved; Settings.TryGetValue("ffmpeg", out saved);
+            string saved0; if (string.IsNullOrEmpty(AiDenoise.Dir) && Settings.TryGetValue("ai_dn_dir", out saved0)) AiDenoise.Dir = saved0;      // 2027.0: the AI runtime installed in another folder
             return Runner.AutoDetect(saved);
         }
 
@@ -893,10 +902,10 @@ namespace FFmpegForge
                 {
                     int y = Theme.S(4) + i * RowH - top; if (y + RowH < 0 || y > Height) continue; var it = f.items[i]; bool run = !it.Done && it.Status != "Waiting"; Color c = it.Failed ? Theme.Error : it.Done ? Theme.Success : run ? Theme.Cyan : Theme.Muted;
                     var box = new RectangleF(Theme.S(12) + 0.5f, y + 3.5f, Width - Theme.S(24) - 1, RowH - 7); using (var p = Theme.Round(box, Theme.S(7))) { using (var b = new SolidBrush(i == hover && it.Done ? Theme.CardHover : Theme.Panel)) g.FillPath(b, p); using (var pen = new Pen(run ? Theme.BlueDeep : Theme.Border)) g.DrawPath(pen, p); }
-                    Icons.Draw(g, it.Failed ? "error" : it.Done ? "check" : run ? "process" : "clock", new RectangleF(box.X + Theme.S(14), y + (RowH - Theme.S(24)) / 2f, Theme.S(24), Theme.S(24)), c); int x = (int)box.X + Theme.S(52), w = (int)box.Right - x - Theme.S(14); string st = it.Failed ? it.Status == "Cancelled" ? "Cancelled" : "Failed, click to see why" : it.Done ? "Done, click to show the file" : it.Status;
+                    Icons.Draw(g, it.Failed ? "error" : it.Done ? "check" : run ? "process" : "clock", new RectangleF(box.X + Theme.S(14), y + (RowH - Theme.S(24)) / 2f, Theme.S(24), Theme.S(24)), c); int x = (int)box.X + Theme.S(52), w = (int)box.Right - x - Theme.S(14); bool prep = run && RunStatus.Active; string pn = run && !prep ? RunStatus.Note : null, st = it.Failed ? it.Status == "Cancelled" ? "Cancelled" : "Failed, click to see why" : it.Done ? "Done, click to show the file" : prep ? RunStatus.Head : it.Status;
                     int sw = Math.Min(w / 2, TextRenderer.MeasureText(g, st, fSub, new Size(4000, 200), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 4); TextRenderer.DrawText(g, System.IO.Path.GetFileName(it.Path), fName, new Rectangle(x, y + Theme.S(10), w - sw - Theme.S(12), Theme.S(22)), Theme.Text, one); TextRenderer.DrawText(g, st, fSub, new Rectangle(x + w - sw, y + Theme.S(10), sw, Theme.S(22)), c, one | TextFormatFlags.Right);
-                    TextRenderer.DrawText(g, it.Done && it.Output != null ? System.IO.Path.GetFileName(it.Output) : "To " + f.Say(it.Preset), fSub, new Rectangle(x, y + Theme.S(31), w, Theme.S(18)), Theme.Muted, one);
-                    if (run) { var br = new RectangleF(x, y + RowH - Theme.S(15), w, Theme.S(4)); using (var p = Theme.Round(br, Theme.S(2))) using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p); if (it.Progress > 0) { br.Width = Math.Max(Theme.S(4), (float)(w * Math.Min(1, it.Progress))); using (var p = Theme.Round(br, Theme.S(2))) using (var b = new SolidBrush(Theme.Cyan)) g.FillPath(b, p); } }
+                    TextRenderer.DrawText(g, it.Done && it.Output != null ? System.IO.Path.GetFileName(it.Output) : prep && RunStatus.Detail != null ? RunStatus.Detail : "To " + f.Say(it.Preset) + (pn == null ? "" : "  ·  " + pn), fSub, new Rectangle(x, y + Theme.S(31), w, Theme.S(18)), Theme.Muted, one);
+                    if (run) { var br = new RectangleF(x, y + RowH - Theme.S(15), w, Theme.S(4)); if (prep) { RunStatus.Paint(g, br, Theme.Card, Theme.Cyan); continue; } using (var p = Theme.Round(br, Theme.S(2))) using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, p); if (it.Progress > 0) { br.Width = Math.Max(Theme.S(4), (float)(w * Math.Min(1, it.Progress))); using (var p = Theme.Round(br, Theme.S(2))) using (var b = new SolidBrush(Theme.Cyan)) g.FillPath(b, p); } }
                 }
             }
         }
@@ -946,6 +955,15 @@ namespace FFmpegForge
             status.BringToFront(); bar.BringToFront();
             Controls.Add(list); Controls.Add(foot); Controls.Add(head); list.BringToFront(); Fit();
             ffmpegOk = QuickConvert.InitFFmpeg();
+            // 5.1: download and loading of the models, twice a second (nothing else moves during that time)
+            var tick = new System.Windows.Forms.Timer { Interval = 400 }; bool was = false;
+            tick.Tick += (s, e) =>
+            {
+                bool on = RunStatus.Active && worker != null && worker.IsAlive && !cancel; if (on || was || RunStatus.Note != null) list.Invalidate();
+                if (on) { status.Text = RunStatus.Downloading ? RunStatus.Hint : "Preparing the model…"; if (items.Count == 1) bar.Value = Math.Max(0, RunStatus.Percent); } else if (was) { status.Text = cancel ? "Stopping…" : "Converting…"; UpdateFooter(); }
+                was = on;
+            };
+            tick.Start(); Disposed += (s, e) => tick.Dispose();
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); }
@@ -1087,6 +1105,25 @@ namespace FFmpegForge
             });
         }
 
+        /// Photoshop plug-in: one picture, without the window. Returns the file written, or null (err: why).
+        internal string One(string id, string path, string outDir, Action<string, double> say, Func<bool> stop, out string err)
+        {
+            err = null; var p = QuickConvert.Find(id); if (p == null) { err = "This size is not possible with this model."; return null; }
+            var it = new Item { Preset = p, Path = path, OutDir = outDir }; cancel = false; bool over = false;
+            var watch = new Thread(() =>
+            {
+                while (!over)
+                {
+                    if (stop()) cancel = true; string head = RunStatus.Active ? RunStatus.Head : null, det = RunStatus.Detail; double pc = RunStatus.Percent;
+                    if (head != null) say(head + (det != null ? "\n" + det : ""), pc >= 0 ? pc : -1); else say(it.Status, it.Progress > 0 ? it.Progress : -1); Thread.Sleep(250);
+                }
+            }) { IsBackground = true }; watch.Start();
+            try { Convert(it); } catch (Exception ex) { it.Failed = true; lock (errors) errors[it] = ex.Message; }
+            finally { over = true; watch.Join(1500); if (pendingTemp != null) { VhsSecam.Cleanup(pendingTemp); pendingTemp = null; } }
+            if (it.Failed || it.Output == null || !File.Exists(it.Output)) { lock (errors) errors.TryGetValue(it, out err); err = err ?? it.Status; return null; }
+            return it.Output;
+        }
+
         void Convert(Item it)
         {
             QuickConvert.CurrentOut = it.OutDir;     // 4.0 watch folders
@@ -1135,7 +1172,7 @@ namespace FFmpegForge
                 // picture: SeedVR2 restores it to the frame size, then it is converted like any picture
                 seedPic = SeedEngine.BuildQuickImage(job, seedShort, out serr, SeedEngine.QuickModelFor(it.Preset.Model));
                 if (seedPic == null) { Fail(it, serr); return; }
-                SetRow(it, SeedEngine.QuickShort(it.Preset.Model) + "… (first run: model download)");
+                SetRow(it, SeedEngine.QuickShort(it.Preset.Model) + "…");
                 code = SeedEngine.RunQuick(seedPic, false, pr => { it.Progress = pr * 0.9; SetRow(it, SeedEngine.QuickShort(it.Preset.Model) + "  " + (int)Math.Round(pr * 100) + " %"); }, l => { }, () => cancel, out lastErr);
                 if (code != 0)
                 {
@@ -1236,16 +1273,20 @@ namespace FFmpegForge
             {
                 // 4.3: NomosUni DAT x4 — pictures: a x4 PNG then the normal conversion; videos: one pass (ConvertAiVideo)
                 string miss = AiUpscale.Missing(aiModel);          // 4.3: Explorer models (HEART, VOSR, UniMotionDeblur, MoGe-2) have their own check
-                if (miss != null && aiModel.Engine != null)
+                if (miss != null && aiModel.Engine != null && aiModel.Engine != "omdbx")
                 {
                     // 4.3: offered right here (like SeedVR2): install, wait for the console window, then convert
                     string ierr;
                     if (!EnsureExplorerModel(it, aiModel, out ierr)) { if (cancel) { it.Done = true; it.Failed = true; SetRow(it, "Cancelled"); return; } Fail(it, aiModel.Short + ": " + ierr); return; }
                     miss = AiUpscale.Missing(aiModel);
                 }
+                if (miss != null && OpenModelDb.Is(aiModel.Key))      // 2027.0: the AI runtime is offered right here
+                {
+                    string re; if (!AiRuntimeSetup.Ensure(aiModel.Short, t => { var a = DialogResult.No; Invoke((Action)(() => a = MessageBox.Show(this, t, AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question))); return a == DialogResult.Yes; }, t => SetRow(it, t), () => cancel, out re)) { if (cancel) { it.Done = true; it.Failed = true; SetRow(it, "Cancelled"); return; } Fail(it, aiModel.Short + ": " + re); return; } miss = null;
+                }
                 if (miss != null) { Fail(it, aiModel.Short + ": " + miss); return; }
                 string merr;
-                string mpath = AiUpscale.EnsureModel(aiModel, (st, pr) => { it.Progress = pr * 0.05; SetRow(it, st + " " + (int)Math.Round(pr * 100) + " %"); }, () => cancel, out merr);
+                string mpath = AiUpscale.EnsureModel(aiModel, (st, pr) => { it.Progress = pr * 0.05; SetRow(it, st + " " + (int)Math.Round(pr * 100) + " %"); }, () => cancel, out merr, it.Preset.Source == MediaKind.Image || job.Kind == MediaKind.Image);
                 if (mpath == null) { if (cancel) { it.Done = true; it.Failed = true; SetRow(it, "Cancelled"); return; } Fail(it, aiModel.Short + ": " + merr); return; }
                 string tmp = Path.Combine(Path.GetTempPath(), "FFmpegForge-NomosDAT-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 try { Directory.CreateDirectory(tmp); } catch (Exception ex) { Fail(it, ex.Message); return; }
@@ -1279,11 +1320,17 @@ namespace FFmpegForge
                 if (job.Height > job.Width && !it.Preset.Custom) { int t = bw; bw = bh; bh = t; }
                 int iw, ih;
                 AiUpscale.InputSize(aiModel, src, sar, bw, bh, out iw, out ih);
-                if (!pic) { ConvertAiVideo(it, aiModel, mpath, job, src, iw, ih, preVf, rn, rd); return; }
+                int os = AiUpscale.OutScale(aiModel, iw, ih, bw, bh);
+                if (bw <= 0)      // 2027.0, original size: the size of the model, within what the format can hold
+                {
+                    var oc = (pic ? QuickConvert.StudioImages : QuickConvert.StudioCodecs).FirstOrDefault(x => x.Key == it.Preset.Id.Split(':')[1]); int mx = Math.Min(oc == null ? 16384 : oc.MaxW, 21504); if (!pic && mx > 8192 && it.Preset.CodecKey != null && !it.Preset.CodecKey.StartsWith("prores") && it.Preset.CodecKey != "ffv1") mx = 8192; double big = Math.Max(iw, ih) * (double)os;
+                    if (big > mx) { Fail(it, aiModel.Short + ": the result would be " + iw * os + " × " + ih * os + ", more than this format can hold (" + mx + "). Choose a size in the list instead of the original size."); return; }
+                }
+                if (!pic) { ConvertAiVideo(it, aiModel, mpath, job, src, iw, ih, preVf, rn, rd, os); return; }
                 string png = Path.Combine(tmp, "nomosdat.png");
-                var plan = AiUpscale.Plan(aiModel, mpath, src, iw, ih, true, null, "-frames:v 1 -update 1 \"" + png + "\"");
-                SetRow(it, aiModel.Short + " (" + iw * aiModel.Scale + " x " + ih * aiModel.Scale + ")…");
-                code = Rtx.RunDriver(plan, pr => { }, l => { }, () => cancel, out lastErr);
+                var plan = AiUpscale.Plan(aiModel, mpath, src, iw, ih, true, null, "-frames:v 1 -update 1 \"" + png + "\"", null, 0, 0, os);
+                SetRow(it, aiModel.Short + " (" + iw * os + " x " + ih * os + ")…");
+                code = Rtx.RunDriver(plan, pr => { }, l => { string cs = CqEnhancer.StatusOf(l); if (cs != null) SetRow(it, cs); }, () => cancel, out lastErr);
                 if (code != 0 || !File.Exists(png))
                 {
                     if (cancel) { it.Done = true; it.Failed = true; SetRow(it, "Cancelled"); return; }
@@ -1525,12 +1572,12 @@ namespace FFmpegForge
         /// frames are enlarged to the fitted size by RTX VSR, framed like a Blu-ray and encoded by the GPU encoder.
         /// 4.3: NomosUni DAT x4 on a video in one pass: FFmpeg decoder -> AI x4 -> final encoder (the preset's codec, Forge HQ
         /// fit into the frame, audio from the source file).
-        void ConvertAiVideo(Item it, AiUpscale.Model m, string mpath, Job orig, Job src, int iw, int ih, string preVf = null, int rn = 0, int rd = 0)
+        void ConvertAiVideo(Item it, AiUpscale.Model m, string mpath, Job orig, Job src, int iw, int ih, string preVf = null, int rn = 0, int rd = 0, int os = 0)
         {
             string serr, err, lastErr = null;
             var fake = (Job)typeof(object).GetMethod("MemberwiseClone", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(orig, null);
             fake.Path = Path.Combine(pendingTemp ?? Path.GetTempPath(), "ai-input.mkv");
-            fake.Width = iw * m.Scale; fake.Height = ih * m.Scale; fake.PixFmt = "rgb24"; fake.VideoCodec = "rawvideo";
+            if (os <= 0) os = m.Scale; fake.Width = iw * os; fake.Height = ih * os; fake.PixFmt = "rgb24"; fake.VideoCodec = "rawvideo";
             fake.FieldOrder = "progressive"; fake.FpsNum = rn > 0 ? rn : src.FpsNum; fake.FpsDen = rn > 0 ? rd : src.FpsDen;
             if (src.Duration > 0) fake.Duration = src.Duration;
             SetRow(it, "Checking the GPU…");
@@ -1550,7 +1597,7 @@ namespace FFmpegForge
                 // the picture comes from the AI (input 0), the sound from the source file (input 1)
                 after = after.Replace("-map 0:a", "-map 1:a").Replace("-map 0:s", "-map 1:s").Replace("-map 0:t", "-map 1:t").Replace("-map_metadata 0", "-map_metadata 1").Replace("-map_chapters 0", "-map_chapters 1");
                 string maps = after.Contains("-map ") ? "" : " -map 0:v:0 -map 1:a?";
-                var plan = AiUpscale.Plan(m, mpath, src, iw, ih, false, args.Substring(0, k), "-i \"" + orig.Path + "\"" + maps + " -shortest" + after, preVf, rn, rd);
+                var plan = AiUpscale.Plan(m, mpath, src, iw, ih, false, args.Substring(0, k), "-i \"" + orig.Path + "\"" + maps + " -shortest" + after, preVf, rn, rd, os);
                 bool gpuUp = args.Contains("hwupload_cuda") || args.Contains("libplacebo");
                 long lastUi = 0; var sw = Stopwatch.StartNew();
                 SetRow(it, m.Short + " (" + fake.Width + " x " + fake.Height + ")…");
@@ -1565,7 +1612,7 @@ namespace FFmpegForge
                         double el = sw.Elapsed.TotalSeconds;
                         string left = p > 0.01 ? "  ·  about " + TimeSpan.FromSeconds(el / p - el).ToString(@"h\:mm\:ss") + " left" : "";
                         SetRow(it, (int)Math.Round(p * 100) + " %  ·  " + m.Short + left);
-                    }, l => { }, () => cancel, out lastErr);
+                    }, l => { string cs = CqEnhancer.StatusOf(l); if (cs != null) SetRow(it, (int)Math.Round(it.Progress * 100) + " %  ·  " + cs); }, () => cancel, out lastErr);
                 }
                 catch (Exception ex) { code = -2; lastErr = ex.Message; }
                 if (code == 0 || cancel || !gpuUp) break;
@@ -1640,6 +1687,8 @@ namespace FFmpegForge
                 if (AiUpscale.Missing(m) == null) return true;
                 if (!AppPaths.IsWindows) { error = AiUpscale.Missing(m); return false; }
                 bool vosr = m.Engine == "vosr";
+                if (m.Engine == "winky" || m.Engine == "mirnet" || m.Engine == "steppe") { error = AiUpscale.Missing(m); return false; }      // 5.1: included, nothing to install
+                if (m.Engine == "cq") return EnsureCq(it, out error);        // 5.1: WanGP, shared with LTX 2.5 Upscale
                 if (m.Engine == "kdsr") return EnsureKandinskyImageSR(it, m, out error);
                 if (m.Engine == "dvsr") return EnsureDiffusionVsr(it, m, out error);        // 4.3: shared DiffusionVSR environment      // 4.3: its own environment
                 if (!vosr && !AiDenoise.Ready)
@@ -1676,6 +1725,44 @@ namespace FFmpegForge
                 if (miss != null) { error = "the installation did not finish (see its console window). " + miss; return false; }
                 return true;
             }
+        }
+
+        /// 5.1: LTX 2.5 CQ Enhancer needs WanGP (install_wangp.bat, the same installation as LTX 2.5 Upscale): asks once, runs the
+        /// installer in a console window and waits for it. The LoRA is downloaded afterwards (CqEnhancer.Ensure).
+        bool EnsureCq(Item it, out string error)
+        {
+            error = null;
+            if (CqEnhancer.Missing() == null) return true;
+            string root = LtxEngine.AppFolder(LtxEngine.Dir) != null && LtxEngine.Python(LtxEngine.App) == null ? LtxEngine.Dir : LtxEngine.DefaultInstallDir;
+            DialogResult answer = DialogResult.No;
+            Invoke((Action)(() =>
+            {
+                answer = MessageBox.Show(this,
+                    "LTX 2.5 CQ Enhancer runs on WanGP, which is not installed yet. FFmpeg Forge can install it now in:\n" + root + "\n\n" +
+                    "It needs a powerful NVIDIA card (16 GB of video memory or more advised), 32 GB of memory and about 100 GB of free disk space.\n" +
+                    "Downloads: WanGP, Python and PyTorch now (several GB), then the CQ LoRA (1.3 GB) and the LTX 2.5 model (tens of GB) at the first conversion.\n\n" +
+                    "WanGP: WanGP Community License 2.0. LTX 2.5: LTX-2 Community License. CQ LoRA: its author states no licence, keep it to personal use.\n\n" +
+                    "A console window shows the progress; the conversion starts as soon as the installation is finished " +
+                    "(close the console window when it says it is installed).\n\nInstall now?",
+                    AppInfo.Name + " — LTX 2.5 CQ Enhancer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            }));
+            if (answer != DialogResult.Yes)
+            {
+                error = "WanGP is not installed (installation declined). Install it from FFmpeg Forge: AI Models > LTX 2.5 CQ Enhancer > Install.";
+                return false;
+            }
+            try
+            {
+                SetRow(it, "Installing WanGP (console window)…");
+                string bat = LtxEngine.WriteInstaller(root);
+                LtxEngine.Dir = root;
+                var p = Installers.RunBatch(bat, root);
+                if (p != null) while (!p.WaitForExit(500)) if (cancel) { error = "Cancelled"; return false; }
+            }
+            catch (Exception ex) { error = "Could not start the installation: " + ex.Message; return false; }
+            string miss = CqEnhancer.Missing();
+            if (miss != null) { error = "the installation did not finish (see its console window). " + miss; return false; }
+            return true;
         }
 
         /// 4.3: Kandinsky ImageSR 2.0 is installed on first use (own Python environment, install_kandinsky_imagesr.bat):
@@ -1802,7 +1889,7 @@ namespace FFmpegForge
             var plan = SeedEngine.BuildQuickVideo(job, target, pre, post, it.Output, out serr, SeedEngine.QuickModelFor(it.Preset.Model));
             if (plan == null) { Fail(it, serr); return; }
             string tag = SeedEngine.QuickShort(it.Preset.Model) + (s.GpuName != null ? " + " + s.GpuName : "");
-            SetRow(it, "0 %  ·  " + tag + " (first run: model download)");
+            SetRow(it, "0 %  ·  " + tag);
             long lastUi = 0; var sw = Stopwatch.StartNew();
             int code;
             try

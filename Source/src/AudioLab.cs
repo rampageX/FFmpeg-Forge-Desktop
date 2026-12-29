@@ -146,7 +146,7 @@ namespace FFmpegForge
             using (var p = new Process { StartInfo = psi })
             {
                 var last = new StringBuilder();
-                DataReceivedEventHandler h = (o, e) => { if (string.IsNullOrWhiteSpace(e.Data)) return; lock (last) { last.Clear(); last.Append(e.Data.Trim()); } if (log != null && !e.Data.Contains("%|")) log(e.Data.Trim()); };
+                DataReceivedEventHandler h = (o, e) => { if (string.IsNullOrWhiteSpace(e.Data) || RunStatus.Feed(e.Data)) return; lock (last) { last.Clear(); last.Append(e.Data.Trim()); } if (log != null && !e.Data.Contains("%|")) log(e.Data.Trim()); };
                 p.OutputDataReceived += h; p.ErrorDataReceived += h;
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 while (!p.WaitForExit(400)) if (cancel()) { try { p.Kill(); } catch { } return -3; }

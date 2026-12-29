@@ -21,13 +21,20 @@ namespace FFmpegForge
                 throw new FileNotFoundException("The installer script \"" + name + "\" is missing from the \"installers\" folder next to FFmpegForge.exe. " +
                                                 "Extract the whole FFmpeg Forge archive again.", src);
             Directory.CreateDirectory(root);
+            try { AiShared.Adopt(); } catch { }      // 5.0: what an earlier version downloaded is used again
             string dst = Path.Combine(root, name);
             if (name.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
             {
                 // cmd.exe needs CRLF line ends: with LF-only lines "call :label" / "goto :label" fail at random
                 // ("The system cannot find the batch label specified"), which made installations stop
                 string text = File.ReadAllText(src).Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+                // 5.0: where the download cache shared by all the engines is
+                const string cp = "chcp 65001 >nul\r\n"; int at = text.IndexOf(cp, StringComparison.OrdinalIgnoreCase); if (at >= 0) text = text.Insert(at + cp.Length, AiShared.BatchLine(root) + "\r\n");
                 File.WriteAllText(dst, text, new System.Text.UTF8Encoding(false));
+            }
+            else if (name.EndsWith(".sh", StringComparison.OrdinalIgnoreCase))
+            {
+                string text = File.ReadAllText(src); int nl = text.IndexOf('\n'); File.WriteAllText(dst, text.Insert(nl + 1, "FORGE_SHARED='" + AiShared.Root.Replace("'", "'\\''") + "'\n"), new System.Text.UTF8Encoding(false));
             }
             else File.Copy(src, dst, true);
             if (!AppPaths.IsWindows)

@@ -29,7 +29,7 @@ set "UV_SHA=297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683"
 echo ============================================================
 echo  %MNAME% for FFmpeg Forge (Explorer menu)
 echo  Folder: %CD%
-echo  Downloads: uv + Python 3.11, PyTorch 2.10 CUDA 12.8 (about 3 GB),
+echo  Downloads: uv + Python 3.12, PyTorch 2.10 CUDA 12.8 (about 3 GB),
 echo  the official code and the model (%MSIZE%). Needs an NVIDIA GPU.
 echo ============================================================
 echo.
@@ -38,10 +38,13 @@ if not exist uv\uv.exe (
   echo [1/6] Downloading uv...
   call :getuv || goto :fail
 )
-echo [2/6] Python 3.11 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+echo [2/6] Python 3.12 environment...
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 for /d %%D in (venv-old-*) do rmdir /s /q "%%D" >nul 2>&1
 if not exist venv\Scripts\python.exe goto :mkvenv
 venv\Scripts\python.exe -c "import sys" >nul 2>&1 && goto :havevenv
@@ -49,9 +52,9 @@ echo The Python environment in "%CD%\venv" is damaged: it is created again.
 call :freevenv
 if exist venv goto :venvbusy
 :mkvenv
-uv\uv.exe venv --python 3.11 --seed venv || goto :fail
+uv\uv.exe venv --python 3.12 --seed venv || goto :fail
 :havevenv
-echo [3/6] PyTorch 2.10 with CUDA 12.8 (large download)...
+echo [3/6] PyTorch 2.10 with CUDA 12.8 (downloaded once for all the AI engines)...
 venv\Scripts\python.exe -c "import torch,sys; sys.exit(0 if torch.__version__.startswith('2.10.0') and torch.version.cuda else 1)" >nul 2>&1 && goto :havetorch
 uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128 || goto :fail
 :havetorch

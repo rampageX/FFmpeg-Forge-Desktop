@@ -45,6 +45,7 @@
 
 -resource:aidenoise/forge_razornext.py,forge_razornext.py
 -resource:aidenoise/forge_ltx25.py,forge_ltx25.py
+-resource:aidenoise/forge_ltx_cq.py,forge_ltx_cq.py
 -resource:aidenoise/forge_optipulsar.py,forge_optipulsar.py
 -resource:aidenoise/forge_kandinsky.py,forge_kandinsky.py
 -resource:aidenoise/forge_kandinsky_imagesr.py,forge_kandinsky_imagesr.py
@@ -58,3 +59,6 @@
 -recurse:src/*.cs
 -resource:aidenoise/yunet.bin,yunet.bin
 -resource:aidenoise/forge_gpu_engine.py,forge_gpu_engine.py
+-resource:openmodeldb/openmodeldb.json,openmodeldb.json
+-resource:aidenoise/forge_omdb_arch.py,forge_omdb_arch.py
+-resource:aidenoise/forge_stems.py,forge_stems.py

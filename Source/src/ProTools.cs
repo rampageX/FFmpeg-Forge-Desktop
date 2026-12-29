@@ -161,7 +161,7 @@ namespace FFmpegForge
                 try
                 {
                     string src = Fx.Temp("compare", ".png");
-                    Fx.Capture("-y -loglevel error -ss " + Fx.F(t) + " -i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 " + Fx.Q(src), 60000);
+                    Fx.Capture("-y -loglevel error " + Fx.At(t) + "-i " + Fx.Q(f) + " -map 0:v:0 -frames:v 1 " + Fx.Q(src), 60000);
                     if (!File.Exists(src)) { Log("Could not read a frame at " + t + " s."); return; }
                     var job = new Job { Path = src, Kind = MediaKind.Image }; Runner.Probe(job); job.Kind = MediaKind.Image;
                     Log("Frame " + job.Width + "×" + job.Height + " at " + Fx.Time(t));
@@ -449,8 +449,7 @@ namespace FFmpegForge
                 new KeyValuePair<string, string>("Mask pictures", Path.Combine(AppPaths.DataDir, "masks")),
                 new KeyValuePair<string, string>("Hugging Face model cache (Depth Anything, CLAP)", Path.Combine(AiDenoise.Root, "hf")),
                 new KeyValuePair<string, string>("PyTorch model cache (torchvision)", Path.Combine(AiDenoise.Root, "torch-hub")),
-                new KeyValuePair<string, string>("Python package cache (uv)", Path.Combine(AiDenoise.Root, "cache")),
-                new KeyValuePair<string, string>("Tools package cache (uv)", Path.Combine(ColorTools.Root, "cache")),
+                new KeyValuePair<string, string>("Downloads of the AI engines (PyTorch and other packages, shared)", AiShared.Cache),
             };
             return l;
         }

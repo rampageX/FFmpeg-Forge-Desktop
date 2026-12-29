@@ -106,6 +106,7 @@ def main():
 
     model_path = a.model or os.path.join(here, "scunet_color_real_psnr.pth")
     arch, mem_factor = "SCUNet", 0.30
+    nfr = 1                                 # frames read for one frame written
     S = 1                                   # output scale (4.3: -upscale keeps the model's x2 / x4)
     if os.path.basename(model_path).lower().startswith("scunet"):
         if a.upscale > 1:
@@ -123,20 +124,21 @@ def main():
         # restoration models (HAT, DAT, SPAN… ×1 / ×2 / ×4) loaded by spandrel (MIT, chaiNNer). They clean the picture
         # while upscaling; the result is brought back to the source size with an antialiased bicubic (supersampling),
         # so the export keeps its resolution and gets the model's denoising / restoration at full quality.
-        import spandrel
         import torch.nn as nn
-        desc = spandrel.ModelLoader().load_from_file(model_path)
-        arch, sc = desc.architecture.name, int(desc.scale)
-        sr = desc.model.eval()
+        import forge_omdb_arch as omdb          # 2027.0: every architecture of OpenModelDB, grey / RGBA models, models that read several frames
+        desc = omdb.load(model_path)
+        arch, sc, nfr = desc.name, int(desc.scale), desc.frames
+        sr = omdb.Rgb(desc).eval()
+        if nfr > 1: a.graph = 0
         for p in sr.parameters():
             p.requires_grad_(False)
         if cuda:
-            dtype = torch.float16 if desc.supports_half else (torch.bfloat16 if desc.supports_bfloat16 and torch.cuda.is_bf16_supported() else torch.float32)
+            dtype = torch.float16 if desc.half else (torch.bfloat16 if desc.bf16 and torch.cuda.is_bf16_supported() else torch.float32)
         else:
             dtype = torch.float32
         # 5.0: the same model through ONNX Runtime (DirectML: AMD / Intel, OpenVINO: Intel, TensorRT: NVIDIA)
         ort_net = None
-        if os.environ.get("FORGE_ORT_ALL") == "1":
+        if os.environ.get("FORGE_ORT_ALL") == "1" and nfr == 1 and desc.inch == 3:
             try:
                 import forge_gpu_engine as fge
                 ort_net = fge.ort_module(sr, a.model if os.path.isabs(a.model) else os.path.join(os.path.dirname(os.path.abspath(__file__)), a.model), sc, torch)
@@ -153,7 +155,7 @@ def main():
             def __init__(self, m, scale):
                 super().__init__(); self.m = m; self.scale = scale
             def forward(self, x):
-                y = self.m(x)
+                y = self.m(x if nfr == 1 else x.reshape(x.shape[0], nfr, 3, x.shape[2], x.shape[3]).transpose(1, 2))
                 if self.scale == 1 or keep: return y
                 y = F.interpolate(y.float(), size=(x.shape[2], x.shape[3]), mode="bicubic", align_corners=False, antialias=True)
                 return y.to(x.dtype)
@@ -163,10 +165,17 @@ def main():
         if keep: S = sc
         net = Restore(sr, sc).eval()
         # transformers (HAT, DAT…) need far more memory per pixel than light CNNs (SPAN, Compact…)
-        light = ("SPAN", "SRVGG (RealESRGAN Compact)", "RealESRGAN Compact", "Compact", "RealCUGAN")
-        cnn = ("ESRGAN", "RealESRGAN", "PLKSR", "RealPLKSR")
+        light = ("SPAN", "EDSR", "SRResNet", "SwiftSRGAN", "DITN", "SRVGG (RealESRGAN Compact)", "RealESRGAN Compact", "Compact", "RealCUGAN")
+        cnn = ("ESRGAN", "RealESRGAN", "PLKSR", "RealPLKSR", "MoSR", "SPSR", "SOF-VSR", "SOF-VSR ESRGAN")
         mem_factor = 0.30 if arch in light else 0.12 if arch in cnn else 0.03
         if ort_net is not None: mem_factor = 0.03
+        if nfr > 1: mem_factor /= nfr
+        # half precision overflows in a few networks (black pictures): one small test, then full precision if needed
+        if dtype != torch.float32:
+            try:
+                with torch.inference_mode(): bad = not torch.isfinite(net(torch.rand(1, 3 * nfr, 64, 64, device=dev, dtype=dtype))).all().item()
+            except Exception as e: bad = "memory" not in str(e).lower(); log("half precision: %s" % str(e).splitlines()[0][:120])
+            if bad: dtype = torch.float32; net = net.float(); log("this model runs in full precision")
         arch = ("%s, " % arch_ort if arch_ort else "") + "%s ×%d %s" % (arch, sc, {torch.float16: "fp16", torch.bfloat16: "bf16"}.get(dtype, "fp32"))
 
     W, H = a.w, a.h
@@ -246,7 +255,7 @@ def main():
                 state["budget"] = max(128 * 128, state["budget"] // 2)
                 log("GPU memory full: smaller work size (%d px)" % state["budget"])
 
-    frames_per_pass = max(1, min(8, state["budget"] // (W * H)))
+    frames_per_pass = max(1, min(8, state["budget"] // (W * H))) if nfr == 1 else 1
 
     # ---- CUDA Graph: SCUNet launches thousands of small GPU operations per pass; on Windows the Python / driver
     # overhead of launching them one by one costs more than the maths. The whole network is captured once and
@@ -312,6 +321,23 @@ def main():
     tw_ = threading.Thread(target=writer, daemon=True); tw_.start()
 
     prev = None
+    feed = inq                              # models that read several frames: a sliding window, the ends are repeated
+    if nfr > 1:
+        feed = queue.Queue(maxsize=4)
+        def slide():
+            half_, win, count = nfr // 2, [], 0
+            while True:
+                b = inq.get()
+                if b is None: break
+                if not win: win = [b] * half_
+                win.append(b); count += 1
+                if len(win) == nfr: feed.put(b"".join(win)); win.pop(0)
+            for _ in range(min(half_, count)):
+                win.append(win[-1])
+                while len(win) < nfr: win.append(win[-1])
+                feed.put(b"".join(win[-nfr:])); win.pop(0)
+            feed.put(None)
+        threading.Thread(target=slide, daemon=True).start()
     n = 0
     t0 = time.time()
     done = False
@@ -319,15 +345,15 @@ def main():
         while not done:
             bufs = []
             while len(bufs) < frames_per_pass:
-                buf = inq.get()
+                buf = feed.get()
                 if buf is None: done = True; break
                 bufs.append(buf)
-                if gs is None and inq.empty() and bufs: break   # do not wait for a full batch when frames come slowly
+                if gs is None and feed.empty() and bufs: break   # do not wait for a full batch when frames come slowly
             if not bufs: break
-            arr = np.frombuffer(bytearray(b"".join(bufs)), dtype=np.uint8).reshape(len(bufs), H, W, 3)
+            arr = np.frombuffer(bytearray(b"".join(bufs)), dtype=np.uint8).reshape(len(bufs) * nfr, H, W, 3)
             t = torch.from_numpy(arr)
             if cuda: t = t.to(dev)
-            x = t.permute(0, 3, 1, 2).to(dtype) / 255.0
+            x = (t.permute(0, 3, 1, 2).to(dtype) / 255.0).reshape(len(bufs), 3 * nfr, H, W)
             y = run(x).clamp_(0, 1)
             outs = []
             for k in range(y.shape[0]):

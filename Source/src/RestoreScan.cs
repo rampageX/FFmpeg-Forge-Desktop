@@ -60,7 +60,7 @@ namespace FFmpegForge
             {
                 if (cancel != null && cancel()) break;
                 double t = Math.Max(0, job.Duration * at - 5);
-                string o = Capture("-hide_banner -nostdin -ss " + F(t) + " -i " + Q(job.Path) + " -map 0:v:0 -an -sn -frames:v 300 -vf idet -f null -", 120000, cancel);
+                string o = Capture("-hide_banner -nostdin " + Fx.At(t) + "-i " + Q(job.Path) + " -map 0:v:0 -an -sn -frames:v 300 -vf idet -f null -", 120000, cancel);
                 foreach (var line in o.Split('\n'))
                 {
                     if (line.Contains("Multi frame detection:"))
@@ -204,7 +204,7 @@ namespace FFmpegForge
             foreach (double at in new[] { 0.25, 0.5, 0.75 })
             {
                 if (cancel != null && cancel()) return false;
-                byte[] buf = Raw("-hide_banner -nostdin -loglevel error -ss " + F(job.Duration * at) + " -i " + Q(job.Path) + " -map 0:v:0 -frames:v 1 -vf " +
+                byte[] buf = Raw("-hide_banner -nostdin -loglevel error " + Fx.At(job.Duration * at) + "-i " + Q(job.Path) + " -map 0:v:0 -frames:v 1 -vf " +
                                  Q((string.IsNullOrEmpty(prefix) ? "" : prefix + ",") + "crop=" + cw + ":" + ch + ":" + cx + ":" + cy + ",format=yuv444p") + " -f rawvideo -", cw * ch * 3);
                 if (buf == null) continue;
                 var gy = Grad(buf, 0, cw, ch); var gb = Grad(buf, cw * ch, cw, ch); var gr = Grad(buf, 2 * cw * ch, cw, ch);

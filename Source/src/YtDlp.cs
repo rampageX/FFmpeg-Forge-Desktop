@@ -105,24 +105,29 @@ namespace FFmpegForge
             using (var sr = new StreamReader(resp.GetResponseStream())) return sr.ReadToEnd();
         }
 
-        public static void Fetch(string url, string file, string label, Action<string, double> progress, Func<bool> cancelled)
+        public static void Fetch(string url, string file, string label, Action<string, double> progress, Func<bool> cancelled, bool model = false)
         {
-            string part = file + ".part";
+            string part = file + ".part"; string name = Path.GetFileName(file); if (name.EndsWith(".download")) name = name.Substring(0, name.Length - 9); if (model) RunStatus.Begin("Connecting to the server");
+            try
+            {
             using (var resp = (HttpWebResponse)Req(url).GetResponse())
             using (var src = resp.GetResponseStream())
             using (var dst = File.Create(part))
             {
-                long total = resp.ContentLength, done = 0; var buf = new byte[1 << 16]; int n;
+                long total = resp.ContentLength, done = 0, mark = 0; double speed = 0; var watch = System.Diagnostics.Stopwatch.StartNew(); var buf = new byte[1 << 16]; int n;
                 DateTime last = DateTime.MinValue;
                 while ((n = src.Read(buf, 0, buf.Length)) > 0)
                 {
                     if (cancelled()) throw new OperationCanceledException();
                     dst.Write(buf, 0, n); done += n;
+                    if (model && watch.ElapsedMilliseconds > 700) { double v = (done - mark) / watch.Elapsed.TotalSeconds; speed = speed <= 0 ? v : speed * 0.75 + v * 0.25; mark = done; watch.Restart(); RunStatus.Download(name, done, total, speed); }
                     if ((DateTime.Now - last).TotalMilliseconds > 200) { last = DateTime.Now; progress(label + "  " + (done / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB", total > 0 ? (double)done / total : 0); }
                 }
             }
             if (File.Exists(file)) File.Delete(file);
             File.Move(part, file);
+            }
+            finally { if (model) RunStatus.End(); }
         }
 
         public static string Sha256(string file)

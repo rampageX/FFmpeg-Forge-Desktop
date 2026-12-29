@@ -112,7 +112,7 @@ namespace FFmpegForge
         {
             try
             {
-                var list = ParseList(Run("-hide_banner -filters"));
+                var list = ParseList(FormatCatalog.RunKept("filters", () => Run("-hide_banner -filters")));
                 All = list.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
                 Loaded = true;
                 LoadError = All.Count == 0 ? "No filter found in ffmpeg -filters output." : null;

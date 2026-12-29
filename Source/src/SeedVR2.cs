@@ -573,7 +573,7 @@ namespace FFmpegForge
             Action<string> line = l =>
             {
                 if (string.IsNullOrWhiteSpace(l)) return;
-                l = Ansi.Replace(l, "").TrimEnd();
+                l = Ansi.Replace(l, "").TrimEnd(); if (RunStatus.Feed(l)) return;
                 var c = Chunk.Match(l);
                 if (c.Success) { int.TryParse(c.Groups[1].Value, out chunk); int.TryParse(c.Groups[2].Value, out chunks); if (chunks < 1) chunks = 1; }
                 var m = Phase.Match(l);
@@ -582,7 +582,7 @@ namespace FFmpegForge
                     int i, n; int.TryParse(m.Groups[2].Value, out i); int.TryParse(m.Groups[3].Value, out n);
                     if (n > 0)
                     {
-                        double f = (double)i / n, ph;
+                        double f = (double)i / n, ph; RunStatus.Working((chunks > 1 ? "part " + chunk + " of " + chunks + ", " : "") + m.Groups[1].Value.ToLowerInvariant() + " " + i + " of " + n);
                         switch (m.Groups[1].Value)
                         {
                             case "Encoding": ph = 0.15 * f; break;
@@ -608,6 +608,9 @@ namespace FFmpegForge
                 }
                 onLog(l);
             };
+            RunStatus.Begin("Loading the model");
+            try
+            {
             using (var p = Process.Start(psi))
             {
                 p.OutputDataReceived += (o, e) => line(e.Data);
@@ -622,6 +625,8 @@ namespace FFmpegForge
                 lock (errs) lastErrors = string.Join(Environment.NewLine, errs.ToArray());
                 return p.ExitCode == -1 ? 255 : p.ExitCode;
             }
+            }
+            finally { RunStatus.End(); }
         }
 
         static void KillTree(Process p)

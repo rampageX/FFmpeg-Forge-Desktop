@@ -86,12 +86,16 @@ namespace FFmpegForge
     public static class ExplorerMenu
     {
         public class Fam { public string Tab, Name, Desc, Badge; public string[] Keys, Vers; public Fam(string tab, string name, string desc, string badge, params string[] keys) { Tab = tab; Name = name; Desc = desc; Badge = badge; Keys = keys; } }
-        public static readonly string[] Tabs = { "Simple", "AI", "Restore", "Fast" };
+        public static readonly string[] Tabs = { "Simple", "AI", "Restore", "Fast", "OpenModelDB" };
         public static readonly Fam[] Models =
         {
             new Fam("Simple", "Forge HQ", "Sharp and quick, on any computer", null, "fhq"),
             new Fam("Simple", "Forge 4KHQ", "Fine sharpness for a large 4K screen", null, "f4k"),
             new Fam("Simple", "Forge XQ Super", "Best quality without AI, slower", null, "fxq"),
+            new Fam("AI", "WinkyUpscaler 2", "Sharp and natural, on any recent card", "Included", "winky", "winkyfast") { Vers = new[] { "Detailed: best quality", "Fast: several times faster, for videos" } },     // 5.1
+            new Fam("AI", "Steppe 2.1", "Redraws natural detail: fur, skin, fabric", "Included", "steppe"),     // 5.1
+            new Fam("AI", "MIRNet-v2", "Smooth and faithful, non-commercial use", "Included", "mirnet", "mirnetdn") { Vers = new[] { "Enlarge and clean", "Denoise: removes camera noise" } },     // 5.1
+            new Fam("AI", "LTX 2.5 CQ Enhancer", "Repairs old, damaged pictures, slow", "NVIDIA", "cq"),     // 5.1
             new Fam("AI", "SeedVR2 1.4B", "Rebuilds detail, the lightest version", "NVIDIA", "seedvr2"),
             new Fam("AI", "SeedVR2 3B", "Rebuilds detail, good balance", "NVIDIA", "sv2m0", "sv2m1", "sv2m2", "sv2m3") { Vers = new[] { "Q4: about 8 GB of video memory", "Q8: about 12 GB", "FP8: about 16 GB", "FP16: about 18 GB" } },
             new Fam("AI", "SeedVR2 7B", "Rebuilds detail, best quality", "NVIDIA", "sv2m4", "sv2m5", "sv2m6") { Vers = new[] { "Q4: about 12 GB of video memory", "FP8: about 24 GB", "FP16: 24 GB or more" } },
@@ -117,14 +121,15 @@ namespace FFmpegForge
             new Fam("Fast", "EWA Lanczos", "Soft and natural", null, "ewa"),
             new Fam("Fast", "Classic", "Plain resizing", null, "lanczos", "spline", "bicubic", "nearest") { Vers = new[] { "Lanczos: sharp", "Spline: balanced", "Bicubic: soft", "Nearest: hard pixels" } },
         };
-        public static Fam FamOf(string key) { return Models.FirstOrDefault(m => m.Keys.Contains(key)); }
+        /// 2027.0: a model of OpenModelDB is a family of its own.
+        public static Fam FamOf(string key) { var om = OpenModelDb.Get(key); if (om != null) return new Fam("OpenModelDB", om.Name, OpenModelDb.Use(om), null, key); return Models.FirstOrDefault(m => m.Keys.Contains(key)); }
 
         static ChoiceRow R(string k, string n, string d) { return new ChoiceRow(k, n, d); }
         /// Formats offered for the kind of files that was clicked. Keys: "s:codec", "i:format", a preset id, or "demucs:71".
         public static List<ChoiceRow> Formats_(MediaKind kind)
         {
             var sound = new[] { ChoiceRow.Title(kind == MediaKind.Video ? "Sound only" : "Everyday"), R("mp3", "MP3", "320 kb/s, plays everywhere"), R("m4a", "M4A (AAC)", "Phones, iTunes"), R("flac", "FLAC", "Lossless"), R("wav", "WAV", "Uncompressed, for editing"), R("opus", "Opus", "Very light"), R("alac", "Apple Lossless", "Lossless, for Apple devices") };
-            var remix = new[] { ChoiceRow.Title("Surround remix (AI)"), R("demucs:71", "7.1 surround", "Separates voice and instruments, FLAC"), R("demucs:716", "7.1.6 Dolby Atmos", "Same, with height, ADM WAV") };
+            var remix = new[] { ChoiceRow.Title("Voices and instruments (AI)"), R("demucs:stems", "Stem Studio…", "Listen to each stem, solo, mute, export"), ChoiceRow.Title("Surround remix (AI)"), R("demucs:71", "7.1 surround", "Separates voice and instruments, FLAC"), R("demucs:716", "7.1.6 Dolby Atmos", "Voice in front, synth and strings behind") };
             if (kind == MediaKind.Audio) return sound.Concat(remix).ToList();
             if (kind == MediaKind.Image) return new List<ChoiceRow> { ChoiceRow.Title("Everyday"), R("i:jpeg", "JPEG", "Photos, opens everywhere"), R("i:png8", "PNG", "Lossless, keeps transparency"), R("i:webp", "WebP", "Lossless and light, for the web"), ChoiceRow.Title("Modern"), R("i:avif", "AVIF", "Very light, recent browsers"), R("i:heic", "HEIC", "iPhone photos"), ChoiceRow.Title("Professional"), R("i:png16", "PNG 16-bit", "For retouching") };
             return new List<ChoiceRow> {
@@ -178,6 +183,7 @@ namespace FFmpegForge
     public class ConvertForm : Form
     {
         public string Choice; readonly MediaKind kind; readonly List<string> files; readonly ChoiceList lf = new ChoiceList(), ls = new ChoiceList(), lm = new ChoiceList(); readonly ForgeTabs tabs = new ForgeTabs(ExplorerMenu.Tabs); readonly ForgeCombo ver = new ForgeCombo(); readonly Panel verBox = new Panel(), custom = new Panel(); readonly ForgeNum nw = new ForgeNum(), nh = new ForgeNum();
+        readonly Panel findBox = new Panel(); readonly TextBox find = new TextBox(); readonly ForgeCombo subj = new ForgeCombo(), fac = new ForgeCombo(); static readonly int[] Facs = { 0, 1, 2, 3, 4, 8, 16 }; readonly System.Windows.Forms.Timer wait = new System.Windows.Forms.Timer { Interval = 220 }; bool omdbUsed;
         readonly Panel head = new Panel(), foot = new Panel(); readonly FlatBtn go = new FlatBtn("CONVERT") { Primary = true, Icon = "play" }; string size = "src", model = "fhq", info = "", sum1 = "", sum2 = ""; int shownFiles = -1; Bitmap pic; Job probe; volatile bool closed; bool busy; readonly Dictionary<string, bool> missing = new Dictionary<string, bool>(); readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 300 };
         const TextFormatFlags One = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
 
@@ -194,13 +200,16 @@ namespace FFmpegForge
                 nw.Left = Theme.S(16); nh.Left = Theme.S(124); nw.Value = 2560; nh.Value = 1440; custom.Controls.Add(new Label { Text = "×", AutoSize = true, ForeColor = Theme.Text, Location = new Point(Theme.S(105), Theme.S(13)) }); custom.Controls.Add(new Label { Text = kind == MediaKind.Image ? "The picture keeps its shape." : "The shape is kept, with black bars.", ForeColor = Theme.Muted, AutoSize = false, Location = new Point(Theme.S(16), Theme.S(44)), Size = new Size(Theme.S(230), Theme.S(20)) });
                 body.Controls.Add(Col("2   Size", ls, null, custom), 1, 0);
                 verBox.Height = Theme.S(48); verBox.Dock = DockStyle.Bottom; verBox.BackColor = Theme.Panel; verBox.Visible = false; verBox.Controls.Add(new Label { Text = "Version", ForeColor = Theme.Muted, AutoSize = true, Location = new Point(Theme.S(16), Theme.S(14)) }); ver.Location = new Point(Theme.S(76), Theme.S(9)); ver.Width = Theme.S(270); verBox.Controls.Add(ver); verBox.Resize += (s, e) => ver.Width = Math.Max(Theme.S(120), verBox.Width - Theme.S(92));
-                body.Controls.Add(Col("3   Enhancement", lm, tabs, verBox), 2, 0);
+                // 2027.0: OpenModelDB: search, subject and factor above the list
+                findBox.Dock = DockStyle.Fill; findBox.BackColor = Theme.Panel; find.BorderStyle = BorderStyle.FixedSingle; find.BackColor = Theme.Card; find.ForeColor = Theme.Text; find.Font = new Font("Segoe UI", 10f); subj.Items.AddRange(new object[] { "All subjects" }.Concat(OpenModelDb.Groups).ToArray()); subj.SelectedIndex = 0; fac.Items.AddRange(new object[] { "Any size", "×1", "×2", "×3", "×4", "×8", "×16" }); fac.SelectedIndex = 0; subj.DropDownWidth = Theme.S(230); findBox.Controls.Add(find); findBox.Controls.Add(subj); findBox.Controls.Add(fac);
+                findBox.Resize += (s, e) => { int w = findBox.Width, y = Theme.S(44); find.SetBounds(0, y, Math.Max(40, w - Theme.S(232)), Theme.S(26)); subj.SetBounds(find.Right + Theme.S(6), y, Theme.S(144), Theme.S(26)); fac.SetBounds(subj.Right + Theme.S(6), y, Theme.S(76), Theme.S(26)); }; wait.Tick += (s, e) => { wait.Stop(); FillModels(false); Sum(); }; find.TextChanged += (s, e) => { wait.Stop(); wait.Start(); }; subj.SelectedIndexChanged += (s, e) => { FillModels(false); Sum(); }; fac.SelectedIndexChanged += (s, e) => { FillModels(false); Sum(); };
+                tabs.Share = new[] { 0.95f, 0.6f, 0.98f, 0.75f, 1.6f }; Cue(find, "Search"); tabs.Dock = DockStyle.Top; findBox.Controls.Add(tabs); body.Controls.Add(Col("3   Enhancement", lm, findBox, verBox), 2, 0); underTabs = findBox.Parent; tabs.Dock = DockStyle.Top;
             }
             head.Dock = DockStyle.Top; head.Height = Theme.S(84); head.BackColor = Theme.Side; head.Paint += HeadPaint; foot.Dock = DockStyle.Bottom; foot.Height = Theme.S(audio ? 122 : 74); foot.BackColor = Theme.Side; foot.Paint += FootPaint;
             go.Size = new Size(Theme.S(160), Theme.S(42)); go.Font = new Font("Segoe UI Semibold", 11f); var no = new FlatBtn("Cancel") { Size = new Size(Theme.S(96), Theme.S(42)) }; foot.Controls.Add(go); foot.Controls.Add(no); Action place = () => { int y = foot.Height - go.Height - Theme.S(16); go.Location = new Point(foot.Width - go.Width - Theme.S(16), y); no.Location = new Point(go.Left - no.Width - Theme.S(10), y); }; foot.Resize += (s, e) => { place(); foot.Invalidate(); }; place(); no.Click += (s, e) => Close(); go.Click += (s, e) => Accept();
             Controls.Add(body); Controls.Add(foot); Controls.Add(head); body.BringToFront();
-            lf.Changed += () => { FillSizes(); Sum(); }; ls.Changed += () => { size = ls.Selected; FillModels(true); Sum(); }; lm.Changed += () => { var f = ExplorerMenu.Models.First(m => m.Name == lm.Selected); model = Allowed().First(k => f.Keys.Contains(k)); FillVer(); Sum(); }; tabs.Changed += i => { FillModels(false); }; ver.SelectedIndexChanged += (s, e) => { if (!busy && ver.SelectedIndex >= 0) { model = (string)((object[])ver.Tag)[ver.SelectedIndex]; Sum(); } };
-            foreach (var l in new[] { lf, ls, lm }) l.Accepted += Accept; KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; Close(); } else if (e.KeyCode == Keys.Enter && !(ActiveControl is FlatBtn)) { e.Handled = e.SuppressKeyPress = true; Accept(); } };
+            lf.Changed += () => { FillSizes(); Sum(); }; ls.Changed += () => { size = ls.Selected; FillModels(true); Sum(); }; lm.Changed += () => { if (OnOmdb) { if (OpenModelDb.Is(lm.Selected)) { model = lm.Selected; omdbUsed = true; FillVer(); Sum(); } return; } var f = ExplorerMenu.Models.First(m => m.Name == lm.Selected); model = Allowed().First(k => f.Keys.Contains(k)); FillVer(); Sum(); }; tabs.Changed += i => { FillModels(false); }; ver.SelectedIndexChanged += (s, e) => { if (!busy && ver.SelectedIndex >= 0) { model = (string)((object[])ver.Tag)[ver.SelectedIndex]; Sum(); } };
+            foreach (var l in new[] { lf, ls, lm }) l.Accepted += Accept; KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; Close(); } else if (e.KeyCode == Keys.Enter && !(ActiveControl is FlatBtn) && !find.Focused) { e.Handled = e.SuppressKeyPress = true; Accept(); } };
             Start(start, focus); tick.Tick += (s, e) => { if (files.Count != shownFiles) { shownFiles = files.Count; head.Invalidate(); Sum(); } }; tick.Start(); shownFiles = files.Count;
             string first = files.FirstOrDefault(); new Thread(() => Look(first)) { IsBackground = true }.Start();
         }
@@ -216,7 +225,8 @@ namespace FFmpegForge
         {
             var p = (id ?? "").Split(':'); string fk = p[0] == "s" || p[0] == "i" || p[0] == "demucs" ? (p.Length > 1 ? p[0] + ":" + p[1] : null) : id; if (p.Length > 2 && p[2] != "?" && p[0] != "demucs") { size = p[2]; var c = QuickConvert.CustomSize(size); if (c != null) { nw.Value = c.W; nh.Value = c.H; size = QuickConvert.CustomKey; } if (p.Length > 3) model = p[3]; }
             var rows = ExplorerMenu.Formats_(kind); if (focus == "audio") { fk = "mp3"; } if (focus == "ai") { if (fk == null || !(fk.StartsWith("s:") || fk.StartsWith("i:"))) fk = kind == MediaKind.Image ? "i:png8" : "s:easy"; if (size == "src") size = "4k"; }
-            lf.Set(rows, fk ?? ""); FillSizes(); if (focus == "ai" && ExplorerMenu.FamOf(model) != null && ExplorerMenu.FamOf(model).Tab != "AI") tabs.Select_(1); Sum();
+            if (focus == "omdb" && (fk == null || !(fk.StartsWith("s:") || fk.StartsWith("i:")))) fk = kind == MediaKind.Image ? "i:png8" : "s:easy";
+            lf.Set(rows, fk ?? ""); FillSizes(); if (focus == "omdb") tabs.Select_(ExplorerMenu.Tabs.Length - 1); if (focus == "ai" && ExplorerMenu.FamOf(model) != null && ExplorerMenu.FamOf(model).Tab != "AI" && !OpenModelDb.Is(model)) tabs.Select_(1); Sum();
         }
 
         bool Sized { get { string f = lf.Selected ?? ""; return f.StartsWith("s:") || f.StartsWith("i:"); } }
@@ -237,11 +247,25 @@ namespace FFmpegForge
         /// follow: shows the tab of the current model
         void FillModels(bool follow)
         {
-            if (kind == MediaKind.Audio) return; custom.Visible = Sized && size == QuickConvert.CustomKey; var ok = Allowed(); bool on = ok.Count > 0; tabs.Enabled = on;
+            if (kind == MediaKind.Audio) return; custom.Visible = Sized && size == QuickConvert.CustomKey; var ok = Allowed(); bool on = ok.Count > 0; bool om = Sized && QuickConvert.OmdbSize(lf.Selected + ":" + SizeKey); if (!om && OpenModelDb.Is(model)) { model = "fhq"; omdbUsed = false; } tabs.Enabled = on || om;
+            if (om && follow && OpenModelDb.Is(model)) { int oi = ExplorerMenu.Tabs.Length - 1; if (tabs.Sel != oi) { tabs.Sel = oi; tabs.Invalidate(); } } if (underTabs != null) underTabs.Height = Theme.S(OnOmdb ? 84 : 48);
+            if (om && OnOmdb) { FillOmdb(); return; }
             if (!on) { lm.Note = !Sized ? "Nothing to enhance\nfor this format." : "The picture keeps its size.\nChoose a larger size to enhance it."; lm.Set(new ChoiceRow[0], null); verBox.Visible = false; return; }
-            if (!ok.Contains(model)) model = ok.Contains("fhq") ? "fhq" : ok[0]; var cur = ExplorerMenu.FamOf(model); if (follow && cur != null) { int ti = Array.IndexOf(ExplorerMenu.Tabs, cur.Tab); if (ti != tabs.Sel) { tabs.Sel = ti; tabs.Invalidate(); } }
+            if (!ok.Contains(model) && !OpenModelDb.Is(model)) model = ok.Contains("fhq") ? "fhq" : ok[0]; var cur = ExplorerMenu.FamOf(model); if (follow && cur != null) { int ti = Array.IndexOf(ExplorerMenu.Tabs, cur.Tab); if (ti != tabs.Sel) { tabs.Sel = ti; tabs.Invalidate(); } }
             string tab = ExplorerMenu.Tabs[tabs.Sel]; var rows = new List<ChoiceRow>(); foreach (var f in ExplorerMenu.Models.Where(m => m.Tab == tab && m.Keys.Any(ok.Contains))) { bool miss; lock (missing) missing.TryGetValue(f.Keys[0], out miss); rows.Add(new ChoiceRow(f.Name, f.Name, f.Desc) { Badge = miss ? "to install" : f.Badge, BadgeColor = miss ? Theme.Accent1 : Theme.Success }); }
             lm.Note = "Nothing in this group\nfor this format and size."; string keep = cur != null && cur.Tab == tab ? cur.Name : null; int none = keep == null ? 1 : 0; lm.Set(rows, keep ?? "?"); if (none == 1 && rows.Count > 0) lm.Choose("", false); FillVer();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string l);
+        /// Grey words in an empty box (Windows).
+        public static void Cue(TextBox t, string words) { if (AppPaths.IsWindows) t.HandleCreated += (s, e) => { try { SendMessage(t.Handle, 0x1501, (IntPtr)1, words); } catch { } }; }
+        Control underTabs; bool OnOmdb { get { return tabs.Sel == ExplorerMenu.Tabs.Length - 1; } }
+        void FillOmdb()
+        {
+            var l = OpenModelDb.Search(find.Text, subj.SelectedIndex, Facs[Math.Max(0, fac.SelectedIndex)], false, false).ToList(); var rows = new List<ChoiceRow>(); var have = new HashSet<string>(OpenModelDb.InstalledModels().Select(m => m.Id)); Func<OpenModelDb.M, ChoiceRow> row = m => new ChoiceRow(m.Key, m.Name, (m.Commercial == false ? "Non-commercial · " : "") + OpenModelDb.Use(m)) { Right = "×" + m.Scale, Badge = have.Contains(m.Id) ? "Ready" : MainForm.FmtSize(m.Main.Size), BadgeColor = have.Contains(m.Id) ? Theme.Success : Theme.Muted };
+            var mine = l.Where(m => have.Contains(m.Id)).ToList(); if (mine.Count > 0) { rows.Add(ChoiceRow.Title("Already downloaded")); rows.AddRange(mine.Select(row)); }
+            foreach (var g in OpenModelDb.Groups) { var q = l.Where(m => m.Group == g && !have.Contains(m.Id)).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList(); if (q.Count == 0) continue; rows.Add(ChoiceRow.Title(g + " (" + q.Count + ")")); rows.AddRange(q.Select(row)); }
+            lm.Note = "No model with these words."; lm.Set(rows, OpenModelDb.Is(model) && rows.Any(r => r.Key == model) ? model : "?"); if (!OpenModelDb.Is(model) && rows.Count > 0) lm.Choose("", false); verBox.Visible = false;
         }
 
         void FillVer()
@@ -250,13 +274,18 @@ namespace FFmpegForge
             busy = true; ver.Items.Clear(); foreach (var k in keys) ver.Items.Add(f.Vers[Array.IndexOf(f.Keys, k)]); ver.Tag = keys.Cast<object>().ToArray(); ver.SelectedIndex = Math.Max(0, Array.IndexOf(keys, model)); busy = false;
         }
 
-        string Id { get { if (!Sized) { string f = lf.Selected; return kind == MediaKind.Video && (f == "mp3" || f == "m4a" || f == "flac" || f == "wav") ? "v-" + f : f; } string id = lf.Selected + ":" + SizeKey; return Allowed().Count > 0 ? id + ":" + model : id; } }
+        string Id { get { if (!Sized) { string f = lf.Selected; return kind == MediaKind.Video && (f == "mp3" || f == "m4a" || f == "flac" || f == "wav") ? "v-" + f : f; } string id = lf.Selected + ":" + SizeKey; if (OpenModelDb.Is(model) && QuickConvert.OmdbSize(id)) return id + ":" + model; return Allowed().Count > 0 ? id + ":" + model : id; } }
 
         void Sum()
         {
             if (lf.Selected == null) return; string id = Id, dir = null, f = files.FirstOrDefault() ?? ""; try { dir = QuickConvert.OutputFolder(f); } catch { } bool same = dir == null || string.Equals(dir, Path.GetDirectoryName(f), StringComparison.OrdinalIgnoreCase);
-            var p = id.StartsWith("demucs") ? null : QuickConvert.Find(id); go.Enabled = p != null || id.StartsWith("demucs"); string d = lf.Row == null ? "" : lf.Row.Name; if (Sized) { d += ", " + (size == QuickConvert.CustomKey ? SizeKey.Substring(1).Replace("x", " × ") : ExplorerMenu.SizeName(size)); var fam = Allowed().Count > 0 ? ExplorerMenu.FamOf(model) : null; if (fam != null) d += ", " + fam.Name; }
-            sum1 = d; bool miss; lock (missing) missing.TryGetValue(model, out miss); sum2 = miss && Sized && Allowed().Count > 0 ? "This model is installed first, once, after you agree." : Sized && lm.Rows.Count > 0 && lm.Selected == "" ? "Choose a model in the list, or keep " + ExplorerMenu.FamOf(model).Name + "." : same ? "Saved next to the original, which is never changed." : "Saved in " + dir; foot.Invalidate();
+            var p = id.StartsWith("demucs") ? null : QuickConvert.Find(id); go.Enabled = p != null || id.StartsWith("demucs"); string d = lf.Row == null ? "" : lf.Row.Name; if (Sized) { d += ", " + (size == QuickConvert.CustomKey ? SizeKey.Substring(1).Replace("x", " × ") : ExplorerMenu.SizeName(size)); var fam = Allowed().Count > 0 || OpenModelDb.Is(model) ? ExplorerMenu.FamOf(model) : null; if (fam != null) d += ", " + fam.Name; }
+            sum1 = d; bool miss; lock (missing) missing.TryGetValue(model, out miss); var omd = Sized ? OpenModelDb.Get(model) : null; sum2 = omd != null ? OmdbNote(omd) : miss && Sized && Allowed().Count > 0 ? "This model is installed first, once, after you agree." : Sized && lm.Rows.Count > 0 && lm.Selected == "" ? Allowed().Count == 0 ? "Choose a model in the list, or convert without one." : "Choose a model in the list, or keep " + ExplorerMenu.FamOf(model).Name + "." : same ? "Saved next to the original, which is never changed." : "Saved in " + dir; foot.Invalidate();
+        }
+
+        string OmdbNote(OpenModelDb.M m)
+        {
+            string t = OpenModelDb.Installed(m) != null ? "Ready." : OpenModelDb.ByHand(m) ? "This one is downloaded by hand: FFmpeg Forge > OpenModelDB." : "Downloaded first, once (" + MainForm.FmtSize(m.Main.Size) + ")."; if (size == "src") t += m.Scale == 1 ? " The size does not change." : " The picture becomes " + m.Scale + " times larger."; return t + "  " + m.Arch + ", " + m.Author + ", " + (m.License == "" ? "no licence stated" : m.License);
         }
 
         void HeadPaint(object s, PaintEventArgs e)

@@ -83,7 +83,11 @@ def main():
                 if nhwc: y = y.permute(0, 3, 1, 2)
                 outs.append(y)
             return torch.cat(outs, 0).to(x.device)
-        run_t = onnx_run
+        def onnx_pad(x):        # 2027.0: many networks only take multiples of 8 or 16: the picture is completed, then cut
+            h, w = x.shape[2:]
+            if fixed or (h % 16 == 0 and w % 16 == 0): return onnx_run(x)
+            H2, W2 = (h + 15) // 16 * 16, (w + 15) // 16 * 16; y = onnx_run(F.pad(x, (0, W2 - w, 0, H2 - h), mode="replicate")); return y[:, :, :int(round(y.shape[2] * h / H2)), :int(round(y.shape[3] * w / W2))]
+        run_t = onnx_pad
         kind = "ONNX (%s%s)" % (used.replace("ExecutionProvider", ""), ", fp16" if half else "")
         mem_px = 1.0e6 if used != "CPUExecutionProvider" else 0.4e6
     elif ext == ".py":
@@ -130,27 +134,29 @@ def main():
         else:
             log("the script must define load(device) or process(img)"); sys.exit(3)
     else:
-        try: import spandrel
+        # 2027.0: forge_omdb_arch (spandrel + the architectures of OpenModelDB it does not know, grey / RGBA models, several frames)
+        try: import spandrel, forge_omdb_arch as omdb
         except ImportError: log("spandrel is not installed: click \"Install AI runtime\" in FFmpeg Forge"); sys.exit(3)
-        try:
-            import spandrel_extra_arches; spandrel_extra_arches.install()
-        except Exception:
-            pass
-        desc = spandrel.ModelLoader().load_from_file(path)
-        net = desc.model.eval()
-        for p in net.parameters(): p.requires_grad_(False)
+        desc = omdb.load(path); net = omdb.Rgb(desc).eval()
         if cuda and a.precision == "fp16":
-            dtype = torch.float16 if desc.supports_half else (torch.bfloat16 if desc.supports_bfloat16 and torch.cuda.is_bf16_supported() else torch.float32)
+            dtype = torch.float16 if desc.half else (torch.bfloat16 if desc.bf16 and torch.cuda.is_bf16_supported() else torch.float32)
         else:
             dtype = torch.float32
         net = net.to(dev, dtype=dtype)
-        if desc.input_channels != 3: log("this model expects %d input channels (only RGB models are supported)" % desc.input_channels); sys.exit(3)
+        if dtype != torch.float32:
+            with torch.inference_mode(): ok = torch.isfinite(net(torch.rand(*((1, 3, 64, 64) if desc.frames == 1 else (1, 3, desc.frames, 64, 64)), device=dev, dtype=dtype))).all().item()
+            if not ok: dtype = torch.float32; net = net.float()
         def sp_run(x):
             with torch.inference_mode():
                 return net(x.to(dtype)).float()
-        run_t = sp_run
-        kind = "%s ×%d (PyTorch, %s)" % (desc.architecture.name, desc.scale, {torch.float16: "fp16", torch.bfloat16: "bf16"}.get(dtype, "fp32"))
-        light = desc.architecture.name in ("SPAN", "Compact", "SRVGG (RealESRGAN Compact)", "RealCUGAN", "ESRGAN", "RealPLKSR", "PLKSR", "SuperUltraCompact")
+        if desc.frames == 1: run_t = sp_run
+        else:
+            seq_clip, seq_ctx, nf = 12, desc.frames // 2, desc.frames
+            def seq_run(x5):
+                T = x5.shape[1]; return torch.stack([sp_run(torch.stack([x5[:, min(T - 1, max(0, t + k - nf // 2))] for k in range(nf)], 2)) for t in range(T)], 1)
+            run_seq = seq_run
+        kind = "%s ×%d (PyTorch, %s)" % (desc.name, desc.scale, {torch.float16: "fp16", torch.bfloat16: "bf16"}.get(dtype, "fp32"))
+        light = desc.name in ("SPAN", "Compact", "RealESRGAN Compact", "SRVGG (RealESRGAN Compact)", "RealCUGAN", "ESRGAN", "RealPLKSR", "PLKSR", "SuperUltraCompact", "MoSR", "EDSR", "SRResNet")
         mem_px = 1.0e6 if light else 0.25e6
 
     if cuda:

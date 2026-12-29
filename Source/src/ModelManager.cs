@@ -19,14 +19,21 @@ namespace FFmpegForge
         public Func<string> Uninstall;   // null = delete Folder; returns an error or null
         public bool SharedFolder;        // the folder holds other engines too (never deleted as a whole)
         public string Requires;
+        public bool Included;            // 5.1: part of the program, nothing to install or remove
     }
 
     public class ModelManagerForm : Form
     {
         readonly List<AiModelEntry> entries;
-        readonly Panel list;
+        readonly StillPanel list;
         readonly Label foot;
         readonly System.Windows.Forms.Timer refresh;
+
+        /// 5.0: a list that stays where the user left it. Windows Forms scrolls a panel to the control that gets the focus: when a row
+        /// was replaced, or when the window came back after an installer, the focus went to another button and the list jumped.
+        class StillPanel : Panel { public bool Follow; protected override Point ScrollToControl(Control c) { return Follow ? base.ScrollToControl(c) : AutoScrollPosition; } }
+        /// The keyboard (Tab) still brings the next button into view.
+        protected override bool ProcessTabKey(bool forward) { list.Follow = true; try { return base.ProcessTabKey(forward); } finally { list.Follow = false; } }
 
         public ModelManagerForm(List<AiModelEntry> entries)
         {
@@ -44,7 +51,7 @@ namespace FFmpegForge
                 using (var f1 = new Font("Segoe UI Semibold", 15f)) TextRenderer.DrawText(g, "AI Model Manager", f1, new Point(Theme.S(62), Theme.S(14)), Theme.Text);
                 using (var f2 = new Font("Segoe UI", 9.5f)) TextRenderer.DrawText(g, "Install or uninstall the optional AI engines. Each badge tells whether its results may be used commercially.", f2, new Point(Theme.S(64), Theme.S(46)), Theme.Muted);
             };
-            list = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(Theme.S(16), Theme.S(10), Theme.S(16), Theme.S(10)) };
+            list = new StillPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(Theme.S(16), Theme.S(10), Theme.S(16), Theme.S(10)) };
             Buffer(list);
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(56), BackColor = Theme.Side, Padding = new Padding(Theme.S(16), Theme.S(10), Theme.S(16), Theme.S(10)) };
             foot = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft };
@@ -52,7 +59,9 @@ namespace FFmpegForge
             bClose.Click += (s, e) => Close();
             var bLic = new FlatBtn("Model licences…") { Dock = DockStyle.Right, Width = Theme.S(150) };
             bLic.Click += (s, e) => ModelLicenses.ShowWindow(this);
-            bottom.Controls.Add(foot); bottom.Controls.Add(bLic); bottom.Controls.Add(new Panel { Dock = DockStyle.Right, Width = Theme.S(10), BackColor = Theme.Side }); bottom.Controls.Add(bClose);
+            var bDisk = new FlatBtn("Disk space…") { Dock = DockStyle.Right, Width = Theme.S(120), Visible = AppPaths.IsWindows };
+            bDisk.Click += (s, e) => { using (var d = new DiskSpaceForm()) d.ShowDialog(this); Sizes(); };
+            bottom.Controls.Add(foot); bottom.Controls.Add(bDisk); bottom.Controls.Add(new Panel { Dock = DockStyle.Right, Width = Theme.S(10), BackColor = Theme.Side }); bottom.Controls.Add(bLic); bottom.Controls.Add(new Panel { Dock = DockStyle.Right, Width = Theme.S(10), BackColor = Theme.Side }); bottom.Controls.Add(bClose);
             Controls.Add(list); Controls.Add(bottom); Controls.Add(head);
             Build();
             // 4.1: no more full rebuild every few seconds (it made the list flicker): the rows stay, only a row whose
@@ -68,17 +77,11 @@ namespace FFmpegForge
         protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x02000000; return cp; } }   // WS_EX_COMPOSITED: no flicker while scrolling
 
         volatile bool busy, checking;
-        static readonly Dictionary<string, long> sizeCache = new Dictionary<string, long>();
+        static readonly Dictionary<string, long> sizeCache = new Dictionary<string, long>(), sharedCache = new Dictionary<string, long>();
         readonly Dictionary<AiModelEntry, bool> states = new Dictionary<AiModelEntry, bool>();
         readonly Dictionary<AiModelEntry, Panel> rows = new Dictionary<AiModelEntry, Panel>();
 
-        static long DirSize(string d)
-        {
-            try { return Directory.Exists(d) ? Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }) : 0; }
-            catch { return 0; }
-        }
-
-        static string SizeText(long b) { return b <= 0 ? "" : b >= 1L << 30 ? (b / (double)(1L << 30)).ToString("0.0") + " GB" : (b / (double)(1L << 20)).ToString("0") + " MB"; }
+        internal static string SizeText(long b) { return b <= 0 ? "" : b >= 1L << 30 ? (b / (double)(1L << 30)).ToString("0.0") + " GB" : (b / (double)(1L << 20)).ToString("0") + " MB"; }
 
         static bool IsInstalled(AiModelEntry en) { try { return en.Installed(); } catch { return false; } }
 
@@ -89,7 +92,7 @@ namespace FFmpegForge
 
         void Build()
         {
-            int scroll = list.VerticalScroll.Value;
+            var at = list.AutoScrollPosition;
             list.SuspendLayout();
             foreach (Control c in list.Controls.Cast<Control>().ToList()) c.Dispose();
             list.Controls.Clear(); rows.Clear();
@@ -103,14 +106,18 @@ namespace FFmpegForge
                 list.Controls.Add(r);
             }
             list.ResumeLayout(true);
-            try { list.VerticalScroll.Value = Math.Min(scroll, list.VerticalScroll.Maximum); } catch { }
-            UpdateFoot();
+            list.AutoScrollPosition = new Point(-at.X, -at.Y);
+            UpdateFoot(); Sizes();
+        }
+
+        void Sizes()
+        {
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 foreach (var en in entries.Where(x => x.Folder != null && !x.SharedFolder))
                 {
-                    long s = DirSize(en.Folder);
-                    lock (sizeCache) sizeCache[en.Folder] = s;
+                    long sh, s = AiShared.Size(en.Folder, out sh);
+                    lock (sizeCache) { sizeCache[en.Folder] = s - sh; sharedCache[en.Folder] = sh; }
                 }
                 try { BeginInvoke((Action)(() => { foreach (var r in rows.Values) foreach (Control c in r.Controls) c.Invalidate(); })); } catch { }
             });
@@ -132,19 +139,21 @@ namespace FFmpegForge
                     {
                         checking = false;
                         if (IsDisposed) return;
+                        var at = list.AutoScrollPosition; bool any = false;
                         foreach (var kv in now)
                         {
                             bool old; if (states.TryGetValue(kv.Key, out old) && old == kv.Value) continue;
                             states[kv.Key] = kv.Value;
                             Panel oldRow; if (!rows.TryGetValue(kv.Key, out oldRow)) continue;
-                            int idx = list.Controls.GetChildIndex(oldRow);
+                            int idx = list.Controls.GetChildIndex(oldRow); bool focus = oldRow.ContainsFocus; any = true;
                             list.SuspendLayout();
                             var nr = (Panel)Row(kv.Key, kv.Value);
                             list.Controls.Add(nr); list.Controls.SetChildIndex(nr, idx);
                             list.Controls.Remove(oldRow); oldRow.Dispose();
                             rows[kv.Key] = nr;
-                            list.ResumeLayout(true);
+                            list.ResumeLayout(true); if (focus) nr.Controls[0].Controls[0].Select();
                         }
+                        if (any) { if (list.AutoScrollPosition != at) list.AutoScrollPosition = new Point(-at.X, -at.Y); Sizes(); }
                         UpdateFoot();
                     }));
                 }
@@ -182,13 +191,14 @@ namespace FFmpegForge
                     }
                 string sub = en.Purpose + (en.License != null ? "  ·  " + en.License : "");
                 using (var f2 = new Font("Segoe UI", 9f)) TextRenderer.DrawText(g, sub, f2, new Rectangle(subX, Theme.S(36), card.Width - subX - Theme.S(330), Theme.S(30)), Theme.Muted, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
-                long sz = 0; if (en.Folder != null) lock (sizeCache) sizeCache.TryGetValue(en.Folder, out sz);
-                string state = ok ? "Installed" + (sz > 0 && !en.SharedFolder ? "  ·  " + SizeText(sz) : "") : "Not installed";
+                long sz = 0, sh = 0; if (en.Folder != null) lock (sizeCache) { sizeCache.TryGetValue(en.Folder, out sz); sharedCache.TryGetValue(en.Folder, out sh); }
+                string state = ok ? (en.Included ? "Included" : "Installed") + (sz > 0 && !en.SharedFolder ? "  ·  " + SizeText(sz) : "") : "Not installed"; bool two = ok && sh > 0 && !en.SharedFolder;
                 using (var f3 = new Font("Segoe UI Semibold", 9.5f))
-                    TextRenderer.DrawText(g, state, f3, new Rectangle(card.Width - Theme.S(330), Theme.S(10), Theme.S(140), Theme.S(50)), ok ? Theme.Success : Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+                    TextRenderer.DrawText(g, state, f3, new Rectangle(card.Width - Theme.S(330), Theme.S(two ? 2 : 10), Theme.S(130), Theme.S(50)), ok ? Theme.Success : Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+                if (two) using (var f4 = new Font("Segoe UI", 8.5f)) TextRenderer.DrawText(g, "+ " + SizeText(sh) + " shared", f4, new Rectangle(card.Width - Theme.S(330), Theme.S(36), Theme.S(130), Theme.S(20)), Theme.Muted, TextFormatFlags.Right);
             };
             var b1 = new FlatBtn(ok ? "Uninstall" : "Install") { Width = Theme.S(100), Height = Theme.S(34), Primary = !ok };
-            var b2 = new FlatBtn("Folder") { Width = Theme.S(76), Height = Theme.S(34), Enabled = en.Folder != null && Directory.Exists(en.Folder) };
+            var b2 = new FlatBtn("Folder") { Width = Theme.S(76), Height = Theme.S(34), Enabled = en.Folder != null && Directory.Exists(en.Folder) }; if (en.Included && ok) b1.Visible = false;
             card.Resize += (s, e) => { b1.Location = new Point(card.Width - Theme.S(190), (card.Height - b1.Height) / 2); b2.Location = new Point(card.Width - Theme.S(84), (card.Height - b2.Height) / 2); card.Invalidate(); };
             card.Controls.Add(b1); card.Controls.Add(b2);
             b2.Click += (s, e) => { try { Process.Start(AppPaths.IsWindows ? Installers.WindowsDir("explorer.exe") : "xdg-open", "\"" + en.Folder + "\""); } catch { } };
@@ -236,6 +246,37 @@ namespace FFmpegForge
         }
     }
 
+    /// 5.0: what the AI engines take on the disk, and how to get room back.
+    public class DiskSpaceForm : Form
+    {
+        readonly Label info, state; readonly FlatBtn bShare, bCache, bClose; readonly ProgressBar2 bar; volatile bool cancel, busy;
+        public DiskSpaceForm()
+        {
+            Text = AppInfo.Name + " — Disk space of the AI engines"; BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9.5f); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(Theme.S(600), Theme.S(330)); AppIcon.Apply(this);
+            Action<string, int, int, Color> text = (t, y, h, c) => Controls.Add(new Label { Text = t, ForeColor = c, Location = new Point(Theme.S(24), Theme.S(y)), Size = new Size(Theme.S(552), Theme.S(h)) });
+            text("The AI engines share their downloads: PyTorch is downloaded once and stored once, and each engine uses the same files.", 18, 42, Theme.Text);
+            info = new Label { ForeColor = Theme.Muted, Location = new Point(Theme.S(24), Theme.S(64)), Size = new Size(Theme.S(552), Theme.S(24)), Text = "Measuring…" }; Controls.Add(info);
+            bShare = new FlatBtn("Store identical files once") { Primary = true, Location = new Point(Theme.S(24), Theme.S(100)), Size = new Size(Theme.S(230), Theme.S(36)) }; Controls.Add(bShare);
+            text("For engines installed by an earlier version. Close them first. Nothing is removed from them. It reads several GB, so it takes a few minutes.", 142, 42, Theme.Muted);
+            bCache = new FlatBtn("Delete the downloads…") { Location = new Point(Theme.S(24), Theme.S(190)), Size = new Size(Theme.S(230), Theme.S(36)) }; Controls.Add(bCache);
+            text("The engines go on working. The next one you install downloads PyTorch again.", 232, 22, Theme.Muted);
+            state = new Label { ForeColor = Theme.Text, Location = new Point(Theme.S(24), Theme.S(262)), Size = new Size(Theme.S(430), Theme.S(22)), AutoEllipsis = true }; Controls.Add(state);
+            bar = new ProgressBar2 { Location = new Point(Theme.S(24), Theme.S(296)), Size = new Size(Theme.S(430), Theme.S(6)) }; Controls.Add(bar);
+            bClose = new FlatBtn("Close") { Location = new Point(Theme.S(476), Theme.S(276)), Size = new Size(Theme.S(100), Theme.S(36)) }; bClose.Click += (s, e) => { if (busy) { cancel = true; bClose.Enabled = false; } else Close(); }; Controls.Add(bClose);
+            bShare.Click += (s, e) => Work(() => { int n; double last = -1; long f = AiShared.Dedupe(m => UI(() => state.Text = m), p => { if (p - last > 0.005) { last = p; UI(() => bar.Value = p); } }, () => cancel, out n); return (cancel ? "Stopped. " : "Done. ") + (n == 0 ? "No identical file was stored twice." : ModelManagerForm.SizeText(f) + " given back (" + n + " files)."); });
+            bCache.Click += (s, e) => { if (MessageBox.Show(this, "Delete the downloads kept for the AI engines?\n\n" + AiShared.Cache + "\n\nThe installed engines go on working. The next one you install downloads PyTorch again (about 2.5 GB).", AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return; Work(() => { UI(() => state.Text = "Deleting…"); if (Directory.Exists(AiShared.Cache)) Directory.Delete(AiShared.Cache, true); return "Done."; }); };
+            FormClosing += (s, e) => { if (busy) { cancel = true; e.Cancel = true; } }; Shown += (s, e) => Measure();
+        }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitle.Apply(Handle); }
+        void UI(Action a) { try { if (!IsDisposed) BeginInvoke(a); } catch { } }
+        void Measure() { ThreadPool.QueueUserWorkItem(_ => { long sh, all = AiShared.Size(AiShared.Cache, out sh); UI(() => info.Text = all == 0 ? "No download is kept at the moment." : "Downloads kept: " + ModelManagerForm.SizeText(all) + (sh > 0 ? " (" + ModelManagerForm.SizeText(sh) + " of them also used by the engines)." : ".")); }); }
+        void Work(Func<string> f)
+        {
+            if (busy) return; busy = true; cancel = false; bShare.Enabled = bCache.Enabled = false; bClose.Text = "Stop"; bar.Value = 0;
+            new Thread(() => { string r; try { r = f(); } catch (Exception ex) { r = ex.Message; } UI(() => { busy = false; state.Text = r; bar.Value = 0; bShare.Enabled = bCache.Enabled = bClose.Enabled = true; bClose.Text = "Close"; Measure(); }); }) { IsBackground = true }.Start();
+        }
+    }
+
     /// 4.1: Demucs (audio separation) and Whisper (subtitles) on the selected file.
     public class AiToolForm : Form
     {
@@ -268,7 +309,7 @@ namespace FFmpegForge
             else
             {
                 c1.Items.AddRange(new object[] { "2 stems: vocals + instrumental (karaoke)", "4 stems: vocals, drums, bass, other", "6 stems: + guitar, piano (htdemucs_6s)",
-                                                  "Remix in 7.1 (stems placed like a real 7.1 mix)", "Remix in 7.1.6 Dolby Atmos (vocals, drums, bass, piano, guitar, music)" }); c1.SelectedIndex = 0;
+                                                  "Remix in 7.1 (stems placed like a real 7.1 mix)", "Remix in 7.1.6 Dolby Atmos (voice, then synth, strings, guitar, piano, music)" }); c1.SelectedIndex = 0;
                 c1.DropDownWidth = Theme.S(560);
                 t.Controls.Add(L("Result"), 0, 1); t.Controls.Add(c1, 1, 1);
                 c2.Items.AddRange(new object[] { "FLAC 7.1 / Dolby Atmos WAV 7.1.6 (ADM master, one file)", "WAV 24-bit 7.1 / Dolby Atmos WAV 7.1.6 (one file)", "Into a copy of the video (MKV, video untouched)", "One mono WAV per channel (DAW / Atmos renderer)" }); c2.SelectedIndex = 0;

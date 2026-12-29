@@ -46,7 +46,7 @@ namespace FFmpegForge
                 var l = new System.Collections.Generic.List<string[]>(BundledAll);
                 if (!System.IO.File.Exists(System.IO.Path.Combine(AppPaths.AppDir, "ForgeOptiX.exe")) && AppPaths.IsWindows) l.RemoveAll(x => x[0].Contains("ForgeOptiX"));   // ARM64 package
 #if FORGE_UNIX     // what the Linux and macOS packages contain
-                l.RemoveAll(x => x[0].Contains("ForgeOptiX") || x[0].StartsWith("libmpv") || x[0].StartsWith("forge-engine") || x[0].StartsWith("dovi_tool") || x[0].StartsWith("FFmpeg "));
+                l.RemoveAll(x => x[0].Contains("ForgeOptiX") || x[0].StartsWith("libmpv") || x[0].StartsWith("forge-engine") || x[0].StartsWith("dovi_tool") || x[0].StartsWith("DirectML") || x[0].StartsWith("FFmpeg "));
                 l.Insert(0, AppPaths.IsMac ? new[] { "FFmpeg 9.0 (ffmpeg) and 9.1 (ffprobe)", "GNU GPL v3", "FFmpeg developers, ffmpeg.org. Apple Silicon builds distributed by imageio-ffmpeg and conda-forge." } : new[] { "FFmpeg 9.1 (ffmpeg, ffprobe, ffplay)", "GNU GPL v3", "FFmpeg developers, ffmpeg.org. Linux build by BtbN (github.com/BtbN/FFmpeg-Builds)." });
                 l.Add(new[] { ".NET 10 runtime", "MIT", "Microsoft and contributors, github.com/dotnet." });
                 l.Add(new[] { "System.Windows.Forms and System.Drawing of Mono 6.8 (adapted), libgdiplus 6.1 (adapted)", "MIT", "Mono contributors, mono-project.com. Changes: Source/unix." });
@@ -71,6 +71,14 @@ namespace FFmpegForge
             new[] { "IRCAM LISTEN HRTF database (as redistributed in WebKit)", "BSD-style", "IRCAM / AKG; Google Inc. SHADER_LICENSES.txt" },
             new[] { "SCUNet network definition", "Apache-2.0", "Kai Zhang et al., github.com/cszn/SCUNet. Source\\aidenoise\\LICENSE-SCUNet.txt" },
             new[] { "YuNet face detector (model, 5.0)", "MIT", "Shiqi Yu, github.com/ShiqiYu/libfacedetection and OpenCV Zoo. Source\\aidenoise\\LICENSE-YuNet.txt" },
+            new[] { "WinkyUpscaler 2 (Detailed and Fast models, 5.1)", "Apache-2.0", "Copyright 2026 Luca Castelli (zyromay / Winky, getwinky.me), github.com/zyromay/WinkyUpscaler-2. winky\\LICENSE-WinkyUpscaler2.txt, winky\\NOTICE-WinkyUpscaler2.txt" },
+            new[] { "OpenModelDB catalogue (names, licences, addresses, 2027.0)", "GNU GPL v3", "OpenModelDB contributors, github.com/OpenModelDB/open-model-database. The models are not included: each has its own licence" },
+            new[] { "Model architectures of forge_omdb_arch.py (2027.0)", "Apache-2.0 and MIT", "TSCUNet and SCUNet blocks: aaf6aa, Kai Zhang et al. (Apache-2.0); SOF-VSR for traiNNer: victorca25 (Apache-2.0); HMA: korouuuuu (MIT)" },
+            new[] { "BS-RoFormer (Stem Studio, 2027.0)", "MIT", "Layer names after lucidrains/BS-RoFormer and ZFTurbo/Music-Source-Separation-Training. The models are not included" },
+            new[] { "Steppe 2.1 (Recursive 100M upscaler and AyVAE-2D, 5.1)", "MIT", "Copyright (c) 2026 TensorForger, github.com/TensorForger/ComfyUI-Steppe; AyVAE adapted from KVAE-2D-3.0, Copyright (c) Kandinsky Lab. steppe\\LICENSE-Steppe.txt, steppe\\NOTICE-Steppe.txt" },
+            new[] { "MIRNet-v2 (models converted to ONNX, 5.1): NON-COMMERCIAL USE ONLY", "Academic Public License", "Syed Waqas Zamir, Aditya Arora, Salman Khan, Munawar Hayat, Fahad Shahbaz Khan, Ming-Hsuan Yang, Ling Shao, github.com/swz30/MIRNetv2. mirnet\\LICENSE-MIRNetv2.md, mirnet\\README-mirnet.txt" },
+            new[] { "ONNX Runtime 1.24, 1.23 on macOS (runs WinkyUpscaler 2, 5.1)", "MIT", "Microsoft Corporation. winky\\LICENSE-ONNXRuntime.txt, winky\\ThirdPartyNotices-ONNXRuntime.txt" },
+            new[] { "DirectML and Visual C++ runtime (Windows, used by ONNX Runtime)", "Microsoft redistributables", "Microsoft Corporation. winky\\README-winky.txt" },
             new[] { "NVIDIA OptiX SDK headers (ForgeOptiX.exe)", "NVIDIA SDK licence", "NVIDIA Corporation. LICENSE-OptiX.txt" },
         };
 
@@ -89,6 +97,7 @@ namespace FFmpegForge
         {
             new[] { "uv, Python, PyTorch, NumPy and other Python packages", "their own licences (MIT, Apache-2.0, BSD, PSF)" },
             new[] { "SCUNet model, NERVE (OptiPulsar), VOSR (VisionNext), RelayVSR (RazorNext)", "Apache-2.0 / their own licences" },
+            new[] { "LTX 2.5 CQ Enhancer (5.1): CQ Enhancer LoRAs by CQdesign on Lightricks LTX 2.5", "no licence stated for the LoRAs: personal use · LTX-2 Community License" },
             new[] { "SeedVR2, WanGP / LTX 2.5, Kandinsky 6.0 VSR, spandrel, VapourSynth / vsjetpack", "their own licences" },
             new[] { "Monkey's Audio (MAC.exe), Visual Enhancer (VE_CLI.exe)", "your own installation, under its own licence" },
         };

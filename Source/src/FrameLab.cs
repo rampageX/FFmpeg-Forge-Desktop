@@ -270,10 +270,17 @@ namespace FFmpegForge
             return Process.Start(psi);
         }
 
+        /// A single picture (Photoshop plug-in): the measures get it once, instead of frames taken along a file.
+        [ThreadStatic] public static LabFrame Still;
+        /// Width the engines are set for (0 = width of the frame): a detail of a picture is treated as the whole picture will be.
+        [ThreadStatic] public static int RefW;
+        public static int Ref(int w) { return RefW > 0 ? RefW : w; }
+
         /// A few frames in memory (previews and measures).
         public static List<LabFrame> Grab(string path, double at, int count, string preVf, int w, int h)
         {
             var l = new List<LabFrame>();
+            if (Still != null) { if (Still.W == w && Still.H == h) { l.Add(Still); Still = new LabFrame(2, 2); } return l; }
             var sb = new StringBuilder();
             using (var p = Start(DecodeArgs(path, at, 0, preVf, w, h).Replace(" -f rawvideo -", " -frames:v " + count + " -f rawvideo -"), false))
             {
@@ -517,7 +524,7 @@ namespace FFmpegForge
         /// Thin vertical lines that run through at least 40 % of the height with the same sign.
         void Scratches(LabFrame f)
         {
-            int w = f.W, h = f.H, t = (int)(26 - 12 * k), rad = Math.Max(3, w / 320 + 2);
+            int w = f.W, h = f.H, t = (int)(26 - 12 * k), rad = Math.Max(3, FrameLab.Ref(w) / 320 + 2);
             var pos = new int[w]; var neg = new int[w]; const int SEG = 12; int segs = h / SEG; var row = new int[w];
             for (int sg = 0; sg < segs; sg++)
             {
@@ -741,7 +748,7 @@ namespace FFmpegForge
                 }
             }
             int w2, h2; var g = FrameLab.F(FrameLab.Half(c.Y, c.W, c.H, out w2, out h2));
-            g = FrameLab.Box(g, cw, ch, 1); int r = Math.Max(2, (int)Math.Round(cw / 360.0 * (3 + 6 * k)));
+            g = FrameLab.Box(g, cw, ch, 1); int r = Math.Max(2, (int)Math.Round(FrameLab.Ref(c.W) / 720.0 * (3 + 6 * k)));
             o.U = Joint(g, o.U, cw, ch, r, (float)k); o.V = Joint(g, o.V, cw, ch, r, (float)k);
             return o;
         }
@@ -784,7 +791,7 @@ namespace FFmpegForge
                     FrameLab.Rows(h, (a, b) => { for (int i = a * w; i < b * w; i++) { float e = Math.Abs(sm[i]) * 1.6f + Math.Abs(df[i]) * 0.25f, al = q * Math.Max(0, 1 - e / lim); sum[i] += al * m.Y[i]; wt[i] += al; coh[i] += al; } });
                 }
             for (int i = 0; i < n; i++) sum[i] /= wt[i];
-            int r = Math.Max(1, h / 720); var b1 = FrameLab.Box(FrameLab.Box(sum, w, h, r), w, h, r); var o = c.Copy(); float gain = (float)(1.1 * k);
+            int r = Math.Max(1, FrameLab.RefW > 0 ? 1 : h / 720); var b1 = FrameLab.Box(FrameLab.Box(sum, w, h, r), w, h, r); var o = c.Copy(); float gain = (float)(1.1 * k);
             FrameLab.Rows(h, (a, b) =>
             {
                 for (int y = a; y < b; y++) for (int x = 0; x < w; x++)
@@ -808,7 +815,7 @@ namespace FFmpegForge
         public override string Report() { return "Anti-Halo: sharpening outlines reduced"; }
         public override LabFrame Process(LabFrame[] win)
         {
-            var c = win[0]; int w = c.W, h = c.H, n = w * h, r = Math.Max(2, (int)Math.Round(w / 480.0) + 1); var s = FrameLab.F(c.Y); var bl = FrameLab.Box(FrameLab.Box(s, w, h, r), w, h, Math.Max(1, r - 1)); var o = c.Copy();
+            var c = win[0]; int w = c.W, h = c.H, n = w * h, r = Math.Max(2, (int)Math.Round(FrameLab.Ref(w) / 480.0) + 1); var s = FrameLab.F(c.Y); var bl = FrameLab.Box(FrameLab.Box(s, w, h, r), w, h, Math.Max(1, r - 1)); var o = c.Copy();
             // local contrast of the picture and of its blurred copy: a halo exists only in the first one, next to a strong edge
             float dark = (float)(0.25 + 0.45 * k), bright = (float)(0.45 + 0.55 * k);
             var mn = new float[n]; var mx = new float[n]; var bn = new float[n]; var bx = new float[n]; MinMax(s, mn, mx, w, h, r); MinMax(bl, bn, bx, w, h, r);

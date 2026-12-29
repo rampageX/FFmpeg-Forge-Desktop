@@ -1077,7 +1077,7 @@ namespace FFmpegForge
         {
             try
             {
-                string o = RunCapture(FFmpeg, "-hide_banner -version", 8000);
+                string o = FormatCatalog.RunKept("version", () => RunCapture(FFmpeg, "-hide_banner -version", 8000));
                 string first = o.Split('\n')[0].Trim();
                 // "ffmpeg version 7.1-full_build-www.gyan.dev Copyright..."
                 int i = first.IndexOf("Copyright", StringComparison.OrdinalIgnoreCase);

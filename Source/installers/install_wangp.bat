@@ -35,9 +35,12 @@ if exist app\wgp.py goto :ffskip1
 call :getrepo "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip" || goto :fail
 :ffskip1
 echo [3/6] Python 3.11 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 if not exist venv\Scripts\python.exe goto :ffskip2mk
 :: an existing environment must start: one left damaged (e.g. "No pyvenv.cfg file", its Python folder deleted) is made again
 venv\Scripts\python.exe -c "import sys" >nul 2>&1 && goto :ffskip2
@@ -47,8 +50,10 @@ if exist venv goto :venvbusy
 :ffskip2mk
 uv\uv.exe venv --python 3.11 --seed venv || goto :fail
 :ffskip2
-echo [4/6] PyTorch 2.10 with CUDA 13.0 (large download)...
+echo [4/6] PyTorch 2.10 with CUDA 13.0 for Python 3.11 (WanGP needs its own version)...
+venv\Scripts\python.exe -c "import torch,torchvision,torchaudio,sys; sys.exit(0 if torch.version.cuda and torch.__version__.startswith('2.10.') else 1)" >nul 2>&1 && goto :fftorch1
 uv\uv.exe pip install --python venv\Scripts\python.exe torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cu130 || goto :fail
+:fftorch1
 echo [5/6] WanGP requirements (large download)...
 uv\uv.exe pip install --python venv\Scripts\python.exe -r app\requirements.txt || goto :fail
 echo [6/6] Triton for Windows (optional: faster kernels)...

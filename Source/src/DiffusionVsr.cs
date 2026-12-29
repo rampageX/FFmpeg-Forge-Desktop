@@ -9,7 +9,7 @@ namespace FFmpegForge
     /// FFmpeg Forge > format > size > model), in its own Python environment (DiffusionVSR folder):
     ///   FlashVSR v1.1 (OpenImagingLab, Apache-2.0) — streaming Wan 2.1 1.3B, restores compressed video;
     ///                 Block-Sparse Attention replaced by forge_bsa_shim (same maths, PyTorch)
-    /// installers\install_diffusion_vsr.bat <model> installs uv, Python 3.11, PyTorch CUDA (once), downloads the official
+    /// installers\install_diffusion_vsr.bat <model> installs uv, Python 3.12, PyTorch CUDA (once), downloads the official
     /// code (pinned commits) and weights (forge_dvsr_fetch.py), then runs a small picture through the model (ok-<model>.txt).
     /// Frames are streamed through forge_<model>.py like the other AI upscalers (AiUpscale, Engine "dvsr").
     public static class DiffusionVsr

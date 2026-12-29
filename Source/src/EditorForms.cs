@@ -70,7 +70,7 @@ namespace FFmpegForge
             if (string.IsNullOrEmpty(file) || !File.Exists(file)) return null;
             string png = Fx.Temp("toolbox", ".png");
             string chain = (string.IsNullOrEmpty(vf) ? "" : vf + ",") + "scale='min(" + maxW + ",iw)':-2" + (rgba ? ",format=rgba" : "");
-            Fx.Capture("-y -loglevel error -ss " + Fx.F(Math.Max(0, t)) + " -i " + Fx.Q(file) + " -map 0:v:0 -frames:v 1 -vf \"" + chain + "\" " + Fx.Q(png), 60000);
+            Fx.Capture("-y -loglevel error " + Fx.At(Math.Max(0, t)) + "-i " + Fx.Q(file) + " -map 0:v:0 -frames:v 1 -vf \"" + chain + "\" " + Fx.Q(png), 60000);
             if (!File.Exists(png)) return null;
             try { using (var ms = new MemoryStream(File.ReadAllBytes(png))) return new Bitmap(ms); }
             catch { return null; }
@@ -267,7 +267,7 @@ namespace FFmpegForge
                     int cw, ch; VisionAi.CropSize(Src.Width, Src.Height, ar, out cw, out ch);
                     string scr = Fx.Temp("vision", ".cmd"); File.WriteAllText(scr, VisionAi.CropScript(path, Src.Width, Src.Height, cw, ch, 0.85, 0.05));
                     o = Fx.OutPath(Src.Path, "follow " + (act == 3 ? "9x16" : "1x1"), ".mp4");
-                    int code = Fx.Run("-ss " + Fx.F(t0) + " -i " + Fx.Q(Src.Path) + " -vf \"sendcmd=f='" + Fx.FilterPath(scr) + "',crop@rf=" + cw + ":" + ch + ":0:0,scale=" + ow + ":" + oh + ":flags=lanczos,setsar=1\" -map 0:v:0 -map 0:a? -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k " + Fx.Q(o), Src.Duration - t0, null, l => Log("  " + l), () => Cancel, out err);
+                    int code = Fx.Run("" + Fx.At(t0) + "-i " + Fx.Q(Src.Path) + " -vf \"sendcmd=f='" + Fx.FilterPath(scr) + "',crop@rf=" + cw + ":" + ch + ":0:0,scale=" + ow + ":" + oh + ":flags=lanczos,setsar=1\" -map 0:v:0 -map 0:a? -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k " + Fx.Q(o), Src.Duration - t0, null, l => Log("  " + l), () => Cancel, out err);
                     if (code != 0) { Log("Failed: " + err); return; }
                 }
                 if (act != 5) Log("Written: " + o);

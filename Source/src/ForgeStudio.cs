@@ -84,13 +84,13 @@ namespace FFmpegForge
         public static volatile float Volume = 1;
         [StructLayout(LayoutKind.Sequential)] struct WF { public short tag, ch; public int rate, avg; public short align, bits, cb; } [StructLayout(LayoutKind.Sequential)] class WH { public IntPtr data; public int len, rec; public IntPtr user; public int flags, loops; public IntPtr next, res; } [StructLayout(LayoutKind.Sequential)] struct MMT { public int type, val, p; }
         [DllImport("winmm.dll")] static extern int waveOutOpen(out IntPtr h, int dev, ref WF f, IntPtr cb, IntPtr inst, int flags); [DllImport("winmm.dll")] static extern int waveOutPrepareHeader(IntPtr h, IntPtr hdr, int size); [DllImport("winmm.dll")] static extern int waveOutWrite(IntPtr h, IntPtr hdr, int size); [DllImport("winmm.dll")] static extern int waveOutUnprepareHeader(IntPtr h, IntPtr hdr, int size); [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr h); [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr h); [DllImport("winmm.dll")] static extern int waveOutGetPosition(IntPtr h, ref MMT t, int size);
-        const int N = 6, SZ = 9600; IntPtr h; readonly IntPtr[] hdr = new IntPtr[N], buf = new IntPtr[N]; public volatile bool Ready; volatile bool stop; Thread th; public float Peak;
+        const int N = 6, SZ = 9600; IntPtr h; readonly IntPtr[] hdr = new IntPtr[N], buf = new IntPtr[N]; public volatile bool Ready; volatile bool stop; Thread th; public float Peak; public int Rate = 48000;
         public void Play(Stream s)
         {
 #if !FORGE_UNIX     // Linux and macOS packages: unix/forgenative.c has the same calls on top of ALSA and AudioQueue
             if (AppPaths.IsWindows)
 #endif
-            try { var f = new WF { tag = 1, ch = 2, rate = 48000, avg = 192000, align = 4, bits = 16 }; if (waveOutOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0) != 0) h = IntPtr.Zero; } catch { h = IntPtr.Zero; }
+            try { var f = new WF { tag = 1, ch = 2, rate = Rate, avg = Rate * 4, align = 4, bits = 16 }; if (waveOutOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0) != 0) h = IntPtr.Zero; } catch { h = IntPtr.Zero; }
             th = new Thread(() =>
             {
                 try
@@ -99,7 +99,7 @@ namespace FFmpegForge
                     while (!stop)
                     {
                         int g = 0; while (g < SZ) { int n = s.Read(b, g, SZ - g); if (n <= 0) break; g += n; } if (g == 0) break; if (g < SZ) Array.Clear(b, g, SZ - g); float vol = Volume; if (vol < 0.995f) for (int i = 0; i + 1 < SZ; i += 2) { int q = (int)((short)(b[i] | b[i + 1] << 8) * vol * vol); b[i] = (byte)q; b[i + 1] = (byte)(q >> 8); } int pk = 0; for (int i = 1; i < SZ; i += 16) pk = Math.Max(pk, Math.Abs((int)(sbyte)b[i])); Peak = pk / 128f;
-                        if (h == IntPtr.Zero) { Ready = true; sent += SZ; while (!stop && sent / 192000.0 - sw.Elapsed.TotalSeconds > 0.2) Thread.Sleep(10); continue; }
+                        if (h == IntPtr.Zero) { Ready = true; sent += SZ; while (!stop && sent / (Rate * 4.0) - sw.Elapsed.TotalSeconds > 0.2) Thread.Sleep(10); continue; }
                         while (!stop && first >= N && (((WH)Marshal.PtrToStructure(hdr[k], typeof(WH))).flags & 1) == 0) Thread.Sleep(4); if (stop) break; Marshal.Copy(b, 0, buf[k], SZ); var w = (WH)Marshal.PtrToStructure(hdr[k], typeof(WH)); w.flags &= ~1; Marshal.StructureToPtr(w, hdr[k], false); waveOutWrite(h, hdr[k], sh); first++; k = (k + 1) % N; if (first >= 2) Ready = true;
                     }
                 }

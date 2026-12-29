@@ -137,6 +137,15 @@ def main():
         else:
             job = session.submit_media_postprocessing(src, spatial_upsampling=spatial, spatial_postprocessing_parameters=params,
                                                       seed=a.seed, callbacks=Callbacks())
+        # what WanGP is downloading: file, bytes, total, speed
+        while not job.done:
+            try:
+                d = session._state["gen"].get("download_progress")
+                if d and d.get("completed"):
+                    print("FORGE_DOWNLOAD %d %d %d %s" % (d["completed"], d.get("total") or 0, d.get("speed") or 0, d.get("filename") or "model"), flush=True)
+            except Exception:
+                pass
+            time.sleep(0.7)
         res = job.result()
         if not res.success:
             for e in res.errors:

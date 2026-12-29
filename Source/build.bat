@@ -9,7 +9,7 @@ REM The .NET Framework compiler drops the folder of source paths written with "/
 REM build.rsp / downloader.rsp (shared with build.sh) are copied with "\" paths for this build.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($f in 'build','downloader') { (Get-Content ($f + '.rsp')) -replace '/','\' | Set-Content -Encoding ASCII ($f + '-win.rsp') }"
 if not exist build-win.rsp (echo Could not prepare build-win.rsp. & pause & exit /b 1)
-"%CSC%" /noconfig /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Xml.dll /out:..\FFmpegForge.exe @build-win.rsp
+"%CSC%" /noconfig /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Xml.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /out:..\FFmpegForge.exe @build-win.rsp
 if errorlevel 1 (echo. & echo Build FAILED.) else (echo. & echo OK: ..\FFmpegForge.exe rebuilt.)
 "%CSC%" /noconfig /r:System.dll /r:System.Windows.Forms.dll /r:..\FFmpegForge.exe /out:..\ForgeDownloader.exe @downloader-win.rsp
 if errorlevel 1 (echo. & echo ForgeDownloader build FAILED.) else (echo OK: ..\ForgeDownloader.exe rebuilt.)

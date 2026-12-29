@@ -31,7 +31,9 @@ if [ ! -x uv/uv ]; then
   rm -f uv.tar.gz
 fi
 echo '[2/5] Python 3.12 environment...'
-export UV_PYTHON_INSTALL_DIR="$PWD/python" UV_CACHE_DIR="$PWD/cache" UV_LINK_MODE=copy
+# one download cache and one Python for all the AI engines (FORGE_SHARED is written by FFmpeg Forge in the copy it runs)
+FORGE_SHARED="${FORGE_SHARED:-$PWD}"
+export UV_PYTHON_INSTALL_DIR="$FORGE_SHARED/python" UV_CACHE_DIR="$FORGE_SHARED/cache" UV_LINK_MODE=hardlink
 [ -x venv/bin/python ] || uv/uv venv --python 3.12 --seed venv
 echo '[3/5] PyTorch 2.10 with CUDA 12.8 (large download)...'
 uv/uv pip install --python venv/bin/python torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128

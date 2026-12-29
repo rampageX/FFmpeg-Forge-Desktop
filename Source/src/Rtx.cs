@@ -410,16 +410,18 @@ namespace FFmpegForge
         }
 
         /// Runs the 3-process pipeline. Returns the encoder exit code (-1 = cancelled).
+        static readonly System.Text.RegularExpressions.Regex ProgressBar = new System.Text.RegularExpressions.Regex(@"\d+%\s*\|", System.Text.RegularExpressions.RegexOptions.Compiled);
         public static int RunDriver(DriverPlan plan, Action<double> onProgress, Action<string> onLog, Func<bool> cancelled, out string lastErrors)
         {
             var errs = new List<string>();
             Action<string, string> addErr = (tag, line) =>
             {
-                if (string.IsNullOrWhiteSpace(line)) return;
-                lock (errs) { errs.Add(tag + line); if (errs.Count > 40) errs.RemoveAt(0); }
+                if (string.IsNullOrWhiteSpace(line) || RunStatus.Feed(line)) return;
+                if (!ProgressBar.IsMatch(line)) lock (errs) { errs.Add(tag + line); if (errs.Count > 40) errs.RemoveAt(0); }      // download bars would push the real error out
                 onLog(tag + line);
             };
             System.Diagnostics.Process dec = null, rtx = null, enc = null;
+            if (!plan.NoHelper) { RunStatus.Begin("Working"); var userProgress = onProgress; onProgress = p => { if (p > 0) RunStatus.Working(); userProgress(p); }; }
             try
             {
                 enc = new System.Diagnostics.Process { StartInfo = new System.Diagnostics.ProcessStartInfo(Runner.FFmpeg, plan.EncArgs)
@@ -504,6 +506,7 @@ namespace FFmpegForge
                 lastErrors = ex.Message;
                 return -2;
             }
+            finally { if (!plan.NoHelper) RunStatus.End(); }
         }
     }
 }

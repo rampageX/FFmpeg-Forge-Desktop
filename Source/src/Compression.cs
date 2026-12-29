@@ -264,7 +264,7 @@ namespace FFmpegForge
                 foreach (var st in starts)
                 {
                     if (cancelled()) { error = "Cancelled"; return false; }
-                    string args = "-hide_banner -nostdin -y -loglevel error -ss " + Formats.Inv(Math.Max(0, st)) + " -i \"" + j.Path + "\" -t " + Formats.Inv(seg) +
+                    string args = "-hide_banner -nostdin -y -loglevel error " + Fx.At(Math.Max(0, st)) + "-i \"" + j.Path + "\" -t " + Formats.Inv(seg) +
                                   " -map 0:v:0 -an -sn -dn " + va + " -f matroska \"" + tmp + "\"";
                     var sw = Stopwatch.StartNew();
                     var psi = new ProcessStartInfo(Runner.FFmpeg, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
@@ -393,7 +393,7 @@ namespace FFmpegForge
                     if (string.IsNullOrEmpty(s.CoverPath) || !File.Exists(s.CoverPath)) { error = "the cover image was not found"; return false; }
                     src = "-i \"" + s.CoverPath + "\"";
                 }
-                else src = "-ss " + Formats.Inv(Math.Max(0, s.CoverAt)) + " -i \"" + output + "\"";      // a frame of the converted video
+                else src = "" + Fx.At(Math.Max(0, s.CoverAt)) + "-i \"" + output + "\"";      // a frame of the converted video
                 // JPEG, at most 1920 px wide, full-range colour
                 if (Run("-hide_banner -nostdin -y -loglevel error " + src + " -map 0:v:0 -frames:v 1 -vf \"scale='min(1920,iw)':-2:flags=lanczos,format=yuvj420p\" -q:v 2 \"" + jpg + "\"", out error) != 0 || !File.Exists(jpg))
                 {

@@ -26,9 +26,12 @@ echo ============================================================
 if exist uv\uv.exe goto :haveuv
 call :getuv || goto :fail
 :haveuv
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 set "PY=venv\Scripts\python.exe"
 if exist audiosr_ok.txt del audiosr_ok.txt
 set "STEP=Python 3.10 environment"
@@ -58,8 +61,6 @@ set "STEP=check (also downloads the small text tokenizer of AudioSR from Hugging
 echo [5/5] %STEP%...
 %PY% -c "import audiosr, torch; print('AudioSR ready | CUDA', torch.cuda.is_available())" > audiosr_ok.txt || goto :fail
 type audiosr_ok.txt
-:: the download cache is no longer needed (the environment has its own copy of every file)
-uv\uv.exe cache clean >nul 2>&1
 echo.
 echo Done. You can close this window and go back to FFmpeg Forge.
 pause

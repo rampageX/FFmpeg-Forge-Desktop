@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
@@ -17,6 +18,7 @@ namespace FFmpegForge
         public static void Run(string bed, string[] files)
         {
             if (bed == "?") bed = Ask(files);
+            if (bed == "stems") { StemForm.Run(files.FirstOrDefault(File.Exists)); return; }      // 2027.0
             if (bed == null) return;
             if (bed != "71" && bed != "716") { MessageBox.Show("Unknown remix: " + bed, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             foreach (var f in files)

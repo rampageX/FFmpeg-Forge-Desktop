@@ -25,6 +25,8 @@ namespace FFmpegForge
             Directory.CreateDirectory(d);
             return d;
         }
+        /// Seek option before "-i". 5.1: nothing at 0: with "-ss 0" FFmpeg gives no picture at all for a JPEG file.
+        public static string At(double t) { return t > 0.0005 ? "-ss " + Formats.Inv6(t) + " " : ""; }
         public static string Temp(string sub, string ext) { return Path.Combine(TempDir(sub), Guid.NewGuid().ToString("N").Substring(0, 10) + ext); }
 
         /// A new file next to the source: "name (tag).ext", "name (tag) 2.ext"…
@@ -118,7 +120,7 @@ namespace FFmpegForge
             for (int i = 0; i < 12; i++)
             {
                 double t = dur * (i + 0.5) / 12.0;
-                string o = Fx.Capture("-ss " + Fx.F(t) + " -i " + Fx.Q(j.Path) + " -map 0:v:0 -frames:v 12 -vf cropdetect=limit=24:round=2:reset=0 -an -f null -", 60000);
+                string o = Fx.Capture("" + Fx.At(t) + "-i " + Fx.Q(j.Path) + " -map 0:v:0 -frames:v 12 -vf cropdetect=limit=24:round=2:reset=0 -an -f null -", 60000);
                 var ms = CropRx.Matches(o);
                 if (ms.Count == 0) continue;
                 var m = ms[ms.Count - 1];
@@ -534,7 +536,7 @@ namespace FFmpegForge
                 if (cancel()) { err = "Cancelled"; return null; }
                 double t = j.Duration * (i + 0.5) / n;
                 string vf = "scale=" + tileW + ":" + th + (stamps ? ",drawtext=" + font + "text='" + Fx.Esc(Fx.Time(t, false)) + "':x=w-tw-8:y=h-th-8:fontsize=" + Math.Max(12, tileW / 14) + ":fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=4" : "");
-                Fx.Capture("-y -loglevel error -ss " + Fx.F(t) + " -i " + Fx.Q(path) + " -map 0:v:0 -frames:v 1 -vf \"" + vf + "\" " + Fx.Q(Path.Combine(dir, i.ToString("0000") + ".png")), 60000);
+                Fx.Capture("-y -loglevel error " + Fx.At(t) + "-i " + Fx.Q(path) + " -map 0:v:0 -frames:v 1 -vf \"" + vf + "\" " + Fx.Q(Path.Combine(dir, i.ToString("0000") + ".png")), 60000);
             }
             int hh = header ? Math.Max(60, tileW / 4) : 0;
             string info = Path.GetFileName(path) + "   " + j.Width + "x" + j.Height + "   " + Fx.Time(j.Duration, false) + "   " + (j.Size / 1048576.0).ToString("0.0", Fx.IC) + " MB   " + (j.VideoCodec ?? "") + (j.AudioCodec != null ? " / " + j.AudioCodec : "");

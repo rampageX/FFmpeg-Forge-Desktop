@@ -172,19 +172,39 @@ namespace FFmpegForge
             LoadSettings(); Instance = this;
             BuildUI(); LoadLayout();
             ApplySettings();
+            EndBuilding(false);
 
             DragEnter += OnDragEnter; DragDrop += OnDragDrop; DragLeave += (s, e) => { dropHint.Highlight = false; dropHint.Invalidate(); };
             FormClosing += OnClosing;
             Shown += (s, e) =>
             {
                 InitFFmpeg();
-                ApplyHoverHelp();
                 HwMonitor.Start();
+                AfterShown();
                 WatchFolders.Log = msg => UI(() => Log(msg, Theme.Muted));
-                WatchFolders.Start(this);
-                if (WatchFolders.ActiveCount > 0) Log("Watch folders: " + WatchFolders.ActiveCount + " folder(s) watched (Tools > Watch folders).", Theme.Muted);
+                ThreadPool.QueueUserWorkItem(_ =>      // a network folder that does not answer must not block the window
+                {
+                    try { WatchFolders.Start(this); } catch { }
+                    int wf = WatchFolders.ActiveCount; if (wf > 0) UI(() => Log("Watch folders: " + wf + " folder(s) watched (Tools > Watch folders).", Theme.Muted));
+                });
                 ToolsStartup(); Startup50();
             };
+        }
+
+        /// The rest of the start, in small steps between which the window answers.
+        void AfterShown()
+        {
+            building = false; var todo = new Queue<Action>(later); later.Clear();
+            foreach (var c in held.OrderByDescending(Depth).ToList()) { var h = c; todo.Enqueue(() => { held.Remove(h); h.ResumeLayout(true); }); }
+            todo.Enqueue(ApplyHoverHelp);
+            var t = new System.Windows.Forms.Timer { Interval = 10 };
+            t.Tick += (s, e) =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (todo.Count > 0 && !IsDisposed && sw.ElapsedMilliseconds < 30) { var a = todo.Dequeue(); try { a(); } catch (Exception ex) { Log("Start: " + ex.Message, Theme.Error); } }
+                if (todo.Count == 0 || IsDisposed) { t.Stop(); t.Dispose(); }
+            };
+            t.Start();
         }
 
         // =====================================================================
@@ -227,7 +247,7 @@ namespace FFmpegForge
             BuildAdvisorCard();
             // ---------- options panel ----------
             var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Bg };
-            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            Hold(stack); stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
             // Format
             secFormat = Section("OUTPUT FORMAT");
@@ -1108,7 +1128,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 }
             };
             // the portable folder was moved, or FFmpeg Forge was updated: write the menu again
-            try { if (QuickConvert.NeedsRefresh) QuickConvert.Register(); } catch { }     // moved folder or new version: menu rewritten
+            ThreadPool.QueueUserWorkItem(_ => { try { if (QuickConvert.NeedsRefresh) QuickConvert.Register(); } catch { } });     // moved folder or new version: menu rewritten
             // "Uninstall" in the Explorer menu (or another copy) may change the menu while FFmpeg Forge is open:
             // the box follows the real state each time the window becomes active
             Activated += (s2, e2) =>
@@ -1155,7 +1175,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             btnConvert.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
             btnConvert.Click += (s, e) => StartConversion();
             btnCancel = Btn("Cancel", 150); btnCancel.Icon = "x"; btnCancel.Height = Theme.S(56); btnCancel.Enabled = false;
-            btnCancel.Click += (s, e) => { cancelRequested = true; Log("⏹  Cancelling…", Theme.Error); };
+            btnCancel.Click += (s, e) => { dropCancel = false; cancelRequested = true; Log("⏹  Cancelling…", Theme.Error); };
             btnOpenOut = Btn("Open folder", 206); btnOpenOut.Icon = "folder"; btnOpenOut.Height = Theme.S(56); btnOpenOut.Font = new Font("Segoe UI Semibold", 10.5f);
             btnCancel.Font = new Font("Segoe UI Semibold", 10.5f);
             btnOpenOut.Click += (s, e) => OpenOutputFolder();
@@ -1425,7 +1445,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (AiDenoise.Python == null && what != "realesrgan")
             {
                 // 4.1: the AI runtime is installed first, then this engine's installer starts by itself
-                if (MessageBox.Show(this, name + " runs in FFmpeg Forge's AI runtime (Python 3.12 + PyTorch CUDA, about 3 GB), which is not installed yet.\n\n" +
+                if (MessageBox.Show(this, name + " runs in FFmpeg Forge's AI runtime (Python 3.12 + PyTorch CUDA, about 3 GB, downloaded once for all the engines), which is not installed yet.\n\n" +
                     "Install the AI runtime now? " + name + " is installed right after it, in a second console window.\n\nFolder: " + AiDenoise.Root,
                     AppInfo.Name + " — " + name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
                 try
@@ -1451,7 +1471,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly(name)) return;
             if (AiDenoise.Python == null)
             {
-                if (MessageBox.Show(this, name + " runs in FFmpeg Forge's AI runtime (Python 3.12 + PyTorch CUDA, about 3 GB), which is not installed yet.\n\n" +
+                if (MessageBox.Show(this, name + " runs in FFmpeg Forge's AI runtime (Python 3.12 + PyTorch CUDA, about 3 GB, downloaded once for all the engines), which is not installed yet.\n\n" +
                     "Install the AI runtime now? " + name + " is installed right after it, in a second console window.\n\nFolder: " + AiDenoise.Root,
                     AppInfo.Name + " — " + name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
                 try
@@ -1481,7 +1501,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly(info.Name)) return;
             string root = DiffusionVsr.Root;
             if (MessageBox.Show(this, "Install " + info.Name + " (" + info.License + ") in:\n\n" + root + "\n\n" +
-                "FFmpeg Forge downloads Python 3.11 and PyTorch 2.10 CUDA (about 3 GB), the official code " +
+                "FFmpeg Forge downloads Python 3.12 and PyTorch 2.10 CUDA (about 3 GB, downloaded once for all the engines), the official code " +
                 "and the model (" + info.Size + "). Needs an NVIDIA GPU.\n\n" +
                 "Afterwards: right-click a video or a picture > FFmpeg Forge > format > size > " + info.Name + ".",
                 AppInfo.Name + " — " + info.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
@@ -1500,7 +1520,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly(name)) return;
             string root = KandinskyImageSR.Root;
             if (MessageBox.Show(this, "Install Kandinsky ImageSR 2.0 (Kandinsky Lab, MIT licence) in:\n\n" + root + "\n\n" +
-                "FFmpeg Forge downloads Python 3.12, PyTorch 2.10 CUDA (about 3 GB), the official kandinsky-image-sr package and the model " +
+                "FFmpeg Forge downloads Python 3.12, PyTorch 2.10 CUDA (about 3 GB, downloaded once for all the engines), the official kandinsky-image-sr package and the model " +
                 "(about 9 GB). Needs an NVIDIA GPU (8 GB of video memory or more, 12 GB+ advised).\n\n" +
                 "Afterwards: right-click a picture or a video > FFmpeg Forge > format > size > Kandinsky ImageSR 2.0 ×1 / ×2 / ×4.",
                 AppInfo.Name + " — " + name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
@@ -1574,12 +1594,18 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             return new List<AiModelEntry>
             {
                 new AiModelEntry { Name = "AI runtime + AI Denoiser (SCUNet)", Purpose = "Python 3.12, PyTorch CUDA, ONNX Runtime, spandrel — needed by most models below", License = "Apache-2.0 / BSD / MIT", Folder = AiDenoise.Root, Installed = () => AiDenoise.Ready, Install = () => OfferAiInstall() },
+                new AiModelEntry { Name = "OpenModelDB", Purpose = OpenModelDb.All.Count + " upscaling and restoration models, downloaded one by one when you choose them", License = "one licence per model", Folder = OpenModelDb.Dir, Installed = () => OpenModelDb.InstalledModels().Count > 0, Install = () => OpenOmdb() },
+                new AiModelEntry { Name = "Stem Studio models", Purpose = "Voices, male / female, 53 instruments (BS-RoFormer); downloaded in the Stem Studio", License = "see the licences", Folder = StemModels.Dir, Installed = () => StemModels.All.Any(StemModels.Have), Install = () => Open50("stems") },
+                new AiModelEntry { Name = "WinkyUpscaler 2", Purpose = "Upscales pictures and videos ×4, Detailed and Fast; no Python, any DirectX 12 card", License = "Apache-2.0", Folder = WinkyEngine.Dir, Included = true, Installed = () => WinkyEngine.Ready, Install = () => { throw new Exception("WinkyUpscaler 2 is part of FFmpeg Forge: " + (WinkyEngine.Missing("winky") ?? WinkyEngine.Missing("winkyfast"))); } },
+                new AiModelEntry { Name = "Steppe 2.1", Purpose = "Enlarges pictures and videos ×2 / ×4 and redraws natural detail; no Python, any DirectX 12 card", License = "MIT", Folder = SteppeEngine.Dir, Included = true, Installed = () => SteppeEngine.Missing() == null, Install = () => { throw new Exception("Steppe 2.1: " + SteppeEngine.Missing()); } },
+                new AiModelEntry { Name = "MIRNet-v2", Purpose = "Enlarges (×2 / ×3 / ×4) and denoises pictures and videos; no Python, any DirectX 12 card", License = "Academic Public License", Folder = MirnetEngine.Dir, Included = true, Installed = () => MirnetEngine.Missing() == null, Install = () => { throw new Exception("MIRNet-v2: " + MirnetEngine.Missing()); } },
                 new AiModelEntry { Name = "SeedVR2", Purpose = "Video restoration and upscale (AI)", License = "Apache-2.0", Folder = SeedEngine.Dir != "" ? SeedEngine.Dir : SeedEngine.DefaultInstallDir, Installed = () => SeedEngine.Ready, Install = () => InstallSeed() },
                 new AiModelEntry { Name = "RazorNext", Purpose = "Temporal super-resolution (RelayVSR)", License = "Apache-2.0", Folder = RazorBuiltin.Root, Installed = () => RazorBuiltin.Ready, Install = () => InstallRazorBuiltin() },
                 new AiModelEntry { Name = "VisionNext", Purpose = "Super-resolution (VOSR 2.0) — also \"VOSR 2.0 ×2\" in the Explorer menu", License = "Apache-2.0", Folder = VisionBuiltin.Root, Installed = () => VisionBuiltin.Ready, Install = () => InstallVisionBuiltin() },
                 new AiModelEntry { Name = "OptiPulsar", Purpose = "Fast super-resolution ×2 / ×4 (NERVE)", License = "Apache-2.0", Folder = OptiBuiltin.Root, Installed = () => OptiBuiltin.Ready, Install = () => InstallOptiBuiltin() },
                 new AiModelEntry { Name = "Kandinsky", Purpose = "AI upscaling (Kandinsky VSR)", License = "Apache-2.0", Folder = KandinskyEngine.Root, Installed = () => KandinskyEngine.Ready, Install = () => InstallKandinsky() },
                 new AiModelEntry { Name = "LTX 2.5 Upscale (WanGP)", Purpose = "Video upscale (LTX) and LoRAs", License = "LTX-2 Community License · WanGP Community License 2.0", Folder = LtxEngine.Root, Installed = () => LtxEngine.Ready, Install = () => InstallLtx() },
+                new AiModelEntry { Name = "LTX 2.5 CQ Enhancer", Purpose = "Repairs old, blurred and low-quality videos and pictures (CQdesign LoRAs on LTX 2.5) — AI Upscale and Explorer menu; runs on WanGP, NVIDIA GPU 16 GB+ advised. Install = WanGP; the LoRA (1.3 GB) and LTX 2.5 Dev (tens of GB) come at the first use", License = "LoRA: no licence stated (personal use) · LTX-2 Community License · WanGP Community License 2.0", Folder = CqEnhancer.LoraDir, SharedFolder = true, Installed = () => CqEnhancer.Ready, Install = () => InstallLtx(), Uninstall = () => CqEnhancer.Uninstall() },
                 new AiModelEntry { Name = "ReCaVSR", Purpose = "Diffusion video super-resolution x1.5 to x4 (Wan2.2, ComfyUI-ReCaVSR) — Explorer menu and Tools; own Python environment, about 10 GB, NVIDIA GPU 8 GB+", License = "weights: no licence stated (personal use) · code Apache-2.0 / GPL-3.0", Folder = RecaVsr.Root, Installed = () => RecaVsr.Ready, Install = () => InstallRecaVsr() },
                 // 4.3: Explorer menu models in the AI runtime (install_explorer_vision.bat)
                 new AiModelEntry { Name = "HEART ×4", Purpose = "Transformer super-resolution ×4 (Philip Hofmann, ONNX export of the 4x OTF v2 model) — Explorer menu; runs in the AI runtime (ONNX Runtime), about 70 MB", License = "Apache-2.0", Folder = ExplorerVision.Dir("heart"), Installed = () => ExplorerVision.Ready("heart"), Install = () => InstallExplorerVision("heart", "HEART ×4"), Uninstall = () => ExplorerVision.Uninstall("heart") },
@@ -1821,9 +1847,23 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             return new Label { Text = t, AutoSize = true, ForeColor = Theme.Gold, Font = new Font("Segoe UI Semibold", 9.5f), Margin = new Padding(0, Theme.S(2), 0, Theme.S(10)) };
         }
 
+        // ---- fast start: while the window is being built nothing is laid out (each table is laid out once, at the end), and the
+        // parts that look for the AI engines on the disk run after the window is shown
+        bool building = true; readonly List<Control> held = new List<Control>(); readonly List<Action> later = new List<Action>();
+        void Hold(Control c) { if (!building) return; c.SuspendLayout(); held.Add(c); }
+        bool Later(Action a) { if (!building) return false; if (!later.Contains(a)) later.Add(a); return true; }
+        /// Lays out what is visible first (Format tab, then the rest), innermost tables first.
+        void EndBuilding(bool all)
+        {
+            Func<Control, bool> hidden = c => { for (int i = 1; i < 5; i++) for (var p = c; p != null; p = p.Parent) if (p == tabStack[i]) return true; return false; };
+            foreach (var c in held.Where(c => all || !hidden(c)).OrderByDescending(Depth).ToList()) { held.Remove(c); c.ResumeLayout(true); }
+        }
+        static int Depth(Control c) { int d = 0; for (var p = c.Parent; p != null; p = p.Parent) d++; return d; }
+
         TableLayoutPanel Section(string title)
         {
             var t = new SectionTable { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Theme.Panel, Margin = new Padding(0), Padding = new Padding(Theme.S(12), Theme.S(2), Theme.S(10), Theme.S(6)) };
+            Hold(t);
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
             var l = new SectionHeader(title.Replace("  (", "  (").Trim(), SectionHeader.IconFor(title)) { BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, Theme.S(2)), Table = t };
@@ -1890,7 +1930,9 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             m.Items.Add("Use the current settings for the selected files", null, (s, e) => LockSettings(true));
             m.Items.Add("Back to the common settings", null, (s, e) => LockSettings(false));
             m.Items.Add(new ToolStripSeparator());
+            var mCancel = m.Items.Add("Cancel this conversion", null, (s, e) => DropSelected(false));
             m.Items.Add("Remove from list", null, (s, e) => RemoveSelected());
+            m.Opening += (s, e) => mCancel.Enabled = running && list.SelectedItems.Cast<ListViewItem>().Any(it => it.Tag == currentJob || ((Job)it.Tag).Status == StQueued);
             return m;
         }
 
@@ -1941,7 +1983,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         // ToolStripItem does not reliably inherit ForeColor after moving into a
         // nested drop-down. Draw menu text and submenu arrows from the same palette.
-        class DarkMenuRenderer : ToolStripProfessionalRenderer
+        internal class DarkMenuRenderer : ToolStripProfessionalRenderer
         {
             public DarkMenuRenderer() : base(new DarkColors()) { }
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
@@ -1968,7 +2010,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             }
         }
 
-        class DarkColors : ProfessionalColorTable
+        internal class DarkColors : ProfessionalColorTable
         {
             public override Color MenuItemSelected { get { return Theme.CardHover; } }
             public override Color MenuItemBorder { get { return Theme.Border; } }
@@ -2008,11 +2050,11 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (e.ColumnIndex == 0) { DrawTick(g, e.Bounds, !job.Skip); r.X = e.Bounds.X + Theme.S(64); r.Width = Math.Max(1, e.Bounds.Right - r.X); }
             if (e.ColumnIndex == 3)
             {
-                Color c = Theme.Text; string t = job.Status; if (t == StDone) { c = Theme.Success; t = job.Quality != null ? "Done · " + job.Quality : "Done"; } else if (t == StError) c = Theme.Error; else if (t == StCancelled) c = Theme.Accent1; else if (t == StConverting) c = Theme.Cyan; TextRenderer.DrawText(g, t, fUI, r, c, fl); return;
+                Color c = Theme.Text; string t = job.Status; if (t == StConverting && RunStatus.Active) { c = Theme.Cyan; t = RunStatus.Downloading ? "Downloading" : "Loading model"; } else if (t == StDone) { c = Theme.Success; t = job.Quality != null ? "Done · " + job.Quality : "Done"; } else if (t == StError) c = Theme.Error; else if (t == StCancelled) c = Theme.Accent1; else if (t == StConverting) c = Theme.Cyan; TextRenderer.DrawText(g, t, fUI, r, c, fl); return;
             }
             if (e.ColumnIndex == 4 && (job.Status == StConverting || job.Status == StDone))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias; double v = job.Status == StDone ? 1 : job.Progress; var br = new RectangleF(r.X, r.Y + r.Height / 2f - Theme.S(3), Math.Max(10, r.Width - Theme.S(42)), Theme.S(6)); using (var p = Theme.Round(br, Theme.S(3))) using (var b = new SolidBrush(Theme.Border)) g.FillPath(b, p); if (v > 0) using (var p = Theme.Round(new RectangleF(br.X, br.Y, Math.Max(br.Height, (float)(br.Width * v)), br.Height), Theme.S(3))) using (var b = new SolidBrush(v >= 1 ? Theme.Success : Theme.Cyan)) g.FillPath(b, p); TextRenderer.DrawText(g, (int)(v * 100) + " %", fSmall, new Rectangle((int)br.Right, r.Y, Theme.S(40), r.Height), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Right); return;
+                g.SmoothingMode = SmoothingMode.AntiAlias; double v = job.Status == StDone ? 1 : job.Progress; bool prep = job.Status == StConverting && RunStatus.Active; if (prep) v = Math.Max(0, RunStatus.Percent); var br = new RectangleF(r.X, r.Y + r.Height / 2f - Theme.S(3), Math.Max(10, r.Width - Theme.S(42)), Theme.S(6)); using (var p = Theme.Round(br, Theme.S(3))) using (var b = new SolidBrush(Theme.Border)) g.FillPath(b, p); if (v > 0) using (var p = Theme.Round(new RectangleF(br.X, br.Y, Math.Max(br.Height, (float)(br.Width * v)), br.Height), Theme.S(3))) using (var b = new SolidBrush(v >= 1 ? Theme.Success : Theme.Cyan)) g.FillPath(b, p); TextRenderer.DrawText(g, (int)(v * 100) + " %", fSmall, new Rectangle((int)br.Right, r.Y, Theme.S(40), r.Height), Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Right); return;
             }
             TextRenderer.DrawText(g, e.SubItem.Text, fUI, r, Theme.Text, fl);
         }
@@ -2095,6 +2137,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateGradeRows()
         {
+            if (Later(UpdateGradeRows)) return;
             if (chkGrade == null) return;
             var g = gradeVersions[gradeCurrent];
             var l = new List<string>();
@@ -2126,6 +2169,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateLabRows()
         {
+            if (Later(UpdateLabRows)) return;
             if (chkLab == null) return;
             foreach (var c in labRows) c.Visible = chkLab.Checked;
             bool rnn = chkLab.Checked && cbLabDn.SelectedIndex == 2, sr = chkLab.Checked && labChecks["AudioSr"].Checked;
@@ -2238,6 +2282,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateRestoreRows()
         {
+            if (Later(UpdateRestoreRows)) return;
             if (chkRestore == null) return;
             foreach (var c in restRows) c.Visible = chkRestore.Checked;
             bool faces = restChecks["Faces"].Checked;
@@ -2268,6 +2313,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateAvsRows()
         {
+            if (Later(UpdateAvsRows)) return;
             if (lblAvsFile == null) return;
             bool has = !string.IsNullOrEmpty(avsPath) && File.Exists(avsPath);
             lblAvsFile.Text = has ? Path.GetFileName(avsPath) : (string.IsNullOrEmpty(avsPath) ? "No script" : Path.GetFileName(avsPath) + " (not found)");
@@ -2669,6 +2715,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateDnRows()
         {
+            if (Later(UpdateDnRows)) return;
             bool on = chkDn.Checked;
             string key = DnModelKey();
             lblDnInfo.Visible = on;
@@ -2706,7 +2753,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly("The AI runtime")) return;
             string root = AiDenoise.Root;
             if (MessageBox.Show(this,
-                "Install the AI Denoiser now?\n\nFFmpeg Forge downloads Python 3.12, PyTorch (CUDA, about 3 GB) and the SCUNet model (72 MB, Apache-2.0) into:\n" + root +
+                "Install the AI Denoiser now?\n\nFFmpeg Forge downloads Python 3.12, PyTorch (CUDA, about 3 GB, downloaded once for all the engines) and the SCUNet model (72 MB, Apache-2.0) into:\n" + root +
                 "\n\nA console window shows the progress. Without it, FFmpeg Forge uses its classic (non-AI) denoiser.",
                 AppInfo.Name + " — AI Denoiser", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try
@@ -2766,6 +2813,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateRtxStatus()
         {
+            if (Later(UpdateRtxStatus)) return;
             if (lblRtxStatus == null) return;
             lblRtxStatus.Text = Rtx.StatusText();
             btnVsrParams.Enabled = Rtx.NativeVsr;
@@ -3304,12 +3352,27 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             foreach (var root in SettingRoots) walk(root);
         }
 
-        void RemoveSelected()
+        void RemoveSelected() { DropSelected(true); }
+
+        // files taken out of a conversion in progress: a waiting one is skipped, the one being converted is stopped and the queue goes on
+        readonly HashSet<Job> dropped = new HashSet<Job>(); volatile bool dropCancel;
+        bool Dropped(Job j) { lock (dropped) return dropped.Contains(j); }
+
+        /// Cancels the selected files, and takes them out of the list (remove) or leaves them there as "Cancelled".
+        void DropSelected(bool remove)
         {
-            if (running) return;
-            foreach (ListViewItem it in list.SelectedItems) list.Items.Remove(it);
-            UpdateEmpty();
+            var sel = list.SelectedItems.Cast<ListViewItem>().ToList(); if (sel.Count == 0) return;
+            if (running)
+            {
+                var now = sel.Select(it => (Job)it.Tag).FirstOrDefault(j => j == currentJob);
+                if (now != null && MessageBox.Show(this, "\"" + Path.GetFileName(now.Path) + "\" is being converted (" + (now.Progress * 100).ToString("0") + "%).\n\nCancel it" + (remove ? " and remove it from the list" : "") + "? The unfinished file is deleted, your original is not touched. The queue goes on with the next file.", AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                foreach (var it in sel) { var j = (Job)it.Tag; if (j.Status == StQueued || j == currentJob) { lock (dropped) dropped.Add(j); if (j != currentJob) j.Status = StCancelled; } }
+                if (now != null && now == currentJob && !cancelRequested) { dropCancel = true; cancelRequested = true; Log("⏹  Cancelling " + Path.GetFileName(now.Path) + "…", Theme.Error); }
+            }
+            if (remove) foreach (var it in sel) list.Items.Remove(it);
+            list.Invalidate(); UpdateEmpty();
         }
+        volatile Job currentJob;
 
         void ClearAll()
         {
@@ -3595,7 +3658,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             foreach (var it in targets) { var j = (Job)it.Tag; j.Status = StQueued; j.Progress = 0; j.Error = null; jobs.Add(j); }
             list.Invalidate();
 
-            running = true; cancelRequested = false;
+            running = true; cancelRequested = false; dropCancel = false; currentJob = null; lock (dropped) dropped.Clear();
             btnConvert.Enabled = false; btnCancel.Enabled = true;
             overall.Value = 0;
             Log("", Theme.Muted);
@@ -3642,6 +3705,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             var sMain = s;
             for (int i = 0; i < jobs.Count; i++)
             {
+                if (dropCancel) { dropCancel = false; cancelRequested = false; } currentJob = null;     // only the file before this one was cancelled
                 // 4.0: pause between files; the next file is the first waiting one in the current list order
                 bool paused = false;
                 while (pauseRequested && !cancelRequested)
@@ -3659,6 +3723,8 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 }
                 if (cancelRequested) { for (int k = i; k < jobs.Count; k++) jobs[k].Status = StCancelled; break; }
                 var job = jobs[i];
+                if (Dropped(job)) { job.Status = StCancelled; continue; }
+                currentJob = job;
                 int index = i;
                 s = job.OwnSettings != null ? job.OwnSettings.Clone() : sMain;     // 4.0: settings locked to this file
                 if (job.InPoint >= 0 || job.OutPoint > 0)     // 4.1: In / Out points set in the timeline
@@ -4281,6 +4347,17 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                     else if (s.Vision != null && s.Vision.Enabled && s.Format.Kind != MediaKind.Audio)
                     {
                         string verr;
+                        if (rs.Vision != null && rs.Vision.Cq)
+                        {
+                            // 5.1: the CQ LoRA is downloaded once, before the first conversion
+                            string cerr; long lastDl = 0; bool cpic = rs.Format.Kind == MediaKind.Image;
+                            if (CqEnhancer.Lora(cpic) == null)
+                            {
+                                UI(() => Log("   Downloading the CQ LoRA (1.3 GB) from " + CqEnhancer.Url, Theme.Accent1));
+                                CqEnhancer.Ensure(cpic, (st, pr) => { if (jsw.ElapsedMilliseconds - lastDl < 5000) return; lastDl = jsw.ElapsedMilliseconds; UI(() => Log("   " + st + "  " + (int)Math.Round(pr * 100) + " %", Theme.Muted)); }, () => cancelRequested, out cerr);
+                                if (cerr != null && !cancelRequested) UI(() => Log("   LTX 2.5 CQ Enhancer: " + cerr, Theme.Error));
+                            }
+                        }
                         var vp = VisionEngine.Build(rjob, rs, outPath, out verr);
                         Action<double> vprog = p =>
                         {
@@ -4291,7 +4368,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                             double ov = (index + job.Progress) / jobs.Count;
                             UI(() => { overall.Value = ov; RefreshRow(job); });
                         };
-                        Action<string> vlog = line => { if (pv && (line.Contains("deprecated pixel format") || line.Contains("Last message repeated"))) return; UI(() => Log("   " + line, line.StartsWith("VisionNext ") || line.StartsWith("ForgeVN") || line.StartsWith("RazorNext ") || line.StartsWith("ForgeRN") ? Color.FromArgb(118, 185, 0) : Color.FromArgb(200, 170, 110))); };
+                        Action<string> vlog = line => { if (pv && (line.Contains("deprecated pixel format") || line.Contains("Last message repeated"))) return; UI(() => Log("   " + line, line.StartsWith("VisionNext ") || line.StartsWith("ForgeVN") || line.StartsWith("RazorNext ") || line.StartsWith("ForgeRN") || line.StartsWith("[ForgeWinky]") ? Color.FromArgb(118, 185, 0) : Color.FromArgb(200, 170, 110))); };
                         if (vp.Driver != null)
                         {
                             // built-in engine: streamed decoder -> VOSR 2.0 -> final encoder (no picture files, one encode)
@@ -4300,7 +4377,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                                 vp.Driver.DecArgs = PreviewFrames.ForDecoder(vp.Driver.DecArgs, s, vp.Expected);
                                 vp.Driver.EncArgs = PreviewFrames.ForEncoder(vp.Driver.EncArgs, s, false, false, vp.Expected);
                             }
-                            UI(() => Log("   Upscale " + (s.Vision.Razor ? "RazorNext (built-in RelayVSR, " : "VisionNext (built-in VOSR 2.0, ") + (s.Vision.UseGpu ? "GPU" : "CPU") + ", streamed) ×" + s.Vision.Scale + (s.Vision.Razor ? "" : " · tile " + s.Vision.Tile) + "  ·  " + vp.InW + "×" + vp.InH + " → " + vp.OutW + "×" + vp.OutH, Color.FromArgb(118, 185, 0)));
+                            UI(() => Log(s.Vision.Cq ? "   " + s.Vision.Name + " ×" + s.Vision.Scale + " (WanGP, personal use)  ·  " + vp.InW + "×" + vp.InH + " → " + vp.OutW + "×" + vp.OutH : s.Vision.Winky ? "   Upscale " + s.Vision.Name + " ×" + s.Vision.Scale + (s.Vision.Mirnet ? " (included, NON-COMMERCIAL use only)  ·  " : " (included, streamed)  ·  ") + vp.InW + "×" + vp.InH + " → " + vp.OutW + "×" + vp.OutH : "   Upscale " + (s.Vision.Razor ? "RazorNext (built-in RelayVSR, " : "VisionNext (built-in VOSR 2.0, ") + (s.Vision.UseGpu ? "GPU" : "CPU") + ", streamed) ×" + s.Vision.Scale + (s.Vision.Razor ? "" : " · tile " + s.Vision.Tile) + "  ·  " + vp.InW + "×" + vp.InH + " → " + vp.OutW + "×" + vp.OutH, Color.FromArgb(118, 185, 0)));
                             try { string od = Path.GetDirectoryName(outPath); if (!string.IsNullOrEmpty(od)) Directory.CreateDirectory(od); } catch { }
                             code = Rtx.RunDriver(vp.Driver, vprog, vlog, () => cancelRequested, out lastErr);
                         }
@@ -4527,6 +4604,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 if (usePreview) { int c2 = code; UI(() => { if (previewWin != null && !previewWin.IsDisposed) previewWin.SetStatus(c2 == 0 ? "done ✓" : (c2 == -1 ? "cancelled" : "failed")); }); }
                 UI(() => RefreshRow(job));
             }
+            if (dropCancel) { dropCancel = false; cancelRequested = false; } currentJob = null;
             double total = sw.Elapsed.TotalSeconds;
             // the preview window closes by itself when a video export is finished (picture exports: it stays open to compare)
             bool keepPreview = s.Format.Kind == MediaKind.Image;
@@ -4634,8 +4712,8 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
         // ---------- Upscale VisionNext ----------
         void BuildVisionSection(Control stack)
         {
-            secVision = Section("AI UPSCALE  (4 AI MODELS)");
-            chkVision = Check("AI Upscale — VisionNext, RazorNext, OptiPulsar or ResolveNext Lite");
+            secVision = Section("AI UPSCALE  (8 AI MODELS)");
+            chkVision = Check("AI Upscale — WinkyUpscaler 2, Steppe 2.1, MIRNet-v2, LTX 2.5 CQ Enhancer, VisionNext, RazorNext, OptiPulsar, ResolveNext Lite");
             AddRow(secVision, null, chkVision);
             // 2.2.0: model choice first — VisionNext (VOSR 2.0, per picture) or RazorNext (RelayVSR, temporal video SR)
             cbVisionModel = Combo(VisionEngine.Models.Cast<object>().ToArray());
@@ -4644,7 +4722,12 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 "RazorNext: RelayVSR — real-world VIDEO super-resolution (native ×4): Wan keyframes + a fast decoder for the frames\n" +
                 "in between, so detail stays stable from frame to frame (no flicker). Pictures work too (one-frame stream).\n" +
                 "OptiPulsar: NERVE (Philip Hofmann, Apache-2.0), a fast convolutional upscaler, native ×2 and ×4 — built in, or through Visual Enhancer.\n" +
-                "ResolveNext Lite: single-step AI restoration + upscale (×1 / ×2 / ×4) of videos and pictures, through your Visual Enhancer installation (VE_CLI.exe).");
+                "ResolveNext Lite: single-step AI restoration + upscale (×1 / ×2 / ×4) of videos and pictures, through your Visual Enhancer installation (VE_CLI.exe).\n" +
+                "WinkyUpscaler 2 (Luca Castelli, Apache-2.0): included, nothing to install. Any DirectX 12 card, or the processor. Detailed: best quality; Fast: several times faster.\n" +
+                "MIRNet-v2 (S. W. Zamir et al.): included too. Smooth and faithful, good on faces and noise; ×1 removes camera noise. Non-commercial use only.\n" +
+                "Steppe 2.1 (TensorForger, MIT): included too. Redraws natural detail (fur, skin, fabric); small text and small faces can change.\n" +
+                "LTX 2.5 CQ Enhancer (CQdesign LoRAs): repairs old, blurred and low-quality videos and pictures. Runs on WanGP: strong NVIDIA card, slow; colours can change.");
+            cbVisionModel.DropDownWidth = Theme.S(260);
             chkVisionGpu = Check("GPU (NVIDIA CUDA) — fast");
             chkVisionCpu = Check("CPU — slower, no NVIDIA card");
             visionRows.Add(AddRow(secVision, "   Processor", chkVisionGpu)); visionRows.Add(chkVisionGpu);
@@ -4653,7 +4736,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             cbVisionEngine.DropDownWidth = Theme.S(320);
             visionRows.Add(AddRow(secVision, "   Engine", cbVisionEngine)); visionRows.Add(cbVisionEngine);
             var bInst = Btn("Install VisionNext model…", 0); bInst.Dock = DockStyle.Fill; bInst.Height = Theme.S(30); bInst.Font = fSmall;
-            bInst.Click += (s2, e2) => { if (cbVisionModel.SelectedIndex == 1) InstallRazorBuiltin(); else if (cbVisionModel.SelectedIndex == 2) InstallOptiBuiltin(); else InstallVisionBuiltin(); };
+            bInst.Click += (s2, e2) => { if (cbVisionModel.SelectedIndex == 1) InstallRazorBuiltin(); else if (cbVisionModel.SelectedIndex == 2) InstallOptiBuiltin(); else if (cbVisionModel.SelectedIndex == 8) InstallLtx(); else InstallVisionBuiltin(); };
             AddRow(secVision, null, bInst); visionRows.Add(bInst); visionInstallBtn = bInst;
             chkVisionGpu.Checked = true;
             chkVisionGpu.CheckedChanged += (s2, e2) => { if (chkVisionGpu.Checked) chkVisionCpu.Checked = false; else if (!chkVisionCpu.Checked) chkVisionCpu.Checked = true; };
@@ -4665,8 +4748,8 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 UpdateVisionRows();
             };
             cbVisionEngine.SelectedIndexChanged += (s2, e2) => { if (cbVisionEngine.SelectedIndex != 0 && chkVisionCpu.Checked) chkVisionGpu.Checked = true; };
-            tips.SetToolTip(chkVisionGpu, "Runs the VisionNext model on your NVIDIA graphics card (CUDA): by far the fastest.");
-            tips.SetToolTip(chkVisionCpu, "Runs the VisionNext model on the processor. Works without an NVIDIA card,\nbut a 1.4-billion-parameter model is very slow on a CPU (minutes per frame).");
+            tips.SetToolTip(chkVisionGpu, "Runs the model on your graphics card: by far the fastest.\nWinkyUpscaler 2: any DirectX 12 card. The other built-in models: NVIDIA (CUDA).");
+            tips.SetToolTip(chkVisionCpu, "Runs the model on the processor. Works without a suitable graphics card,\nbut it is slow for videos, and the large models take minutes per frame.");
             tips.SetToolTip(cbVisionEngine, "Built-in: FFmpeg Forge runs VisionNext's model (VOSR 2.0, Apache-2.0) itself with Python / PyTorch on your NVIDIA GPU.\nThe model is installed in FFmpeg Forge's folder (VisionNext\\). Visual Enhancer is not needed.\nVisual Enhancer: uses your Visual Enhancer installation (VE_CLI.exe, DirectML).");
             var bDir = Btn("Visual Enhancer folder…", 0); bDir.Dock = DockStyle.Fill; bDir.Height = Theme.S(30); bDir.Font = fSmall;
             bDir.Click += (s2, e2) => ChooseVisionDir();
@@ -4715,7 +4798,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             cbCaiModel = Combo();
             cbCaiModel.DropDownWidth = Theme.S(380);
             AddRow(secCai, "   Model", cbCaiModel);
-            var bImp = Btn("Import model…", 0); bImp.Primary = true;
+            var bImp = Btn("Import model…", 0); var bDb = Btn("OpenModelDB: choose among 664 models…", 0); bDb.Primary = true; bDb.Icon = "search"; bDb.Dock = DockStyle.Fill; bDb.Height = Theme.S(34); bDb.Font = fSmall; bDb.Click += (s2, e2) => OpenOmdb(); AddRow(secCai, null, bDb);      // 2027.0
             var bRem = Btn("Remove", 0);
             var bFol = Btn("Open models folder", 0);
             var bTpl = Btn("Python template", 0);
@@ -4803,6 +4886,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateCaiRows()
         {
+            if (Later(UpdateCaiRows)) return;
             if (secCai == null) return;
             string m = cbCaiModel.SelectedItem as string;
             string miss = m == null ? null : CustomAi.Missing(m);
@@ -4877,7 +4961,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly("ReCaVSR")) return;
             string root = RecaVsr.Root;
             if (MessageBox.Show(this,
-                "Install ReCaVSR video super-resolution?\n\nFFmpeg Forge downloads uv, Python 3.12, PyTorch CUDA (about 3 GB), a minimal ComfyUI with ComfyUI-ReCaVSR " +
+                "Install ReCaVSR video super-resolution?\n\nFFmpeg Forge downloads uv, Python 3.12, PyTorch CUDA (about 3 GB, downloaded once for all the engines), a minimal ComfyUI with ComfyUI-ReCaVSR " +
                 "(pinned versions) and the ReCaVSR weights from Hugging Face (int8 transformer 6.3 GB, FlashDecoder, prompt), about 10 GB in total, into:\n" + root +
                 "\n\nNeeds an NVIDIA GPU (8 GB of VRAM up to 1440p, 24 GB for 4K).\nThe ReCaVSR weights are published without a licence: use them for your own personal work only, unless their authors state otherwise.\n\nA console window shows the progress.",
                 AppInfo.Name + " — ReCaVSR", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -4917,7 +5001,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             string root = AiDenoise.Root;
             bool full = !AiDenoise.Ready;
             if (MessageBox.Show(this,
-                (full ? "Install the AI runtime now?\n\nFFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB), ONNX Runtime GPU, spandrel and the SCUNet denoiser into:\n"
+                (full ? "Install the AI runtime now?\n\nFFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB, downloaded once for all the engines), ONNX Runtime GPU, spandrel and the SCUNet denoiser into:\n"
                       : "Install / repair the AI runtime (ONNX Runtime GPU, spandrel, torchvision) in:\n") + root +
                 "\n\nA console window shows the progress.", AppInfo.Name + " — Python / ONNX AI", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try
@@ -4937,7 +5021,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             string root = VisionBuiltin.Root;
             if (MessageBox.Show(this,
                 "Install the VisionNext model in FFmpeg Forge's folder?\n\n" + root + "\n\n" +
-                "VisionNext's model is VOSR 2.0 (CVPR 2026, Apache-2.0). FFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB), " +
+                "VisionNext's model is VOSR 2.0 (CVPR 2026, Apache-2.0). FFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB, downloaded once for all the engines), " +
                 "the official VOSR code (GitHub) and the VOSR 2.0 weights with their VAE and DINOv2 encoder (Hugging Face, several GB).\n" +
                 "Visual Enhancer is not needed. A console window shows the progress. Continue?",
                 AppInfo.Name + " — Install VisionNext", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
@@ -4959,7 +5043,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (MessageBox.Show(this,
                 "Install the OptiPulsar model in FFmpeg Forge's folder?\n\n" + root + "\n\n" +
                 "OptiPulsar's model is NERVE by Philip Hofmann (Apache-2.0), a fast convolutional super-resolution network (×2 and ×4). " +
-                "FFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB) and the official NERVE weights (Hugging Face, a few MB).\n" +
+                "FFmpeg Forge downloads Python 3.12, PyTorch CUDA (about 3 GB, downloaded once for all the engines) and the official NERVE weights (Hugging Face, a few MB).\n" +
                 "Visual Enhancer is not needed. A console window shows the progress. Continue?",
                 AppInfo.Name + " — Install OptiPulsar", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
             try
@@ -4981,7 +5065,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (MessageBox.Show(this,
                 "Install the RazorNext model in FFmpeg Forge's folder?\n\n" + root + "\n\n" +
                 "RazorNext's model is RelayVSR (Apache-2.0), a real-world video super-resolution model (native ×4). FFmpeg Forge downloads " +
-                "Python 3.12, PyTorch 2.10 CUDA (about 3 GB), the official RelayVSR code (GitHub) and its two checkpoints (Hugging Face, several GB).\n" +
+                "Python 3.12, PyTorch 2.10 CUDA (about 3 GB, downloaded once for all the engines), the official RelayVSR code (GitHub) and its two checkpoints (Hugging Face, several GB).\n" +
                 "Visual Enhancer is not needed. NVIDIA GPU with 16-24 GB VRAM recommended. A console window shows the progress. Continue?",
                 AppInfo.Name + " — Install RazorNext", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
             try
@@ -4997,27 +5081,31 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateVisionRows()
         {
+            if (Later(UpdateVisionRows)) return;
             if (secVision == null || cbVisionModel == null || cbVisionMem == null || lblVisionInfo == null) return;
             bool on = chkVision.Checked;
             foreach (var c in visionRows) if (c != null) c.Visible = on;
             bool opti = cbVisionModel.SelectedIndex == 2;        // 3.0.1: OptiPulsar (NERVE) — built in or Visual Enhancer
             bool resolve = cbVisionModel.SelectedIndex == 3;     // 4.3: ResolveNext Lite — Visual Enhancer only
+            bool mirnet = cbVisionModel.SelectedIndex == 6, steppe = cbVisionModel.SelectedIndex == 7, cq = cbVisionModel.SelectedIndex == 8, winky = cbVisionModel.SelectedIndex >= 4 && !cq;       // 5.1: WinkyUpscaler 2 Detailed / Fast — included, no Visual Enhancer, no installation
+            if ((winky || cq) && cbVisionEngine.SelectedIndex != 0) { cbVisionEngine.SelectedIndex = 0; return; }
             if (resolve && cbVisionEngine.SelectedIndex != 1) { cbVisionEngine.SelectedIndex = 1; return; }     // the change event runs this method again
             bool builtin = cbVisionEngine.SelectedIndex == 0;
             bool razor = cbVisionModel.SelectedIndex == 1;
             string nm = VeFx.ModelName(VisionEngine.ModelKeys[Math.Max(0, Math.Min(VisionEngine.ModelKeys.Length - 1, cbVisionModel.SelectedIndex))]);
             visionVeBar.Visible = on && !builtin;
-            visionInstallBtn.Visible = on && builtin;
-            chkVisionGpu.Visible = chkVisionCpu.Visible = on && !resolve;
+            visionInstallBtn.Visible = on && builtin && !winky;
+            ((Control)chkVisionGpu).Text = winky ? "Graphics card (DirectX 12) — fast" : "GPU (NVIDIA CUDA) — fast"; ((Control)chkVisionCpu).Text = winky ? "Processor — slow" : "CPU — slower, no NVIDIA card";
+            chkVisionGpu.Visible = chkVisionCpu.Visible = on && !resolve && !cq && !(winky && !AppPaths.IsWindows);
             foreach (var vc in new Control[] { chkVisionGpu, chkVisionCpu }) { var tp = vc.Parent as TableLayoutPanel; if (tp != null) { var pl = tp.GetControlFromPosition(0, tp.GetRow(vc)); if (pl != null && pl != vc) pl.Visible = vc.Visible; } }
             // tiles: VisionNext only. GPU memory budget: RazorNext with Visual Enhancer only.
-            visionTileLbl.Visible = cbVisionTile.Visible = on && !razor && !opti && !resolve;
+            visionTileLbl.Visible = cbVisionTile.Visible = on && !razor && !opti && !resolve && !winky && !cq;
             visionMemLbl.Visible = cbVisionMem.Visible = on && razor && !builtin;
-            bool ready = resolve ? ResolveNextLite.Missing() == null : razor ? RazorBuiltin.Ready : opti ? OptiBuiltin.Ready : VisionBuiltin.Ready;
-            ((Control)visionInstallBtn).Text = ready ? "Reinstall / repair " + nm + " model…" : "Install " + nm + " model…";
+            bool ready = cq ? CqEnhancer.Ready : steppe ? SteppeEngine.Missing() == null : mirnet ? MirnetEngine.Missing() == null : winky ? WinkyEngine.Ready : resolve ? ResolveNextLite.Missing() == null : razor ? RazorBuiltin.Ready : opti ? OptiBuiltin.Ready : VisionBuiltin.Ready;
+            ((Control)visionInstallBtn).Text = cq ? (ready ? "Reinstall / repair WanGP…" : "Install WanGP (LTX 2.5)…") : ready ? "Reinstall / repair " + nm + " model…" : "Install " + nm + " model…";
             if (builtin)
             {
-                lblVisionStatus.Text = razor ? RazorBuiltin.Status() : opti ? OptiBuiltin.Status() : VisionBuiltin.Status();
+                lblVisionStatus.Text = cq ? CqEnhancer.Status() : steppe ? SteppeEngine.Status() : mirnet ? MirnetEngine.Status() : winky ? WinkyEngine.Status(VisionEngine.ModelKeys[cbVisionModel.SelectedIndex]) : razor ? RazorBuiltin.Status() : opti ? OptiBuiltin.Status() : VisionBuiltin.Status();
                 lblVisionStatus.ForeColor = ready ? Theme.Success : Theme.Accent1;
             }
             else if (resolve)
@@ -5042,6 +5130,24 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             }
             bool img = category == MediaKind.Image;
             int vsc = VisionScale();
+            if (cq)
+            {
+                lblVisionInfo.Text = nm + " ×" + vsc + (vsc == 8 ? "  ·  ⚠ ×8 is not available (×1, ×2, ×3, ×4)" : img ? "  ·  redrawn at 1920 pixels at most on the long side, then resized to ×" + vsc : "  ·  redrawn at 720 lines, then resized to ×" + vsc) +
+                    "\nGenerative: small text and faces can change, and so can the colours (made for old footage)." +
+                    (img ? "" : "\nEach scene is processed on its own; expect minutes for every few seconds of video.") +
+                    "\nNVIDIA card with 16 GB of video memory or more advised, 32 GB of memory. The LoRA has no stated licence: personal use." +
+                    "\nScale / OptiScaler, SeedVR2, LTX 2.5 Upscale and RTX options must be off.";
+                return;
+            }
+            if (winky)
+            {
+                lblVisionInfo.Text = nm + " ×" + vsc + (vsc == 8 ? "  ·  ⚠ ×8 is not available (×1, ×2, ×3, ×4)" : mirnet ? (vsc == 1 ? "  ·  same size, removes camera noise" : "  ·  weights trained for ×" + vsc) : steppe && vsc == 2 ? "  ·  native factor" : steppe && vsc == 1 ? "  ·  computed at ×2, then averaged to ×1" : vsc == 4 ? "  ·  native factor" : "  ·  computed at ×4, then averaged to ×" + vsc) +
+                    (steppe ? "\nGenerative: small text and small faces can change." : "") +
+                    (img ? "" : "\nVideos are streamed straight from the decoder to the final encoder (no picture files, one single encode).") +
+                    "\nScale / OptiScaler, SeedVR2, LTX 2.5 and RTX options must be off. " +
+                    (!AppPaths.IsWindows ? "On this system the model runs on the processor: fine for pictures, very slow for videos." : chkVisionCpu.Checked ? "The processor is fine for pictures, very slow for videos." : "NVIDIA, AMD and Intel cards. Without one, the processor is used.");
+                return;
+            }
             if (resolve)
             {
                 lblVisionInfo.Text = "ResolveNext Lite ×" + vsc + (vsc == 3 || vsc == 8 ? "  ·  ⚠ ×" + vsc + " is not available (×1, ×2, ×4)" : vsc == 1 ? "  ·  AI restoration at the same size" : "  ·  native factor") +
@@ -5185,6 +5291,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateKdRows()
         {
+            if (Later(UpdateKdRows)) return;
             if (cbKd == null || lblKdInfo == null) return;
             bool on = cbKd.SelectedIndex == 1;
             foreach (var c in kdRows) if (c != null) c.Visible = on;
@@ -5212,7 +5319,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             string repo = KandinskyEngine.Models[Math.Max(0, cbKdModel.SelectedIndex)];
             if (MessageBox.Show(this,
                 "Install the Kandinsky Upscaler in FFmpeg Forge's folder?\n\n" + root + "\n\n" +
-                "Kandinsky 6.0 Video Super-Resolution by Kandinsky Lab (MIT licence). FFmpeg Forge downloads Python 3.12, PyTorch 2.10 CUDA (about 3 GB), " +
+                "Kandinsky 6.0 Video Super-Resolution by Kandinsky Lab (MIT licence). FFmpeg Forge downloads Python 3.12, PyTorch 2.10 CUDA (about 3 GB, downloaded once for all the engines), " +
                 "Triton for Windows, the official kandinsky-6-sr package (GitHub) and the model " + repo + " (Hugging Face, several GB).\n" +
                 "Needs an NVIDIA GPU; 24 GB of VRAM or more is advised. A console window shows the progress. Continue?",
                 AppInfo.Name + " — Install Kandinsky Upscaler", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
@@ -5263,6 +5370,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateOptixRows()
         {
+            if (Later(UpdateOptixRows)) return;
             if (cbOptix == null || lblOptixInfo == null) return;
             bool on = cbOptix.SelectedIndex == 1;
             if (optixStrHost != null) optixStrHost.Visible = on;
@@ -5275,6 +5383,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateDeblurRows()
         {
+            if (Later(UpdateDeblurRows)) return;
             if (secDeblur == null) return;
             bool on = chkDeblur.Checked;
             foreach (var c in deblurRows) if (c != null) c.Visible = on;
@@ -5359,6 +5468,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateLtxRows()
         {
+            if (Later(UpdateLtxRows)) return;
             if (secLtx == null || lblLtxInfo == null) return;
             bool on = chkLtx.Checked;
             foreach (var c in ltxRows) if (c != null) c.Visible = on;
@@ -5441,7 +5551,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
             if (!WindowsOnly("WanGP (LTX 2.5 Upscale)")) return;
             string root = LtxEngine.AppFolder(LtxEngine.Dir) != null && LtxEngine.Python(LtxEngine.App) == null ? LtxEngine.Dir : LtxEngine.DefaultInstallDir;
             if (MessageBox.Show(this,
-                "FFmpeg Forge will install WanGP for the LTX 2.5 Upscale in:\n" + root + "\n\n" +
+                "FFmpeg Forge will install WanGP for LTX 2.5 Upscale, LTX 2.5 CQ Enhancer and the LoRAs in:\n" + root + "\n\n" +
                 "It downloads: the official WanGP code (github.com/deepbeepmeep/WanGP, WanGP Community License 2.0), uv + Python 3.11, " +
                 "PyTorch 2.10 with CUDA 13.0 and WanGP's Python packages (several GB). The LTX 2.5 model files (Lightricks, LTX-2 Community License, " +
                 "tens of GB) download later, on the first conversion.\n\n" +
@@ -5456,7 +5566,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
                 var p = Installers.RunBatch(bat, root);
                 Log("WanGP installation started in a console window (" + root + ").", Theme.Accent1);
                 if (p != null)
-                    new Thread(() => { try { p.WaitForExit(); } catch { } UI(() => { UpdateLtxRows(); UpdateLoraRows(); Log(LtxEngine.Ready ? "WanGP is installed: LTX 2.5 Upscale and LoRAs are ready." : "WanGP installation did not finish — see the console window.", LtxEngine.Ready ? Theme.Success : Theme.Error); }); }) { IsBackground = true }.Start();
+                    new Thread(() => { try { p.WaitForExit(); } catch { } UI(() => { UpdateLtxRows(); UpdateLoraRows(); UpdateVisionRows(); Log(LtxEngine.Ready ? "WanGP is installed: LTX 2.5 Upscale and LoRAs are ready." : "WanGP installation did not finish — see the console window.", LtxEngine.Ready ? Theme.Success : Theme.Error); }); }) { IsBackground = true }.Start();
             }
             catch (Exception ex) { Log("Could not start the installation: " + ex.Message, Theme.Error); }
         }
@@ -5562,6 +5672,7 @@ new[] { "Color", "Colour correction" }, new[] { "Interp", "Interpolation ×2 (AI
 
         void UpdateSeedRows()
         {
+            if (Later(UpdateSeedRows)) return;
             if (secSeed == null) return;
             bool on = chkSeed.Checked;
             bool img = category == MediaKind.Image;

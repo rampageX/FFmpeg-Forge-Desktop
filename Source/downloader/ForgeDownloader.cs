@@ -13,9 +13,9 @@ using System;
 #else
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.5", FrameworkDisplayName = ".NET Framework 4.5")]
 #endif
-[assembly: System.Reflection.AssemblyVersion("5.0.1.1")]
-[assembly: System.Reflection.AssemblyFileVersion("5.0.1.1")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.01-r2")]
+[assembly: System.Reflection.AssemblyVersion("2027.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2027.0.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2027.01")]
 
 namespace FFmpegForgeDownloader
 {

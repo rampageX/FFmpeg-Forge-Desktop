@@ -20,9 +20,12 @@ set "WHAT=%~1"
 set "MODELS=%~2"
 if "%MODELS%"=="" set "MODELS=%CD%\..\models\custom"
 set "W=%MODELS%\restore-weights"
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 set "PY=venv\Scripts\python.exe"
 set "TORCH_INDEX=https://download.pytorch.org/whl/cu128"
 echo ============================================================
@@ -62,7 +65,9 @@ uv\uv.exe pip install --python %PY% --no-deps demucs==4.0.1 openunmix==1.3.0 || 
 uv\uv.exe pip install --python %PY% dora-search==0.1.12 einops julius==0.2.7 lameenc pyyaml tqdm || goto :fail
 %PY% -c "import demucs.pretrained, demucs.apply; print('Demucs ready')" || goto :fail
 echo The htdemucs model (about 80 MB) downloads on the first separation.
-goto :srmodels
+goto :done
+
+:srmodels
 :: 4.2 image / frame super-resolution and restoration models for the Python / ONNX AI library (loaded by spandrel):
 ::   SwinIR (Liang et al., Apache-2.0): real-world x4 (SwinIR-L GAN) and colour denoising (sigma 25), official releases.
 ::   HAT (Chen et al., Apache-2.0): Real_HAT_GAN_sharper x4, from the Acly/hat mirror of the authors' Google Drive files.
@@ -73,7 +78,9 @@ call :model "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/005_c
 call :model "https://huggingface.co/Acly/hat/resolve/8403819bcbf5959d54c72383f0725f2525472d30/Real_HAT_GAN_sharper.pth" "%MODELS%\HAT x4 - real-world GAN, sharper (Real_HAT_GAN_sharper).pth" 5800b67136006eb8cab3b4ed7c8d73b6a195bb18e6cc709b674f9aa069c00271 || goto :fail
 call :model "https://huggingface.co/licyk/sd-upscaler-models/resolve/main/DAT/DAT_x4.pth" "%MODELS%\DAT x4 - super-resolution (DAT_x4).pth" 391a6ce69899dff5ea3214557e9d585608254579217169faf3d4c353caff049e || goto :fail
 echo HAT, DAT and SwinIR are in the Python / ONNX AI library (they need the AI runtime to run).
-goto :deblur
+goto :done
+
+:deblur
 :: 4.2 Restoration Studio 2.0 AI deblur: Restormer motion deblurring (Zamir et al., CVPR 2022, MIT), official release v1.0,
 :: loaded by spandrel_extra_arches (MIT), installed without its dependencies so the CUDA PyTorch is never replaced.
 uv\uv.exe pip install --python %PY% --no-deps spandrel_extra_arches==0.2.0 || goto :fail
@@ -82,7 +89,6 @@ call :model "https://github.com/swz30/Restormer/releases/download/v1.0/motion_de
 %PY% -c "import spandrel, spandrel_extra_arches; print('Restormer ready')" || goto :fail
 goto :done
 
-:done
 
 :vsr
 :: 4.2 temporal video restoration: BasicVSR++ and RealBasicVSR (Chan et al., Apache-2.0), official OpenMMLab weights.
@@ -150,7 +156,6 @@ call :model "https://github.com/sczhou/ProPainter/releases/download/v0.1.0/raft-
 %PY% -c "import os, sys; os.chdir('propainter'); sys.path.insert(0,'.'); import cv2, imageio, scipy; from model.propainter import InpaintGenerator; print('ProPainter ready')" || goto :fail
 goto :done
 
-:done
 
 :whisper
 :: OpenAI Whisper (MIT). The chosen model downloads on the first transcription.

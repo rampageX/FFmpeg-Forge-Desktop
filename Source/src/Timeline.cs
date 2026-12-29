@@ -171,7 +171,7 @@ namespace FFmpegForge
                 string outp = Path.Combine(tmpDir, "frame_" + id + ".jpg");
                 try
                 {
-                    string args = "-hide_banner -nostdin -y -loglevel error -ss " + Formats.Inv6(at) + " -i " + Q(job.Path) + " -map 0:v:0 -frames:v 1 -vf \"scale='min(1600,iw)':-2:flags=bicubic\" -q:v 2 " + Q(outp);
+                    string args = "-hide_banner -nostdin -y -loglevel error " + Fx.At(at) + "-i " + Q(job.Path) + " -map 0:v:0 -frames:v 1 -vf \"scale='min(1600,iw)':-2:flags=bicubic\" -q:v 2 " + Q(outp);
                     var psi = new ProcessStartInfo(Runner.FFmpeg, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     using (var p = Process.Start(psi)) { p.StandardError.ReadToEndAsync(); p.StandardOutput.ReadToEndAsync(); p.WaitForExit(30000); }
                     if (id != reqId || !File.Exists(outp)) return;

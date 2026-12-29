@@ -11,7 +11,7 @@ namespace FFmpegForge
     /// Forge Restoration Studio 3.0: ten engines, each with its strength, a real preview before / after, and the render.
     public class Restoration3Form : Studio5
     {
-        class Row : Control
+        internal class Row : Control
         {
             readonly Restoration3.Engine e_; public double V; public bool On; public string Missing; public event Action Changed; bool drag;
             public Row(Restoration3.Engine e) { e_ = e; V = e.Def; Dock = DockStyle.Top; Height = Theme.S(50); BackColor = Theme.Panel; SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }

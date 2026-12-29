@@ -92,11 +92,11 @@ namespace FFmpegForge
                 p.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
-                    if (e.Data.StartsWith("PROGRESS ")) { double v = Fx.D(e.Data.Substring(9)); if (!double.IsNaN(v) && prog != null) prog(v); }
+                    if (e.Data.StartsWith("PROGRESS ")) { RunStatus.Working(); double v = Fx.D(e.Data.Substring(9)); if (!double.IsNaN(v) && prog != null) prog(v); }
                     else if (e.Data.StartsWith("LOG ")) log("  " + e.Data.Substring(4));
                     else if (e.Data.StartsWith("ERROR ")) { error = e.Data.Substring(6); log("  " + error); }
                 };
-                p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (tail) { tail.Add(e.Data); if (tail.Count > 12) tail.RemoveAt(0); } };
+                p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data) && !RunStatus.Feed(e.Data)) lock (tail) { tail.Add(e.Data); if (tail.Count > 12) tail.RemoveAt(0); } };
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 while (!p.WaitForExit(300)) if (cancel()) { try { p.Kill(); } catch { } err = "Cancelled"; return -1; }
                 p.WaitForExit();

@@ -1,20 +1,24 @@
-FFmpeg Forge 5.0 - Portable edition (Windows x64)
-=================================================
+FFmpeg Forge 2027.0 - Portable edition (Windows x64)
+====================================================
 
 Everything is in this folder: nothing to install, nothing written to the
 registry or to AppData. Copy the folder anywhere (USB stick, other PC, D:\...)
 and run FFmpegForge.exe.
 
 Contents
-  FFmpegForge.exe        FFmpeg Forge 5.0
+  FFmpegForge.exe        FFmpeg Forge 2027.0
   ForgeDownloader.exe    Download a video (YouTube and other sites) as its own program
   ForgeRTX.exe           NVIDIA RTX Video helper (RTX AI section)
   ForgeOptiX.exe         NVIDIA OptiX Denoiser helper (VIDEO SETTINGS > OptiX Denoiser)
+  winky\                 WinkyUpscaler 2 (AI enlargement): models, ONNX Runtime, licences. Keep this folder
+  steppe\                Steppe 2.1 (AI enlargement), with its licence
+  mirnet\                MIRNet-v2 (AI enlargement and denoising), NON-COMMERCIAL use only, with its licence
   installers\            plain-text install scripts of the optional AI engines (read them before use)
   SECURITY.md            what FFmpeg Forge does and never does, binary provenance, reproducible build
   THIRD-PARTY-NOTICES.txt licences and attributions of the components included (also in the About window:
                          click the logo at the top left)
   SHA256SUMS.txt         SHA-256 of every file of this package
+  models\                created on first use: OpenModelDB models (custom\OpenModelDB) and Stem Studio models (stems)
   Kandinsky\             created by "Install Kandinsky Upscaler" (VIDEO SETTINGS)
   bin\ffmpeg.exe         FFmpeg 9.1 full build (gyan.dev)
   bin\ffprobe.exe        FFprobe 9.1
@@ -54,7 +58,53 @@ SEEDVR2 (AI restoration + upscaling)
   FFmpegForge.exe (about 4 GB). The chosen model downloads on the first conversion.
   Needs an NVIDIA GPU (CUDA).
 
+NEW IN 2027.0 - 664 OPENMODELDB MODELS, STEM STUDIO, NEW 7.1.6 PLACEMENT
+  - OpenModelDB: 664 AI models that enlarge or repair videos and pictures. Explorer menu: "664 AI models
+    (OpenModelDB)...", or tab OpenModelDB of the Convert window. Main window: PROCESS > Studios > OpenModelDB.
+    Not included (about 40 GB in all): each model is downloaded and checked (SHA-256) when you first use it.
+    A few must be downloaded with your browser; the program then picks up the file in your Downloads folder.
+    Each model keeps its own licence, shown in the list: about 4 out of 10 are for non-commercial use only.
+  - Stem Studio: separates vocals / instrumental, male / female voices, or up to 53 instruments. Listen while it
+    works, Solo and Mute on every track, export of each stem. PROCESS > Studios, or the Explorer menu of sounds
+    and videos. The models are downloaded on first use (639 MB, 527 MB, 1.37 GB).
+  - Demucs "Remix in 7.1.6 Dolby Atmos": the voice is further forward, then synth, strings, guitar, piano and the
+    rest of the music behind it. Synth and strings need the 53-stem model (downloaded on first use).
+  - Needs the AI runtime (Python and PyTorch, about 3 GB, installed once after a question).
+  Details: RELEASE-NOTES-2027.0.md
+  FR - 664 modeles d'OpenModelDB pour agrandir ou reparer videos et images (menu Explorateur et fenetre principale),
+  telecharges un par un au premier usage. Stem Studio : separe voix et instruments, ecoute en direct, Solo, Mute, export.
+  Demucs 7.1.6 : voix plus en avant, puis synth, strings, guitare, piano et le reste de la musique.
+
+NEW IN 5.1 - WINKYUPSCALER 2, STEPPE 2.1 AND MIRNET-V2
+  - A new AI model that enlarges videos and pictures, included: nothing to install, no Python. Two versions:
+    Detailed (best quality) and Fast (several times faster, for videos). By Luca Castelli, Apache-2.0.
+  - Explorer menu: Convert... or "Enlarge or repair with AI...", tab AI, first line.
+    Main window: section AI Upscale, model WinkyUpscaler 2, x1 to x4.
+  - Runs on any DirectX 12 card (NVIDIA, AMD, Intel). Without one, on the processor: fine for pictures, very
+    slow for videos. The first use of a card starts with a check of a few seconds.
+  - Steppe 2.1 (TensorForger, MIT), included too: redraws natural detail such as fur, skin and fabric. Small text and
+    small faces can change. Tab AI, second line, and AI Upscale > Steppe 2.1.
+  - MIRNet-v2, included too, for NON-COMMERCIAL use only: enlarges and cleans (smooth, faithful, good on faces and
+    noise), or removes camera noise. Same places: tab AI, third line, and AI Upscale > MIRNet-v2 (x1 = denoise).
+  - LTX 2.5 CQ Enhancer: repairs old, blurred or low-quality videos and pictures. NOT included: installed on request
+    (WanGP, tens of GB). Needs a powerful NVIDIA card, 16 GB or more advised. Tab AI, fourth line, and AI Upscale.
+    Personal use: the author of the LoRAs states no licence.
+  - Model downloads are shown while they happen: file, percentage, GB received, speed and time left, in the Explorer
+    window and in the main window.
+  - JPEG pictures are shown again in the viewer and in the Explorer window (they stayed black).
+  Details: RELEASE-NOTES-5.1.md
+  FR - Nouveau modele WinkyUpscaler 2, inclus, pour agrandir videos et images : menu Explorateur (onglet AI) et
+  section AI Upscale. Aucune installation. Steppe 2.1 est inclus aussi. MIRNet-v2 est inclus aussi, pour un usage non commercial seulement.
+  LTX 2.5 CQ Enhancer (reparation de vieilles videos et images) s'installe a la demande : carte NVIDIA puissante, usage personnel.
+  Le telechargement des modeles est affiche : fichier, %, Go recus, vitesse et temps restant.
+
 NEW IN 5.0 - NEW INTERFACE, FORGE STUDIO AND SEVEN OTHER STUDIOS
+  - AI Models: PyTorch is downloaded once and stored once for all the AI engines (folder AI-Shared, NTFS hard
+    links). "Disk space..." does the same for the engines already installed. The list stays where you clicked.
+  - Faster start: the window is laid out once, and the search for the graphics card, the AI engines and the
+    watch folders no longer holds it back.
+  - Render Manager and Render Queue: a render in progress can be cancelled, or cancelled and removed from the
+    list (buttons on each line, right-click, Delete key). The unfinished file is deleted, the queue goes on.
   - New Explorer menu (right-click > FFmpeg Forge; on Windows 11: Show more options). Plain entries with an
     icon: Convert..., Same as last time, To MP4, To MP3 (To JPEG / To PNG for pictures, To MP3 / To FLAC for
     sound), Enlarge or repair with AI..., Open in FFmpeg Forge. "Convert..." opens one window: format, size,
@@ -405,6 +455,7 @@ NEW IN 4.1 - DEMUCS 7.1.6 DOLBY ATMOS REMIX, "AUDIO DEMUCS" IN THE EXPLORER MENU
   - Demucs (Tools > Audio separation), "Remix in 7.1.6 Dolby Atmos": the stems follow a clear order of importance:
     the vocals up front (centre, louder, with presence), then the drums, the bass, the piano, the guitar, and the
     background music (other instruments) last but still clearly audible, in the rear, the sides and the heights.
+    (Placement and levels changed in 2027.0, see above.)
     Measured steps: drums -1.5 dB, bass -2.5 dB, piano -3.5 dB, guitar -4.5 dB, other instruments -5.5 dB under the
     vocals. No ducking.
   - The 7.1.6 WAV is now a Dolby Atmos master file: an ADM Broadcast Wave laid out as the Dolby Atmos Master ADM

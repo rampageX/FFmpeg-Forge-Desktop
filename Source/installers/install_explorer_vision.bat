@@ -24,9 +24,12 @@ set "UV_HTTP_TIMEOUT=600"
 set "UV_HTTP_RETRIES=5"
 cd /d "%~dp0"
 set "WHAT=%~1"
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 set "PY=venv\Scripts\python.exe"
 set "XM=%CD%\explorer-models"
 set "DEEPRFT_URL=https://github.com/INVOKERer/DeepRFTv3/archive/edda8a15dbf5d4a0dfe801d3ab2715b241f22eef.zip"

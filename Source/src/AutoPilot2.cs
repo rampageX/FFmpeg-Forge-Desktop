@@ -252,7 +252,7 @@ namespace FFmpegForge
                     string src = Path.Combine(dir, "seg" + ri + "_src.mkv");
                     string e;
                     // accurate seek to the first frame of the range (frame / frame rate), then exactly its frame count
-                    int code = SmartEncode.Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error -ss " + Inv(r.F0 / plan.Fps) + " -i " + Q(job.Path) + " -map 0:v:0 -an -sn -dn -frames:v " + r.Frames +
+                    int code = SmartEncode.Exec(Runner.FFmpeg, "-hide_banner -nostdin -y -loglevel error " + Fx.At(r.F0 / plan.Fps) + "-i " + Q(job.Path) + " -map 0:v:0 -an -sn -dn -frames:v " + r.Frames +
                                                 " -vf \"setpts=N/(" + rate + ")/TB\" -r " + rate + " -c:v ffv1 -level 3 -g 1 -slices 4 " + Q(src), dir, cancel, null, out e);
                     if (code != 0 || !File.Exists(src)) { error = code == -1 ? "Cancelled." : "Could not cut scene " + r.Index + ": " + e; return code == -1 ? -1 : 3; }
                     var sj = new Job { Path = src }; Runner.Probe(sj);

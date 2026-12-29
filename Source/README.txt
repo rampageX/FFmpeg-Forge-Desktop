@@ -24,7 +24,8 @@ HOW TO USE
 THE STUDIOS OF 5.0 (page PROCESS)
   Forge Studio (multitrack editing, .forgeproject), AutoPilot 3.0, Restoration Studio 3.0,
   HDR & Cinema Studio, Smart Encode 2.0, AI Benchmark, GPU Engine 2.0, Render Manager.
-  Alone: FFmpegForge.exe --studio [project or media]. Details: RELEASE-NOTES-5.0.md
+  Alone: FFmpegForge.exe --studio [project or media]. Details: RELEASE-NOTES-5.0.md. New in 5.1: RELEASE-NOTES-5.1.md
+  New in 2027.0: OpenModelDB (664 models), Stem Studio, new 7.1.6 placement: RELEASE-NOTES-2027.0.md
 
 FORGE AUTOPILOT, RESTORATION STUDIO, AI MODELS (4.1)
   AutoPilot (page PROCESS): analyses the selected video and proposes the

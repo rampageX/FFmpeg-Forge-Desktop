@@ -27,9 +27,12 @@ if not exist uv\uv.exe (
   call :getuv || goto :fail
 )
 echo [2/4] Python 3.12 environment...
-set UV_PYTHON_INSTALL_DIR=%CD%\python
-set UV_CACHE_DIR=%CD%\cache
-set UV_LINK_MODE=copy
+:: one download cache and one Python for all the AI engines: a package (PyTorch above all) is downloaded once, and each engine
+:: uses the same files through hard links. FFmpeg Forge writes FORGE_SHARED at the top of the copy it runs.
+if not defined FORGE_SHARED set "FORGE_SHARED=%CD%"
+set "UV_PYTHON_INSTALL_DIR=%FORGE_SHARED%\python"
+set "UV_CACHE_DIR=%FORGE_SHARED%\cache"
+set "UV_LINK_MODE=hardlink"
 :: environments moved aside by an earlier run (see :freevenv)
 for /d %%D in (venv-old-*) do rmdir /s /q "%%D" >nul 2>&1
 if not exist venv\Scripts\python.exe goto :ffskip1mk
