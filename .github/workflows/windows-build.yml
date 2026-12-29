@@ -41,6 +41,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/download-artifact@v4
         with:
           name: Forge-Windows-build
@@ -120,3 +122,21 @@ jobs:
           $assets = @(Get-ChildItem dist -File | ForEach-Object { $_.FullName })
           gh release create v2027.01 @assets --target $env:GITHUB_SHA --title 'FFmpeg Forge 2027.01' --notes-file release-notes.txt --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
+
+      - name: Remove accepted test branch after successful publication
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $branch = 'refs/heads/test/forge-2027.01-ui'
+          $accepted = 'bce52b360cb91ea52ad60c8a58aba145224a2b90'
+          # The release commit must descend directly from this accepted test commit.
+          $parent = git rev-parse HEAD^ 2>$null
+          # Shallow checkout may not include HEAD^; ask GitHub for the actual parent.
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --depth=2 origin $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify release ancestry' }
+            $parent = git rev-parse HEAD^
+          }
+          if ($parent -ne $accepted) { throw 'Unexpected release parent; preserving branch' }
+          git push "--force-with-lease=${branch}:$accepted" origin ":${branch}"
+          if ($LASTEXITCODE -ne 0) { throw 'Test branch cleanup failed; branch preserved if its head changed' }
